@@ -1,0 +1,15 @@
+---
+description: tRPC authorization and tenant checks
+globs: "packages/api/**/*.ts"
+alwaysApply: false
+---
+
+# API and authorization
+
+- Protected procedures require a Clerk user id. Signed-out callers get `UNAUTHORIZED`.
+- Authorization uses `roleHasPermission` from `@scopesnap/auth`. Hiding a button is not a check.
+- When a procedure reads or writes company data, filter by the membership's `organizationId` and confirm the resource belongs to that organization.
+- Reject actions that the resource state does not allow.
+- Customer proposal tokens do not create organization memberships.
+- Field technicians must not receive cost or margin fields.
+- Return typed `TRPCError` codes. Do not leak SQL, tokens, or internal stack text in the message.

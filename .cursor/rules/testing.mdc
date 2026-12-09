@@ -1,0 +1,14 @@
+---
+description: What must be tested before a feature is called done
+globs: "**/*.{test,spec}.{ts,tsx}"
+alwaysApply: false
+---
+
+# Testing
+
+- Permission changes need a unit test in `@scopesnap/auth`.
+- Money changes need decimal tests, including rounding and optional items, once the engine exists.
+- Tenant isolation is an integration test against Postgres, not a visual check.
+- Do not report a test as passed unless the command ran.
+- Simulator camera does not count as a recording test.
+- Mock adapters must be obvious. Do not let a mock stand in for Jobber, storage, or a model without saying so.

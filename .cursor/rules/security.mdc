@@ -1,0 +1,14 @@
+---
+description: Security and secret handling
+alwaysApply: true
+---
+
+# Security
+
+- Authorize on the server. Client checks are only hints.
+- `CLERK_SECRET_KEY`, database URLs, and future provider secrets stay off the client. Publishable keys may use `NEXT_PUBLIC_` or `EXPO_PUBLIC_`.
+- Never commit `.env`. `.env.example` stays empty of real credentials.
+- Verify Clerk webhooks with `verifyWebhook`. Do not accept an unsigned body.
+- Do not log emails, addresses, tokens, transcripts, or media bytes.
+- Proposal links, when built, store a hash of a high-entropy token and are not indexed.
+- Do not claim a certification or a qualified electronic signature.

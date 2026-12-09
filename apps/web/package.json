@@ -1,0 +1,31 @@
+{
+  "name": "@scopesnap/web",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@clerk/nextjs": "^7.0.0",
+    "@next/env": "16.5.1",
+    "@scopesnap/api": "workspace:*",
+    "@scopesnap/db": "workspace:*",
+    "@scopesnap/design-tokens": "workspace:*",
+    "@trpc/server": "^11.7.2",
+    "next": "^16.0.7",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@scopesnap/config": "workspace:*",
+    "@tailwindcss/postcss": "^4.1.17",
+    "@types/node": "catalog:",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
+    "tailwindcss": "^4.1.17",
+    "typescript": "catalog:"
+  }
+}

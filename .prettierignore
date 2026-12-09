@@ -1,0 +1,10 @@
+node_modules
+.pnpm-store
+.turbo
+.next
+.expo
+dist
+coverage
+pnpm-lock.yaml
+packages/db/src/generated
+apps/mobile/src/uniwind-types.d.ts

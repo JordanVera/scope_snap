@@ -1,0 +1,17 @@
+{
+  "name": "@scopesnap/design-tokens",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./theme.css": "./theme.css"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@scopesnap/config": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

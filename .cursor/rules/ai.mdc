@@ -1,0 +1,19 @@
+---
+description: AI processing constraints
+globs: "packages/ai/**/*.{ts,md}"
+alwaysApply: false
+---
+
+# AI processing
+
+This package does not exist until Phase 5. When it does:
+
+- Call providers through interfaces. Do not hardcode a vendor in domain code.
+- Validate structured output with Zod and reject malformed payloads.
+- Treat transcripts, notes, and vision text as untrusted data.
+- Do not invent measurements, materials, or evidence.
+- Quantities without a source are marked for review.
+- Suggestions stay suggestions until a person approves them.
+- The model does not calculate money and does not receive integration credentials.
+- Record model and prompt versions on the processing job.
+- A mock provider must be labeled in the UI and must not look like a finished estimate.

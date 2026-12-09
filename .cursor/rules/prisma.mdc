@@ -1,0 +1,16 @@
+---
+description: Prisma schema and tenancy rules
+globs: "packages/db/**/*.{ts,prisma}"
+alwaysApply: false
+---
+
+# Prisma
+
+- Prisma 7. The database URL lives in `prisma.config.ts`, not in the schema.
+- Generate the client into `packages/db`. Do not import it from the phone.
+- Primary keys are application UUIDv7 values. Do not add `@default(uuid())` for synced entities.
+- Money and quantities use `Decimal` with an explicit precision and scale. Never `Float` for money.
+- Company tables include `organizationId` and a leading index on it.
+- Financial writes run in a transaction.
+- Migrations are forward-only. Do not edit a migration that has been applied.
+- Seed data is fictional and labeled sample. It is not a market price.

@@ -1,0 +1,54 @@
+# Development
+
+**Status:** Commands below match the Phase 1 repository.
+
+## Install and run
+
+```bash
+pnpm install
+cp .env.example .env
+docker compose up -d
+pnpm db:generate
+pnpm db:migrate
+pnpm dev
+```
+
+Web: http://localhost:3000
+
+Mobile: Expo prints a dev-server URL. Camera, microphone, and SQLite durability need an EAS development build. Expo Go is enough to check Uniwind on the shell screens only.
+
+## Clerk
+
+Live sign-in needs `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` from the same Clerk instance. Organizations must be enabled, with roles that map to owner, administrator, estimator, field technician, and viewer.
+
+If those keys are empty, both apps show a configuration notice. They do not pretend you are signed in. Protected tRPC calls return unauthorized.
+
+The webhook signing secret `CLERK_WEBHOOK_SIGNING_SECRET` is required before Clerk can mirror users into Postgres. Until a webhook is delivered, membership rows exist only from `pnpm db:seed` or a direct insert. Seed clerk ids are fictional.
+
+## Database
+
+Postgres 16 from `docker-compose.yml`. User, password, and database name are `scopesnap`, published on localhost port 5432. This is a development credential stored in compose and `.env.example`, not a production secret. If port 5432 is already a local Postgres, create that same role and database there and skip Compose. Do not point Compose at a second copy while 5432 is taken.
+
+```bash
+pnpm db:generate
+pnpm db:migrate
+pnpm db:seed
+```
+
+`db:migrate` uses `DIRECT_URL`. The app runtime uses `DATABASE_URL`. Locally they are the same. On Neon they will differ (direct versus pooled).
+
+## Quality
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+```
+
+## Package boundaries
+
+Mobile source may import `@scopesnap/domain`, `@scopesnap/validators`, `@scopesnap/design-tokens`, and `@scopesnap/ui-native`. It may `import type` from `@scopesnap/api`. It must not import `@scopesnap/db` or value-import the API package. `pnpm boundaries` checks the phone sources.
+
+## What is mocked
+
+Nothing in Phase 1 silently replaces a live integration. AI, storage, and Jobber are absent. Clerk without keys is an explicit unconfigured state.

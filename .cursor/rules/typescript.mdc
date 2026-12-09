@@ -1,0 +1,14 @@
+---
+description: TypeScript conventions for ScopeSnap
+globs: "**/*.{ts,tsx}"
+alwaysApply: false
+---
+
+# TypeScript
+
+- Strict mode stays on. Do not add `any` to get past a type.
+- Prefer `import type` for type-only imports so Metro can erase them.
+- Validate external input with Zod from `@scopesnap/validators`.
+- Decimal values cross the API as strings. Do not put Prisma `Decimal` in a client type.
+- Handle errors explicitly. Do not swallow them with empty `catch` blocks.
+- Keep domain functions free of React, Prisma, and network calls.

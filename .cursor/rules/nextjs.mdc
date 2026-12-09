@@ -1,0 +1,15 @@
+---
+description: Next.js App Router conventions
+globs: "apps/web/**/*.{ts,tsx}"
+alwaysApply: false
+---
+
+# Next.js
+
+- App Router only. Clerk's request gate is `src/proxy.ts` on Next.js 16.
+- `ClerkProvider` sits inside `body`. `auth()` is async.
+- Public proposal routes stay outside contractor chrome and send `noindex`.
+- Webhooks, OAuth, upload completion, and proposal delivery are route handlers, not tRPC.
+- Server modules that touch the database import `server-only`.
+- Do not read request auth during static rendering without a suspense boundary.
+- Load secrets from the environment. Never inline them in a client component.

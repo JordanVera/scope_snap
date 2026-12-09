@@ -1,0 +1,18 @@
+---
+description: Expo, Uniwind, and field-capture UI rules
+globs: "apps/mobile/**/*.{ts,tsx,css}"
+alwaysApply: false
+---
+
+# Mobile and Uniwind
+
+- Use Uniwind `className` on React Native components. Do not use NativeWind `cssInterop`.
+- Class names are complete string literals. Do not build them with interpolation.
+- Shared colors come from `@scopesnap/design-tokens/theme.css`.
+- Touch targets stay at least 48 points. Respect safe areas, including horizontal insets.
+- Import `global.css` from the root layout, not from the Expo entry file.
+- `withUniwindConfig` stays the outermost Metro wrapper. Do not add manual `watchFolders`.
+- A capture is saved only after the file is in the document directory and SQLite commits.
+- Do not claim a photo was taken during video until a device proves it. Bookmarks are the fallback.
+- Do not promise uploads finish after the OS kills the app.
+- Camera, microphone, and SQLite behavior are verified on a development build and a physical device, not Expo Go alone.

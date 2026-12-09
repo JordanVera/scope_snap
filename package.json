@@ -1,0 +1,43 @@
+{
+  "name": "scopesnap",
+  "private": true,
+  "packageManager": "pnpm@10.26.0",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "turbo dev",
+    "dev:web": "turbo dev --filter=@scopesnap/web",
+    "dev:mobile": "turbo dev --filter=@scopesnap/mobile",
+    "build": "turbo build",
+    "lint": "eslint .",
+    "typecheck": "turbo typecheck",
+    "test": "turbo test",
+    "boundaries": "node scripts/check-mobile-boundaries.mjs",
+    "db:generate": "pnpm --filter @scopesnap/db generate",
+    "db:migrate": "pnpm --filter @scopesnap/db migrate",
+    "db:seed": "pnpm --filter @scopesnap/db seed",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "eslint": "^9.39.1",
+    "prettier": "^3.6.2",
+    "turbo": "^2.6.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "react": "19.3.0",
+      "react-dom": "19.3.0"
+    },
+    "onlyBuiltDependencies": [
+      "@prisma/engines",
+      "prisma",
+      "esbuild",
+      "core-js",
+      "browser-tabs-lock"
+    ]
+  }
+}

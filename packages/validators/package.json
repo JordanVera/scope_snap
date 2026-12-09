@@ -1,0 +1,22 @@
+{
+  "name": "@scopesnap/validators",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@scopesnap/domain": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@scopesnap/config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

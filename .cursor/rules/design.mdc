@@ -1,0 +1,16 @@
+---
+description: ScopeSnap visual language
+globs: "**/*.{tsx,css}"
+alwaysApply: false
+---
+
+# Design
+
+- Electric blue `#1677FF` is the accent. Do not introduce orange or purple gradients.
+- Dark is the default. Light uses the same semantic tokens.
+- Geist for UI text. Geist Mono for money, quantities, and durations.
+- Radius stays tight. Borders carry depth. Primary actions are large.
+- Do not add decorative metrics, fake logos, fake quotes, or stock dashboards.
+- Empty, offline, and error states say what is actually true.
+- Respect reduced motion.
+- Customer surfaces never show cost or margin.

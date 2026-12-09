@@ -1,0 +1,9 @@
+{
+  "extends": "../config/base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["src"]
+}

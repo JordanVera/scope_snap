@@ -1,0 +1,16 @@
+@import "tailwindcss";
+@import "@scopesnap/design-tokens/theme.css";
+
+@source "../";
+
+html,
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), "Geist", ui-sans-serif, system-ui, sans-serif;
+}
+
+.numeric {
+  font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}

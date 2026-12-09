@@ -1,0 +1,29 @@
+---
+description: ScopeSnap package boundaries and product invariants
+alwaysApply: true
+---
+
+# Architecture boundaries
+
+ScopeSnap is a capture-to-estimate product. AI proposes. Deterministic code owns money, permissions, and published totals.
+
+- Mobile may import `@scopesnap/domain`, `@scopesnap/validators`, `@scopesnap/design-tokens`, and `@scopesnap/ui-native`.
+- Mobile may `import type` from `@scopesnap/api` only. Never import `@scopesnap/db`.
+- Do not create empty packages for estimating, AI, storage, or integrations until that phase has real code.
+- Company-owned rows include `organizationId`. Child foreign keys that point at tenant-owned parents use `(id, organizationId)`.
+- Identifiers are UUIDv7 from `createId()` before insert.
+- Do not claim a later phase is implemented. Stubs say which phase owns the work.
+
+Non-negotiable:
+
+- Every tenant-owned resource must be authorized on the server.
+- Financial arithmetic must be deterministic and must not use binary floats.
+- AI quantities need a source or an explicit review state.
+- AI suggestions are not confirmed work without approval.
+- Published proposals stay immutable.
+- Offline capture must not require a network.
+- Do not delete local capture before the server confirms it.
+- Price book edits must not rewrite historical estimates.
+- Integrations must not create duplicate external resources.
+- Internal cost and margin never appear on customer proposals.
+- Secrets never ship in a frontend bundle.
