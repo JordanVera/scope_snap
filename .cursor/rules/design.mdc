@@ -6,10 +6,16 @@ alwaysApply: false
 
 # Design
 
-- Electric blue `#1677FF` is the accent. Do not introduce orange or purple gradients.
-- Dark is the default. Light uses the same semantic tokens.
-- Geist for UI text. Geist Mono for money, quantities, and durations.
-- Radius stays tight. Borders carry depth. Primary actions are large.
+- Electric blue `#0A84FF` is the accent for actions, active states, and the “Snap” half of the wordmark. Hover is a lighter step of that same blue. Do not introduce a second brand hue, and do not introduce orange or purple gradients.
+- Dark is the default. Page background is Charcoal 950 `#07090C`, surfaces are Charcoal 900 `#0D1117`, cards are Charcoal 800 `#161C24`, borders are Charcoal 700 `#232836`, and primary text is Slate 200 `#E8EDF3`.
+- Secondary text stays in the slate/charcoal family: 68% Slate 200 mixed into Charcoal 950. Do not bring back a separate steel gray.
+- Light uses the same roles, inverted: slate backgrounds, charcoal text, white cards, and borders mixed from `#E8EDF3` and `#07090C`. Electric blue stays `#0A84FF`.
+- Success, warning, danger, and recording keep their existing hues. Do not recolor recording to blue.
+- Sora for headings, weights 400, 500, 600, and 700, with tight tracking. Inter for body and UI, same four weights.
+- Money, quantities, and durations use Inter with `font-variant-numeric: tabular-nums`.
+- The mark is an electric-blue geometric S — two thick horizontal strokes joined by a diagonal — inside opposing viewfinder brackets. Use that symbol. “Scope” is the foreground color. “Snap” is `#0A84FF`.
+- Clear space on every side of a lockup equals the height of the S. Do not render a lockup below 24px tall.
+- Radius stays tight: 6px and 10px. Borders carry depth. Primary actions are large.
 - Do not add decorative metrics, fake logos, fake quotes, or stock dashboards.
 - Empty, offline, and error states say what is actually true.
 - Respect reduced motion.

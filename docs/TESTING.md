@@ -18,7 +18,7 @@ Policy tests deny `estimate:view_financials` to a field technician and allow it 
 ## Phase 1 manual checks
 
 - `pnpm dev:web` serves the marketing shell.
-- `pnpm dev:mobile` serves the tab shell, and Uniwind classes change the screen (obsidian background, electric button).
+- `pnpm dev:mobile` serves the tab shell, and Uniwind classes change the screen (charcoal background, electric-blue button).
 - `pnpm db:migrate` applies the tenancy migration.
 - With Clerk keys, web sign-in completes and the phone can obtain a session token.
 - Without a session, `session.current` is rejected.

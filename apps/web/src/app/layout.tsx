@@ -1,23 +1,31 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Inter, Sora } from "next/font/google";
 import { ClerkProvider } from "@clerk/nextjs";
 import { AuthControls } from "@/components/auth-controls";
+import { clerkAppearance } from "@/components/clerk-appearance";
+import { Lockup } from "@/components/logo";
+import { SiteChrome } from "@/components/site-chrome";
 import { ThemeToggle } from "@/components/theme-toggle";
 import "./globals.css";
 
-const geist = Geist({
+const inter = Inter({
   subsets: ["latin"],
-  variable: "--font-geist",
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
+const sora = Sora({
   subsets: ["latin"],
-  variable: "--font-geist-mono",
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-sora",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
   title: "ScopeSnap",
-  description: "Walk it. Capture it. Quote it.",
+  description:
+    "ScopeSnap is an AI-powered estimating platform for residential and commercial general contractors—built to capture the job, price it accurately, and close faster.",
 };
 
 const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
@@ -25,29 +33,28 @@ const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const frame = (
     <>
-      <header className="border-border flex items-center justify-between border-b px-6 py-4">
-        <a href="/" className="text-foreground text-sm tracking-[0.18em] uppercase">
-          ScopeSnap
-        </a>
-        <div className="flex items-center gap-3">
-          <ThemeToggle />
-          {publishableKey ? <AuthControls /> : null}
-        </div>
-      </header>
+      <SiteChrome>
+        <header className="border-border flex items-center justify-between border-b px-8 py-8">
+          <a href="/" className="inline-flex min-h-12 items-center">
+            <Lockup />
+          </a>
+          <div className="flex items-center gap-3">
+            <ThemeToggle />
+            {publishableKey ? <AuthControls /> : null}
+          </div>
+        </header>
+      </SiteChrome>
       {children}
     </>
   );
 
   return (
-    <html lang="en" data-theme="dark" className={`${geist.variable} ${geistMono.variable}`}>
-      <body
-        style={{
-          ["--font-sans" as string]: "var(--font-geist), Geist, ui-sans-serif, system-ui",
-          ["--font-mono" as string]: "var(--font-geist-mono), ui-monospace, monospace",
-        }}
-      >
+    <html lang="en" data-theme="dark" className={`${inter.variable} ${sora.variable}`}>
+      <body>
         {publishableKey ? (
-          <ClerkProvider publishableKey={publishableKey}>{frame}</ClerkProvider>
+          <ClerkProvider appearance={clerkAppearance} publishableKey={publishableKey}>
+            {frame}
+          </ClerkProvider>
         ) : (
           frame
         )}

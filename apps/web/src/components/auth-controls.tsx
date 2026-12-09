@@ -12,14 +12,14 @@ export function AuthControls() {
     <Suspense>
       <Show when="signed-out">
         <SignInButton mode="redirect">
-          <button type="button" className="text-foreground px-3 py-2 text-sm">
+          <button type="button" className="text-foreground min-h-12 px-3 text-sm">
             Sign in
           </button>
         </SignInButton>
         <SignUpButton mode="redirect">
           <button
             type="button"
-            className="bg-primary text-primary-foreground rounded-md px-3 py-2 text-sm"
+            className="bg-primary text-primary-foreground hover:bg-primary-hover min-h-12 rounded-md px-4 text-sm font-medium"
           >
             Create account
           </button>

@@ -2,7 +2,7 @@
 
 ScopeSnap turns a property walkthrough into a structured, editable, company-priced construction estimate.
 
-**Walk it. Capture it. Quote it.**
+**Capture. Estimate. Propose. Win.**
 
 AI proposes observations, questions, and price matches. Deterministic code owns money, permissions, and published totals. A suggestion never becomes a customer charge until a person approves it.
 

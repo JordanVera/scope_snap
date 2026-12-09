@@ -3,14 +3,28 @@
 
 @source "../";
 
+html {
+  --font-sans: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-sora), "Sora", ui-sans-serif, system-ui, sans-serif;
+}
+
 html,
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-sans), "Geist", ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-sans), "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display), "Sora", ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.03em;
 }
 
 .numeric {
-  font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace;
+  font-family: var(--font-sans), "Inter", ui-sans-serif, system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
 }

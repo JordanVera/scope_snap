@@ -8,26 +8,35 @@ Precision of a focused tool, not a generic dashboard. Dark first, with a real li
 
 ## Color
 
-| Token | Hex | Use |
+Dark is the default. Light inverts the same roles: slate page, charcoal text, white cards, borders mixed from slate and charcoal. Electric blue does not change.
+
+| Role | Dark | Use |
 | --- | --- | --- |
-| Obsidian | `#080A0D` | App background, dark |
-| Charcoal | `#12161C` | Raised surface |
-| Graphite | `#222831` | Secondary surface |
-| Border | `#303640` | Hairline |
-| Electric | `#1677FF` | Primary action |
-| Electric secondary | `#388CFF` | Hover and pressed |
-| Frost | `#F5F7FA` | Light background and primary text on dark |
-| Steel | `#9CA6B5` | Secondary text |
+| Background | `#07090C` | Page. Charcoal 950 |
+| Surface | `#0D1117` | App surfaces. Charcoal 900 |
+| Surface 2 | `#161C24` | Cards and panels. Charcoal 800 |
+| Border | `#232836` | Dividers. Charcoal 700 |
+| Foreground | `#E8EDF3` | Primary text. Slate 200 |
+| Muted | `#A0A4A9` | Secondary text. 68% Slate 200 in Charcoal 950 |
+| Primary | `#0A84FF` | Actions and the Snap wordmark |
+| Primary hover | `#3D9EFF` | Lighter step of the same blue |
+| Primary foreground | `#E8EDF3` | Text on primary |
 | Success | `#1F8A4C` | Confirmed, synced |
 | Warning | `#C4841D` | Needs review |
 | Danger | `#D92D20` | Destructive |
 | Recording | `#E10600` | Live capture only |
 
-Orange is not a brand accent. Do not introduce purple gradients, glass cards, or oversized rounding.
+Light background is `#E8EDF3`, light text is `#07090C`, light cards are white, light borders are `#B6BBC0`, and light secondary text is `#4F5256`.
+
+Do not introduce a second brand hue, orange, or purple gradients. Do not recolor recording.
 
 ## Type
 
-Geist for interface text. Geist Mono for money, quantities, and durations. Both are used under their published license (SIL Open Font License).
+Sora for headings (400, 500, 600, 700), tight tracking. Inter for body and UI, the same four weights. Money, quantities, and durations use Inter with tabular figures.
+
+## Mark
+
+The symbol is an electric-blue geometric S inside opposing viewfinder brackets. Scope uses the foreground color. Snap uses `#0A84FF`. Clear space around a lockup equals the height of the S. Do not draw the lockup smaller than 24px tall.
 
 ## Field UI
 

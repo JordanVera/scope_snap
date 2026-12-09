@@ -10,7 +10,7 @@ export default async function ContractorHomePage() {
   return (
     <main className="mx-auto max-w-3xl px-6 py-16">
       <p className="text-primary text-sm tracking-[0.18em] uppercase">Workspace</p>
-      <h1 className="mt-3 text-4xl font-medium tracking-tight">Contractor shell</h1>
+      <h1 className="mt-3 text-4xl font-semibold">Contractor shell</h1>
       <p className="text-muted mt-4 max-w-xl text-base leading-relaxed">
         Projects, estimates, and the price book arrive in later phases. This screen confirms
         the authenticated app route.

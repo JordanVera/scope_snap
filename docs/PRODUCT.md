@@ -6,7 +6,7 @@
 
 A contractor walks a residential or commercial property, speaks about the work, captures evidence, and leaves with what is needed to price an estimate.
 
-**Walk it. Capture it. Quote it.**
+**Capture. Estimate. Propose. Win.**
 
 Less paperwork. More building.
 

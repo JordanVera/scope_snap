@@ -1,10 +1,11 @@
 import { SignUp } from "@clerk/nextjs";
+import { clerkAppearance } from "@/components/clerk-appearance";
 
 export default function SignUpPage() {
   if (!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
     return (
       <main className="mx-auto max-w-lg px-6 py-20">
-        <h1 className="text-3xl font-medium">Sign up is not configured</h1>
+        <h1 className="text-3xl font-semibold">Sign up is not configured</h1>
         <p className="text-muted mt-4 text-sm leading-relaxed">
           Add Clerk keys to the environment and restart the web server.
         </p>
@@ -14,7 +15,7 @@ export default function SignUpPage() {
 
   return (
     <main className="flex justify-center px-6 py-16">
-      <SignUp />
+      <SignUp appearance={clerkAppearance} />
     </main>
   );
 }

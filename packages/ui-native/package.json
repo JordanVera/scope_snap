@@ -11,13 +11,15 @@
   },
   "peerDependencies": {
     "react": "19.3.0",
-    "react-native": "0.88.2"
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1"
   },
   "devDependencies": {
     "@scopesnap/config": "workspace:*",
     "@types/react": "~19.3.0",
     "react": "19.3.0",
     "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
     "typescript": "catalog:"
   }
 }
