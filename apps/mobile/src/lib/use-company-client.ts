@@ -4,5 +4,5 @@ import { createMobileClient } from "@/lib/trpc";
 
 export function useCompanyClient() {
   const { getToken } = useAuth();
-  return useMemo(() => createMobileClient(() => getToken()), [getToken]);
+  return useMemo(() => createMobileClient(() => getToken({ skipCache: true })), [getToken]);
 }

@@ -1,6 +1,8 @@
 import { createId, organizationRoleFromClerk, type OrganizationRole } from "@scopesnap/domain";
 import { getDb } from "@scopesnap/db";
 
+export { membershipSnapshot } from "./membership-snapshot";
+
 export type ClerkUserInput = {
   clerkUserId: string;
   email: string;

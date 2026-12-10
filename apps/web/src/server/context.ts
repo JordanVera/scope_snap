@@ -1,6 +1,7 @@
 import "server-only";
-import { auth } from "@clerk/nextjs/server";
+import { auth, clerkClient } from "@clerk/nextjs/server";
 import type { Context } from "@scopesnap/api";
+import { membershipSnapshot, upsertMembership } from "@scopesnap/api/identity";
 import { getDb } from "@scopesnap/db";
 
 const empty: Context = {
@@ -42,12 +43,69 @@ export async function createContext(): Promise<Context> {
         })
       : null;
 
+  if (membership) {
+    return {
+      clerkUserId: session.userId,
+      userId: user?.id ?? null,
+      organizationId: organization?.id ?? null,
+      membership: { organizationId: membership.organizationId, role: membership.role },
+    };
+  }
+
+  // A webhook may not have arrived yet. The active Clerk session is enough to copy this membership.
+  if (session.orgId) {
+    const mirrored = await mirrorActiveMembership(session.userId, session.orgId);
+    if (mirrored) {
+      return {
+        clerkUserId: session.userId,
+        userId: mirrored.userId,
+        organizationId: mirrored.organizationId,
+        membership: { organizationId: mirrored.organizationId, role: mirrored.role },
+      };
+    }
+  }
+
   return {
     clerkUserId: session.userId,
     userId: user?.id ?? null,
     organizationId: organization?.id ?? null,
-    membership: membership
-      ? { organizationId: membership.organizationId, role: membership.role }
-      : null,
+    membership: null,
   };
+}
+
+async function mirrorActiveMembership(clerkUserId: string, clerkOrganizationId: string) {
+  try {
+    const client = await clerkClient();
+    const listed = await client.organizations.getOrganizationMembershipList({
+      organizationId: clerkOrganizationId,
+      userId: [clerkUserId],
+      limit: 10,
+    });
+    const row = listed.data.find(
+      (membership) =>
+        membership.publicUserData?.userId === clerkUserId &&
+        membership.organization.id === clerkOrganizationId,
+    );
+    const snapshot = row
+      ? membershipSnapshot({
+          sessionUserId: clerkUserId,
+          sessionOrganizationId: clerkOrganizationId,
+          membershipUserId: row.publicUserData?.userId ?? null,
+          membershipOrganizationId: row.organization.id,
+          role: row.role,
+          identifier: row.publicUserData?.identifier ?? null,
+          firstName: row.publicUserData?.firstName ?? null,
+          lastName: row.publicUserData?.lastName ?? null,
+          organizationName: row.organization.name,
+          organizationSlug: row.organization.slug,
+        })
+      : null;
+    if (!snapshot) {
+      return null;
+    }
+    return await upsertMembership(snapshot);
+  } catch (error) {
+    console.error("Membership mirror failed", error instanceof Error ? error.name : "error");
+    return null;
+  }
 }

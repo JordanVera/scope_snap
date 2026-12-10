@@ -23,7 +23,7 @@ Live sign-in needs `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and 
 
 If those keys are empty, both apps show a configuration notice. They do not pretend you are signed in. Protected tRPC calls return unauthorized.
 
-The webhook signing secret `CLERK_WEBHOOK_SIGNING_SECRET` is required before Clerk can mirror users into Postgres. Until a webhook is delivered, membership rows exist only from `pnpm db:seed` or a direct insert. Seed clerk ids are fictional.
+The webhook signing secret `CLERK_WEBHOOK_SIGNING_SECRET` keeps later Clerk changes in sync. A signed-in request also copies the active organization membership into Postgres when that row is missing, so the first workspace or capture call does not wait for a webhook. Seed clerk ids are fictional and do not match a live account.
 
 ## Database
 
