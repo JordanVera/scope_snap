@@ -1,6 +1,6 @@
 # Development
 
-**Status:** Commands below match the Phase 1 repository.
+**Status:** Commands below match the repository through Phase 2.
 
 ## Install and run
 

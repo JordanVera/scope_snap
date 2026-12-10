@@ -13,6 +13,8 @@
     "@scopesnap/api": "workspace:*",
     "@scopesnap/db": "workspace:*",
     "@scopesnap/design-tokens": "workspace:*",
+    "@scopesnap/validators": "workspace:*",
+    "@trpc/client": "^11.36.8",
     "@trpc/server": "^11.7.2",
     "next": "^16.0.7",
     "react": "19.3.0",

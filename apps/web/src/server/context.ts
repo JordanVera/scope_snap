@@ -15,7 +15,9 @@ export async function createContext(): Promise<Context> {
     return empty;
   }
 
-  const session = await auth();
+  // Session tokens only: the cookie on the web, and the bearer JWT from the phone.
+  // Machine and API-key tokens are not organization memberships.
+  const session = await auth({ acceptsToken: "session_token" });
   if (!session.userId) {
     return empty;
   }

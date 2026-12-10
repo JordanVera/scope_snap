@@ -1,33 +1,60 @@
-import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
+import { loadWorkspace } from "@/server/caller";
 
-export default async function ContractorHomePage() {
-  const configured = Boolean(
-    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY,
-  );
-  const session = configured ? await auth() : null;
+export default async function ProjectListPage() {
+  const loaded = await loadWorkspace();
+  if (!loaded.mirrored || !loaded.workspace) {
+    return (
+      <main className="mx-auto max-w-3xl px-6 py-16">
+        <h1 className="text-4xl font-semibold">Workspace</h1>
+        <p className="text-muted mt-4 max-w-xl text-base leading-relaxed">
+          Signed in. Membership has not been mirrored yet.
+        </p>
+      </main>
+    );
+  }
+
+  const projects = await loaded.caller.projects.list();
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-16">
-      <p className="text-primary text-sm tracking-[0.18em] uppercase">Workspace</p>
-      <h1 className="mt-3 text-4xl font-semibold">Contractor shell</h1>
-      <p className="text-muted mt-4 max-w-xl text-base leading-relaxed">
-        Projects, estimates, and the price book arrive in later phases. This screen confirms
-        the authenticated app route.
-      </p>
-      <dl className="border-border mt-10 grid gap-4 border-t pt-6 text-sm">
-        <div className="flex justify-between gap-6">
-          <dt className="text-muted">Signed in</dt>
-          <dd className="numeric">{session?.userId ? "Yes" : "No"}</dd>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-primary text-sm tracking-[0.18em] uppercase">Projects</p>
+          <h1 className="mt-3 text-4xl font-semibold">{loaded.workspace.name}</h1>
         </div>
-        <div className="flex justify-between gap-6">
-          <dt className="text-muted">Active organization</dt>
-          <dd className="numeric">{session?.orgId ?? "None"}</dd>
-        </div>
-      </dl>
-      <Link href="/" className="text-primary mt-10 inline-block text-sm">
-        Back to the product site
-      </Link>
+        {loaded.workspace.canCreateProject ? (
+          <Link
+            href="/app/projects/new"
+            className="bg-primary text-primary-foreground hover:bg-primary-hover inline-flex min-h-12 items-center rounded-md px-4 text-sm font-medium"
+          >
+            New project
+          </Link>
+        ) : (
+          <p className="text-muted max-w-xs text-sm">
+            Your role can open projects. Creating them needs an estimator, administrator, or owner.
+          </p>
+        )}
+      </div>
+      {projects.length === 0 ? (
+        <p className="text-muted mt-10 text-base">No projects yet.</p>
+      ) : (
+        <ul className="mt-10 grid gap-3">
+          {projects.map((project) => (
+            <li key={project.id}>
+              <Link
+                href={`/app/projects/${project.id}`}
+                className="border-border hover:bg-surface block rounded-md border px-4 py-4"
+              >
+                <span className="block text-base font-medium">{project.name}</span>
+                <span className="text-muted mt-1 block text-sm">
+                  {project.customerName} · {project.propertyName}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </main>
   );
 }

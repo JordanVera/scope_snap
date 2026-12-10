@@ -36,7 +36,7 @@ export default function HomePage() {
             href="/app"
             className="border-border hover:bg-surface inline-flex min-h-12 items-center rounded-md border px-5 text-sm"
           >
-            Contractor shell
+            Open workspace
           </Link>
         </div>
       </section>

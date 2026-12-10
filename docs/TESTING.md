@@ -1,6 +1,6 @@
 # Testing
 
-**Status:** Vitest covers permission policy and the protected procedure’s unauthorized path. Playwright, Maestro, and AI evaluations are planned. Physical device tests are mandatory later and are not replaced by a simulator.
+**Status:** Vitest covers permission policy, procedure access, and Postgres tenant isolation for projects. Playwright, Maestro, and AI evaluations are planned. Physical device tests are mandatory later and are not replaced by a simulator.
 
 ## Now
 
@@ -12,6 +12,8 @@ pnpm boundaries
 ```
 
 Policy tests deny `estimate:view_financials` to a field technician and allow it to an owner. Procedure tests call the router with an empty session and expect `UNAUTHORIZED`. They also call it with a membership fixture and expect the stored role, without Clerk and without a database.
+
+Company procedures reject a missing membership with `PRECONDITION_FAILED` and reject project creation from a viewer or field technician with `FORBIDDEN`. An estimator reaches the tenant lookup. Postgres tests create two companies and assert the second cannot read the first company’s project, that a property cannot reference another company’s customer, and that an area cycle is rejected.
 
 `pnpm boundaries` fails if `apps/mobile` value-imports `@scopesnap/api` or imports `@scopesnap/db`.
 

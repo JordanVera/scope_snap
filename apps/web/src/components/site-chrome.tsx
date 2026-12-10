@@ -5,7 +5,12 @@ import type { ReactNode } from "react";
 
 export function SiteChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  if (pathname === "/p" || pathname.startsWith("/p/")) {
+  if (
+    pathname === "/p" ||
+    pathname.startsWith("/p/") ||
+    pathname === "/app" ||
+    pathname.startsWith("/app/")
+  ) {
     return null;
   }
 

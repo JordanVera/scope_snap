@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** Package boundaries, tenancy, and the Phase 1 API are implemented. Packages named for later phases are not created until that phase has real code.
+**Status:** Package boundaries, tenancy, and the Phase 2 company API are implemented. Packages named for later phases are not created until that phase has real code.
 
 ## Shape
 
@@ -8,16 +8,16 @@ pnpm workspaces and Turborepo. One lockfile.
 
 | Path | Responsibility | Status |
 | --- | --- | --- |
-| `apps/mobile` | Expo Router field app | Foundation |
-| `apps/web` | Marketing shell, contractor shell, proposal route, HTTP edges | Foundation |
+| `apps/mobile` | Expo Router field app | Projects and workspace |
+| `apps/web` | Marketing shell, contractor workspace, proposal route, HTTP edges | Projects and workspace |
 | `packages/config` | TypeScript, ESLint, Prettier | Built |
 | `packages/design-tokens` | Shared color and type tokens | Built |
 | `packages/domain` | IDs, roles, lifecycles, entitlements | Built for Phase 1 types |
 | `packages/auth` | Permission policies. No database access | Built |
 | `packages/validators` | Zod contracts, decimal strings | Built |
-| `packages/db` | Prisma schema, client, tenant lookups | Phase 1 tables |
-| `packages/api` | tRPC routers and services | Session router |
-| `packages/ui-native` | Shared native primitives | Built for the shell |
+| `packages/db` | Prisma schema, client, tenant lookups | Phase 2 tables |
+| `packages/api` | tRPC routers and services | Company and project routers |
+| `packages/ui-native` | Shared native primitives | Screen, button, and field |
 | `packages/estimating` | Deterministic money | Planned, Phase 6 |
 | `packages/ai` | Providers, prompts, stages | Planned, Phase 5 |
 | `packages/storage` | Private object storage | Planned, Phase 4 |
@@ -39,7 +39,7 @@ ESLint blocks the mobile app from importing `@scopesnap/db` and from value-impor
 
 Clerk is the identity provider and the organization directory. ScopeSnap stores internal UUIDv7 keys plus `clerkUserId` and `clerkOrganizationId`. Roles are mirrored into `OrganizationMembership` by the Clerk webhook. API authorization reads that row and evaluates `packages/auth`. Hiding a button is not a security boundary.
 
-Every protected procedure checks authentication, active organization membership, the permission, and resource ownership. Phase 1 enforces authentication and can resolve a stored membership. Resource ownership checks arrive with the resources.
+Every protected procedure checks authentication. Company procedures also require a mirrored membership, the permission for writes, and a resource in that organization. A missing or cross-tenant id is not found.
 
 ## Identifiers
 

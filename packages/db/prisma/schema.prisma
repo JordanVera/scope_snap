@@ -39,7 +39,14 @@ model Organization {
 
   memberships OrganizationMembership[]
   settings    OrganizationSettings?
+  branding    OrganizationBranding?
   auditLogs   AuditLog[]
+  customers   Customer[]
+  contacts    CustomerContact[]
+  properties  Property[]
+  areas       PropertyArea[]
+  projects    Project[]
+  assignments ProjectAssignment[]
 
   @@unique([id])
 }
@@ -52,8 +59,9 @@ model OrganizationMembership {
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments  ProjectAssignment[]
 
   @@unique([organizationId, userId])
   @@unique([id, organizationId])
@@ -86,4 +94,140 @@ model AuditLog {
   actor        User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, createdAt])
+}
+
+model OrganizationBranding {
+  id             String   @id @db.Uuid
+  organizationId String   @unique @db.Uuid
+  legalName      String
+  phone          String?
+  email          String?
+  website        String?
+  proposalNote   String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([id, organizationId])
+}
+
+model Customer {
+  id             String    @id @db.Uuid
+  organizationId String    @db.Uuid
+  displayName    String
+  notes          String?
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contacts     CustomerContact[]
+  properties   Property[]
+  projects     Project[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, archivedAt])
+}
+
+model CustomerContact {
+  id             String    @id @db.Uuid
+  organizationId String    @db.Uuid
+  customerId     String    @db.Uuid
+  name           String
+  email          String?
+  phone          String?
+  label          String?
+  isPrimary      Boolean   @default(false)
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, customerId])
+}
+
+model Property {
+  id             String    @id @db.Uuid
+  organizationId String    @db.Uuid
+  customerId     String    @db.Uuid
+  name           String
+  line1          String
+  line2          String?
+  city           String
+  region         String
+  postalCode     String
+  country        String    @default("US")
+  notes          String?
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer       @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  areas        PropertyArea[]
+  projects     Project[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, customerId])
+  @@index([organizationId, archivedAt])
+}
+
+model PropertyArea {
+  id             String    @id @db.Uuid
+  organizationId String    @db.Uuid
+  propertyId     String    @db.Uuid
+  parentAreaId   String?   @db.Uuid
+  name           String
+  sortOrder      Int       @default(0)
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  property     Property      @relation(fields: [propertyId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  parent       PropertyArea? @relation("AreaTree", fields: [parentAreaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  children     PropertyArea[] @relation("AreaTree")
+
+  @@unique([id, organizationId])
+  @@index([organizationId, propertyId])
+}
+
+model Project {
+  id             String    @id @db.Uuid
+  organizationId String    @db.Uuid
+  customerId     String    @db.Uuid
+  propertyId     String    @db.Uuid
+  name           String
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer            @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  property     Property            @relation(fields: [propertyId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  assignments  ProjectAssignment[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, archivedAt])
+}
+
+model ProjectAssignment {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  projectId      String   @db.Uuid
+  membershipId   String   @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project                @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  membership   OrganizationMembership @relation(fields: [membershipId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([projectId, membershipId])
+  @@unique([id, organizationId])
+  @@index([organizationId, projectId])
 }

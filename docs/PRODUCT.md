@@ -1,6 +1,6 @@
 # Product
 
-**Status:** Vision and scope are decided. The running product is the Phase 1 foundation: accounts can be wired to Clerk, and a protected session procedure exists. Walkthrough capture, estimates, and proposals are not implemented.
+**Status:** Vision and scope are decided. Accounts, companies, customers, properties, nested areas, projects, and assignments run on mobile and web. Walkthrough capture, estimates, and proposals are not implemented.
 
 ## Promise
 

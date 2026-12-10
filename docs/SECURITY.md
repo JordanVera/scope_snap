@@ -1,6 +1,6 @@
 # Security
 
-**Status:** Phase 1 enforces authentication on the protected procedure, stores roles, and keeps secrets out of the client bundle. Tenant isolation tests for business records arrive with those records. This is not a certification and not a completed security review.
+**Status:** Phase 2 enforces authentication, membership, and role checks on company procedures, and Postgres tests cover cross-tenant project reads. Secrets stay out of the client bundle. This is not a certification and not a completed security review.
 
 ## Rules in force
 

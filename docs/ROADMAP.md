@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status:** Phase 0 and Phase 1 are the current repository. Later phases are not started.
+**Status:** Phase 0, Phase 1, and Phase 2 are in this repository. Later phases are not started.
 
 ## Phase 0 — Architecture
 
@@ -14,7 +14,7 @@ Done when the checks in [TESTING.md](TESTING.md) pass.
 
 ## Phase 2 — Organization and projects
 
-Onboarding, company profile, workspace switching, customers, properties, hierarchical areas, projects, assignments, and the first real mobile and web project screens.
+Built. Onboarding, company profile, workspace switching, customers, properties, hierarchical areas, projects, assignments, and the first real mobile and web project screens.
 
 Acceptance: a user creates an organization, customer, property, and project. Another organization cannot read them. Roles change what each employee can do. The same project appears on mobile and web.
 

@@ -1,6 +1,6 @@
 # ADR 0001 — Composite tenant foreign keys
 
-**Status:** Accepted. The pattern is documented and the Phase 1 membership and settings tables carry `(id, organizationId)` uniqueness. Child business tables that use the composite foreign key are not created yet.
+**Status:** Accepted. Phase 1 membership and settings, and the Phase 2 commercial tables, carry `(id, organizationId)` uniqueness. Child rows use that pair as the foreign key.
 
 ## Decision
 

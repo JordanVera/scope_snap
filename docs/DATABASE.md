@@ -1,6 +1,6 @@
 # Database
 
-**Status:** Phase 1 tables exist in Prisma and are migrated. Every other entity below is planned and has no table yet.
+**Status:** Phase 1 tenancy tables and Phase 2 commercial tables exist in Prisma and are migrated. Every other entity below is planned and has no table yet.
 
 PostgreSQL via Prisma ORM 7. The connection string lives in `prisma.config.ts`, not in the schema. The runtime client uses `@prisma/adapter-pg`. Local development uses Docker Compose. Hosted Postgres is planned on Neon, with a pooled URL for the app and a direct URL for migrations.
 
@@ -24,11 +24,20 @@ PostgreSQL via Prisma ORM 7. The connection string lives in `prisma.config.ts`, 
 
 Roles: `OWNER`, `ADMINISTRATOR`, `ESTIMATOR`, `FIELD_TECHNICIAN`, `VIEWER`.
 
+## Phase 2 tables
+
+- `Customer` — display name, optional notes, `archivedAt`
+- `CustomerContact` — name, optional email, phone, and label, primary flag
+- `Property` — customer, site name, address, optional notes, `archivedAt`
+- `PropertyArea` — property, optional parent area, name, sort order, `archivedAt`
+- `Project` — customer, property, name, `archivedAt`
+- `ProjectAssignment` — project and membership, unique per pair
+- `OrganizationBranding` — one row per organization: legal name, phone, email, website, proposal note
+
 ## Planned entities
 
 Introduced by migration in the phase that needs them.
 
-- Phase 2: `Customer`, `CustomerContact`, `Property`, `PropertyArea` (parent area), `Project`, `ProjectAssignment`, `OrganizationBranding`
 - Phase 4: `Walkthrough`, `WalkthroughSegment`, `MediaAsset`, `MediaUpload`, `Observation`, `Measurement`, `EvidenceReference`, `ProcessingJob`
 - Phase 5: `Transcript`, `TranscriptSegment`, `Scope`, `ScopeSection`, `ScopeItem`, `ScopeItemEvidence`, `FollowUpQuestion`, `FollowUpAnswer`
 - Phase 6: `PriceBook`, `PriceBookCategory`, `PriceBookItem`, `PriceBookItemVersion`, `PricingSuggestion`, `PricingFeedback`, `Estimate`, `EstimateVersion`, `EstimateSection`, `EstimateLineItem`, `EstimateAdjustment`, `EstimateTaxRule`
