@@ -1,0 +1,44 @@
+@import "tailwindcss";
+@import "uniwind";
+@import "@scopesnap/design-tokens/theme.css";
+
+@source "../";
+@source "../../../packages/ui-native/src";
+
+/* Uniwind needs a single family name. useFonts registers these exact names. */
+@theme {
+  --font-sans: "Inter";
+  --font-display: "Sora";
+}
+
+/*
+  Same tokens as theme.css. Uniwind collapses a :root media query to one scheme,
+  so each palette is repeated on the light and dark variants.
+*/
+@layer theme {
+  :root {
+    @variant dark {
+      --background: #07090c;
+      --foreground: #e8edf3;
+      --surface: #0d1117;
+      --surface-2: #161c24;
+      --border: #232836;
+      --muted: #a0a4a9;
+      --primary: #0a84ff;
+      --primary-hover: #3d9eff;
+      --primary-foreground: #e8edf3;
+    }
+
+    @variant light {
+      --background: #e8edf3;
+      --foreground: #07090c;
+      --surface: #ffffff;
+      --surface-2: #ffffff;
+      --border: #b6bbc0;
+      --muted: #4f5256;
+      --primary: #0a84ff;
+      --primary-hover: #3d9eff;
+      --primary-foreground: #e8edf3;
+    }
+  }
+}

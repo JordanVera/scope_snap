@@ -1,0 +1,66 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ExpoConfig } from "expo/config";
+
+const rootEnv = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.env");
+if (fs.existsSync(rootEnv)) {
+  for (const line of fs.readFileSync(rootEnv, "utf8").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || !trimmed.includes("=")) {
+      continue;
+    }
+    const separator = trimmed.indexOf("=");
+    const key = trimmed.slice(0, separator).trim();
+    const value = trimmed.slice(separator + 1).trim();
+    if (key && process.env[key] === undefined) {
+      process.env[key] = value;
+    }
+  }
+}
+
+const config: ExpoConfig = {
+  name: "ScopeSnap",
+  slug: "scopesnap",
+  scheme: "scopesnap",
+  version: "0.0.0",
+  orientation: "portrait",
+  icon: "./assets/icon.png",
+  userInterfaceStyle: "automatic",
+  ios: {
+    supportsTablet: true,
+    bundleIdentifier: "com.scopesnap.app",
+  },
+  android: {
+    package: "com.scopesnap.app",
+    adaptiveIcon: {
+      foregroundImage: "./assets/android-icon-foreground.png",
+      monochromeImage: "./assets/android-icon-monochrome.png",
+      backgroundColor: "#07090C",
+    },
+  },
+  web: {
+    favicon: "./assets/favicon.png",
+  },
+  plugins: [
+    "expo-router",
+    "expo-web-browser",
+    [
+      "expo-splash-screen",
+      {
+        backgroundColor: "#07090C",
+        image: "./assets/splash-icon.png",
+        imageWidth: 220,
+        resizeMode: "contain",
+      },
+    ],
+  ],
+  experiments: {
+    typedRoutes: true,
+  },
+  extra: {
+    apiUrl: process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000",
+  },
+};
+
+export default config;
