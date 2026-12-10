@@ -1,6 +1,6 @@
 # Offline sync
 
-**Status:** Planned. Not implemented. Phase 3 owns on-device persistence. Phase 4 owns the server outbox protocol. This document is the decision record so those phases do not reopen the design.
+**Status:** On-device SQLite, the document directory, and `local_only` outbox rows are in the mobile app. Nothing syncs, retries, or deletes media. Phase 4 owns the server outbox protocol. This document remains the decision record.
 
 The phone is the system of record until the server confirms the upload.
 

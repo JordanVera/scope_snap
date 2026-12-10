@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status:** Phase 0, Phase 1, and Phase 2 are in this repository. Later phases are not started.
+**Status:** Phase 0, Phase 1, Phase 2, and Phase 3 are in this repository. Later phases are not started.
 
 ## Phase 0 — Architecture
 
@@ -20,7 +20,7 @@ Acceptance: a user creates an organization, customer, property, and project. Ano
 
 ## Phase 3 — Walkthrough capture
 
-Camera-first capture, video, narration, photos, notes, measurements, room transitions, SQLite, document-directory media, review, and restart recovery. Offline. No AI yet.
+Built on the phone. A development build records video, bookmarks, photos, voice notes, notes, measurements, and room changes into SQLite and the document directory. The outbox rows stay `local_only`. Expo Go shows that the camera is unavailable. Upload, server media, and AI remain later phases. A simulator recording is not proof.
 
 ## Phase 4 — Sync and media
 

@@ -8,9 +8,9 @@ AI proposes observations, questions, and price matches. Deterministic code owns 
 
 ## Status
 
-Phase 0 (architecture), Phase 1 (monorepo foundation), and Phase 2 (organizations and projects) are in this repository.
+Phase 0 (architecture), Phase 1 (monorepo foundation), Phase 2 (organizations and projects), and Phase 3 (on-phone walkthrough capture) are in this repository.
 
-Capture, synchronization, AI scope generation, the estimating engine, proposals, and Jobber are specified and **not built**. Documents that describe them say so at the top.
+Upload, synchronization, AI scope generation, the estimating engine, proposals, and Jobber are specified and **not built**. Documents that describe them say so at the top.
 
 ## Requirements
 

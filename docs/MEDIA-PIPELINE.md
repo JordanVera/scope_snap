@@ -1,6 +1,6 @@
 # Media pipeline
 
-**Status:** Planned. Not implemented. No bucket, upload route, or worker is live. The completion route in the web app returns a not-implemented response.
+**Status:** Local capture is on the phone. No bucket, upload route, or worker is live. Phase 4 owns upload and processing. The completion route in the web app returns a not-implemented response.
 
 ## Privacy
 

@@ -4,7 +4,9 @@ import { config as loadEnv } from "dotenv";
 import { createId } from "@scopesnap/domain";
 import { getDb } from "./index";
 
-loadEnv({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../.env") });
+loadEnv({
+  path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../.env"),
+});
 
 const db = getDb();
 
@@ -73,8 +75,12 @@ async function main() {
     },
   });
 
-  const ada = await db.user.findUniqueOrThrow({ where: { clerkUserId: "seed_clerk_user_ada" } });
-  const ben = await db.user.findUniqueOrThrow({ where: { clerkUserId: "seed_clerk_user_ben" } });
+  const ada = await db.user.findUniqueOrThrow({
+    where: { clerkUserId: "seed_clerk_user_ada" },
+  });
+  const ben = await db.user.findUniqueOrThrow({
+    where: { clerkUserId: "seed_clerk_user_ben" },
+  });
 
   await db.organizationMembership.upsert({
     where: { organizationId_userId: { organizationId: north.id, userId: ada.id } },
@@ -165,7 +171,11 @@ async function ensureSample(input: {
 
   const property =
     (await db.property.findFirst({
-      where: { organizationId: input.organizationId, customerId: customer.id, name: input.propertyName },
+      where: {
+        organizationId: input.organizationId,
+        customerId: customer.id,
+        name: input.propertyName,
+      },
     })) ??
     (await db.property.create({
       data: {
@@ -183,7 +193,11 @@ async function ensureSample(input: {
 
   const root =
     (await db.propertyArea.findFirst({
-      where: { organizationId: input.organizationId, propertyId: property.id, name: input.rootArea },
+      where: {
+        organizationId: input.organizationId,
+        propertyId: property.id,
+        name: input.rootArea,
+      },
     })) ??
     (await db.propertyArea.create({
       data: {
@@ -196,7 +210,11 @@ async function ensureSample(input: {
     }));
 
   const child = await db.propertyArea.findFirst({
-    where: { organizationId: input.organizationId, propertyId: property.id, name: input.childArea },
+    where: {
+      organizationId: input.organizationId,
+      propertyId: property.id,
+      name: input.childArea,
+    },
   });
   if (!child) {
     await db.propertyArea.create({

@@ -35,6 +35,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
           {project.property.line1}, {project.property.city}, {project.property.region}{" "}
           {project.property.postalCode}
         </p>
+        <p className="text-muted mt-4 text-sm">
+          Walkthroughs are recorded on the phone and are not on the server yet.
+        </p>
         <div className="mt-10">
           <ProjectEditor
             project={project}

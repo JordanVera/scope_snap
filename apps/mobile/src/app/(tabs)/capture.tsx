@@ -1,15 +1,81 @@
 import { Screen } from "@scopesnap/ui-native";
-import { Text, View } from "react-native";
+import { useEffect, useState, type ComponentType } from "react";
+import { Text } from "react-native";
+import { isExpoGo } from "@/capture/runtime";
+
+const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+function CaptureHomeLoader() {
+  const [Home, setHome] = useState<ComponentType | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void import("@/capture/capture-home")
+      .then((module) => {
+        if (live) {
+          setHome(() => module.CaptureHome);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          setFailed(true);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (failed) {
+    return (
+      <Screen title="Capture">
+        <Text className="font-sans text-base text-muted">
+          Camera preview is not active. This install cannot open the capture database.
+        </Text>
+      </Screen>
+    );
+  }
+
+  if (!Home) {
+    return (
+      <Screen title="Capture">
+        <Text className="font-sans text-base text-muted">Opening capture…</Text>
+      </Screen>
+    );
+  }
+
+  return <Home />;
+}
 
 export default function CaptureScreen() {
+  if (isExpoGo()) {
+    return (
+      <Screen title="Capture" subtitle="Recording needs a development build.">
+        <ViewUnavailable />
+      </Screen>
+    );
+  }
+
+  if (!publishableKey) {
+    return (
+      <Screen title="Capture">
+        <Text className="font-sans text-base text-muted">
+          Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before recording a
+          walkthrough.
+        </Text>
+      </Screen>
+    );
+  }
+
+  return <CaptureHomeLoader />;
+}
+
+function ViewUnavailable() {
   return (
-    <Screen title="Capture" subtitle="The camera surface arrives with walkthrough recording.">
-      <View className="min-h-56 items-center justify-center rounded-md border border-border bg-surface">
-        <Text className="font-sans text-base text-muted">Camera preview is not active.</Text>
-      </View>
-      <Text className="font-sans text-sm text-muted">
-        Video, photos, notes, and room transitions are Phase 3. This build does not record.
-      </Text>
-    </Screen>
+    <Text className="font-sans text-base text-muted">
+      Camera preview is not active. Expo Go cannot load the camera. Use a development build from
+      expo run:ios or expo run:android.
+    </Text>
   );
 }

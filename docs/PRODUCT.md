@@ -1,6 +1,6 @@
 # Product
 
-**Status:** Vision and scope are decided. Accounts, companies, customers, properties, nested areas, projects, and assignments run on mobile and web. Walkthrough capture, estimates, and proposals are not implemented.
+**Status:** Vision and scope are decided. Accounts, companies, customers, properties, nested areas, projects, and assignments run on mobile and web. Walkthrough capture stays on the phone and is not uploaded. Estimates and proposals are not implemented.
 
 ## Promise
 

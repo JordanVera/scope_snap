@@ -1,6 +1,6 @@
 # Development
 
-**Status:** Commands below match the repository through Phase 2.
+**Status:** Commands below match the repository through Phase 3.
 
 ## Install and run
 
@@ -15,7 +15,7 @@ pnpm dev
 
 Web: http://localhost:3000
 
-Mobile: Expo prints a dev-server URL. Camera, microphone, and SQLite durability need an EAS development build. Expo Go is enough to check Uniwind on the shell screens only.
+Mobile: Expo prints a dev-server URL. Camera, microphone, and SQLite durability need a development build. Verify recording with `expo run:ios` or `expo run:android`. Expo Go shows that the camera is unavailable. It is enough to check Uniwind on the shell screens only. A simulator recording is not proof.
 
 ## Clerk
 

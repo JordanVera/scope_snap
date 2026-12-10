@@ -1,0 +1,766 @@
+import type { SQLiteDatabase } from "expo-sqlite";
+import { createId } from "@scopesnap/domain";
+import { getDatabase } from "./database";
+import {
+  canCapture,
+  isDocumentRelativePath,
+  isMeasurementUnit,
+  measurementAccepted,
+  recoverWalkthrough,
+  segmentSaved,
+} from "./decisions";
+import { commitCaptureFile, deleteCommittedFile } from "./files";
+
+const savedMessage = "The capture was not saved on this phone.";
+
+type SessionRow = {
+  organization_id: string;
+  clerk_organization_id: string;
+  role: string;
+};
+
+type ProjectRow = {
+  project_id: string;
+  organization_id: string;
+  name: string;
+  customer_name: string;
+  property_name: string;
+  role: string;
+};
+
+type WalkthroughRow = {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  project_name: string;
+  customer_name: string;
+  property_name: string;
+  status: string;
+  interrupted: number;
+  active_area_id: string | null;
+  active_area_name: string | null;
+};
+
+export type CachedProjectInput = {
+  projectId: string;
+  organizationId: string;
+  name: string;
+  customerName: string;
+  propertyName: string;
+  role: string;
+};
+
+export type CachedAreaInput = {
+  areaId: string;
+  projectId: string;
+  organizationId: string;
+  name: string;
+  parentAreaId: string | null;
+};
+
+export type CaptureProject = {
+  projectId: string;
+  name: string;
+  customerName: string;
+  propertyName: string;
+};
+
+export type OpenWalkthrough = {
+  id: string;
+  projectId: string;
+  projectName: string;
+  status: "recording" | "review";
+  interrupted: boolean;
+};
+
+export type CaptureHomeData = {
+  closed: boolean;
+  closedReason: string | null;
+  canRecord: boolean;
+  projects: CaptureProject[];
+  openWalkthroughs: OpenWalkthrough[];
+};
+
+export type AreaChoice = {
+  areaId: string;
+  name: string;
+  parentAreaId: string | null;
+};
+
+export type WalkthroughView = {
+  id: string;
+  projectId: string;
+  projectName: string;
+  customerName: string;
+  propertyName: string;
+  status: "recording" | "review";
+  interrupted: boolean;
+  activeAreaName: string | null;
+  canRecord: boolean;
+};
+
+export type TimelineRow = {
+  id: string;
+  kind: "video" | "voice" | "photo" | "bookmark" | "note" | "measurement" | "room";
+  createdAt: string;
+  detail: string | null;
+};
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+function enqueue(
+  db: SQLiteDatabase,
+  input: {
+    organizationId: string;
+    entityId: string;
+    operationType: string;
+    payload: Record<string, unknown>;
+    dependencyIds: string[];
+  },
+): void {
+  db.runSync(
+    `INSERT INTO outbox (
+      id, organization_id, entity_id, operation_type, payload, dependency_ids,
+      idempotency_key, created_at, attempt_count, status, last_error, next_attempt_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'local_only', NULL, NULL)`,
+    [
+      createId(),
+      input.organizationId,
+      input.entityId,
+      input.operationType,
+      JSON.stringify(input.payload),
+      JSON.stringify(input.dependencyIds),
+      input.entityId,
+      now(),
+    ],
+  );
+}
+
+function readSession(db: SQLiteDatabase): SessionRow | null {
+  return db.getFirstSync<SessionRow>(
+    "SELECT organization_id, clerk_organization_id, role FROM session_cache WHERE id = 1",
+  );
+}
+
+function requireWalkthrough(db: SQLiteDatabase, walkthroughId: string): WalkthroughRow {
+  const row = db.getFirstSync<WalkthroughRow>(
+    `SELECT id, organization_id, project_id, project_name, customer_name, property_name,
+            status, interrupted, active_area_id, active_area_name
+     FROM walkthroughs WHERE id = ?`,
+    [walkthroughId],
+  );
+  if (!row) {
+    throw new Error("This walkthrough is not on this phone.");
+  }
+  return row;
+}
+
+function statusOf(value: string): "recording" | "review" {
+  return value === "recording" ? "recording" : "review";
+}
+
+function secondsLabel(durationMs: number | null): string | null {
+  if (durationMs === null) {
+    return null;
+  }
+  const seconds = Math.max(0, Math.round(durationMs / 1000));
+  return `${seconds} seconds`;
+}
+
+export function hasConsent(): boolean {
+  const row = getDatabase().getFirstSync<{ id: string }>("SELECT id FROM consent LIMIT 1");
+  return row !== null;
+}
+
+export function acceptConsent(): void {
+  const db = getDatabase();
+  if (hasConsent()) {
+    return;
+  }
+  db.runSync("INSERT INTO consent (id, accepted_at) VALUES (?, ?)", [createId(), now()]);
+}
+
+export function saveSession(input: {
+  organizationId: string;
+  clerkOrganizationId: string;
+  role: string;
+}): void {
+  const db = getDatabase();
+  db.runSync(
+    `INSERT INTO session_cache (id, organization_id, clerk_organization_id, role, updated_at)
+     VALUES (1, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       organization_id = excluded.organization_id,
+       clerk_organization_id = excluded.clerk_organization_id,
+       role = excluded.role,
+       updated_at = excluded.updated_at`,
+    [input.organizationId, input.clerkOrganizationId, input.role, now()],
+  );
+}
+
+export function replaceProjectCache(
+  organizationId: string,
+  projects: readonly CachedProjectInput[],
+  areas: readonly CachedAreaInput[],
+): void {
+  const db = getDatabase();
+  const kept = new Set(projects.map((project) => project.projectId));
+  const existing = db.getAllSync<{ project_id: string }>(
+    "SELECT project_id FROM project_cache WHERE organization_id = ?",
+    [organizationId],
+  );
+  db.withTransactionSync(() => {
+    for (const row of existing) {
+      if (kept.has(row.project_id)) {
+        continue;
+      }
+      const walkthrough = db.getFirstSync<{ id: string }>(
+        "SELECT id FROM walkthroughs WHERE project_id = ? LIMIT 1",
+        [row.project_id],
+      );
+      if (!walkthrough) {
+        db.runSync("DELETE FROM project_cache WHERE project_id = ?", [row.project_id]);
+        db.runSync("DELETE FROM area_cache WHERE project_id = ? AND origin = 'server'", [
+          row.project_id,
+        ]);
+      }
+    }
+    for (const project of projects) {
+      db.runSync(
+        `INSERT INTO project_cache (
+          project_id, organization_id, name, customer_name, property_name, role, cached_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(project_id) DO UPDATE SET
+          organization_id = excluded.organization_id,
+          name = excluded.name,
+          customer_name = excluded.customer_name,
+          property_name = excluded.property_name,
+          role = excluded.role,
+          cached_at = excluded.cached_at`,
+        [
+          project.projectId,
+          project.organizationId,
+          project.name,
+          project.customerName,
+          project.propertyName,
+          project.role,
+          now(),
+        ],
+      );
+      db.runSync("DELETE FROM area_cache WHERE project_id = ? AND origin = 'server'", [
+        project.projectId,
+      ]);
+    }
+    for (const area of areas) {
+      db.runSync(
+        `INSERT INTO area_cache (
+          area_id, project_id, organization_id, name, parent_area_id, origin
+        ) VALUES (?, ?, ?, ?, ?, 'server')
+        ON CONFLICT(area_id) DO UPDATE SET
+          project_id = excluded.project_id,
+          organization_id = excluded.organization_id,
+          name = excluded.name,
+          parent_area_id = excluded.parent_area_id,
+          origin = 'server'`,
+        [area.areaId, area.projectId, area.organizationId, area.name, area.parentAreaId],
+      );
+    }
+  });
+}
+
+export function loadCaptureHome(clerkOrganizationId: string | null): CaptureHomeData {
+  const empty: CaptureHomeData = {
+    closed: true,
+    closedReason: "Choose or create a company in Workspace.",
+    canRecord: false,
+    projects: [],
+    openWalkthroughs: [],
+  };
+  if (!clerkOrganizationId) {
+    return empty;
+  }
+  const db = getDatabase();
+  const session = readSession(db);
+  if (!session || session.clerk_organization_id !== clerkOrganizationId) {
+    return {
+      ...empty,
+      closedReason:
+        "Capture stays closed until this phone has saved your role for the active company. Open this tab while signed in and online.",
+    };
+  }
+  const projects = db
+    .getAllSync<ProjectRow>(
+      `SELECT project_id, organization_id, name, customer_name, property_name, role
+       FROM project_cache WHERE organization_id = ? ORDER BY name`,
+      [session.organization_id],
+    )
+    .map((project) => ({
+      projectId: project.project_id,
+      name: project.name,
+      customerName: project.customer_name,
+      propertyName: project.property_name,
+    }));
+  const openWalkthroughs = db
+    .getAllSync<WalkthroughRow>(
+      `SELECT id, organization_id, project_id, project_name, customer_name, property_name,
+              status, interrupted, active_area_id, active_area_name
+       FROM walkthroughs
+       WHERE organization_id = ? AND left_at IS NULL
+       ORDER BY started_at DESC`,
+      [session.organization_id],
+    )
+    .map((row) => ({
+      id: row.id,
+      projectId: row.project_id,
+      projectName: row.project_name,
+      status: statusOf(row.status),
+      interrupted: row.interrupted === 1,
+    }));
+  return {
+    closed: false,
+    closedReason: null,
+    canRecord: canCapture(session.role),
+    projects,
+    openWalkthroughs,
+  };
+}
+
+export function listAreas(projectId: string): AreaChoice[] {
+  return getDatabase()
+    .getAllSync<{ area_id: string; name: string; parent_area_id: string | null }>(
+      `SELECT area_id, name, parent_area_id FROM area_cache
+       WHERE project_id = ? ORDER BY name`,
+      [projectId],
+    )
+    .map((area) => ({
+      areaId: area.area_id,
+      name: area.name,
+      parentAreaId: area.parent_area_id,
+    }));
+}
+
+let recoveredThisProcess = false;
+
+export function recoverInterruptedWalkthroughs(): string[] {
+  if (recoveredThisProcess) {
+    return [];
+  }
+  recoveredThisProcess = true;
+  const db = getDatabase();
+  const rows = db.getAllSync<{ id: string }>(
+    "SELECT id FROM walkthroughs WHERE status = 'recording'",
+  );
+  const recoveredIds: string[] = [];
+  for (const row of rows) {
+    const segments = db.getAllSync<{ id: string }>(
+      "SELECT id FROM segments WHERE walkthrough_id = ?",
+      [row.id],
+    );
+    const decision = recoverWalkthrough({
+      status: "recording",
+      committedSegmentIds: segments.map((segment) => segment.id),
+      unfinishedFile: true,
+    });
+    db.runSync(
+      "UPDATE walkthroughs SET status = ?, interrupted = 1, ended_at = COALESCE(ended_at, ?) WHERE id = ? AND status = 'recording'",
+      [decision.status, now(), row.id],
+    );
+    recoveredIds.push(row.id);
+  }
+  return recoveredIds;
+}
+
+export function startWalkthrough(projectId: string): string {
+  const db = getDatabase();
+  const session = readSession(db);
+  if (!session || !canCapture(session.role)) {
+    throw new Error("Your role cannot record.");
+  }
+  if (!hasConsent()) {
+    throw new Error("Accept the recording notice first.");
+  }
+  const project = db.getFirstSync<ProjectRow>(
+    `SELECT project_id, organization_id, name, customer_name, property_name, role
+     FROM project_cache WHERE project_id = ? AND organization_id = ?`,
+    [projectId, session.organization_id],
+  );
+  if (!project) {
+    throw new Error("This project is not on this phone.");
+  }
+  const id = createId();
+  const startedAt = now();
+  db.withTransactionSync(() => {
+    db.runSync(
+      `INSERT INTO walkthroughs (
+        id, organization_id, project_id, project_name, customer_name, property_name,
+        status, started_at, ended_at, left_at, interrupted, active_area_id, active_area_name
+      ) VALUES (?, ?, ?, ?, ?, ?, 'recording', ?, NULL, NULL, 0, NULL, NULL)`,
+      [
+        id,
+        session.organization_id,
+        project.project_id,
+        project.name,
+        project.customer_name,
+        project.property_name,
+        startedAt,
+      ],
+    );
+    enqueue(db, {
+      organizationId: session.organization_id,
+      entityId: id,
+      operationType: "walkthrough.start",
+      payload: { projectId: project.project_id, status: "recording" },
+      dependencyIds: [],
+    });
+  });
+  return id;
+}
+
+export function getWalkthrough(walkthroughId: string): WalkthroughView | null {
+  const db = getDatabase();
+  const row = db.getFirstSync<WalkthroughRow>(
+    `SELECT id, organization_id, project_id, project_name, customer_name, property_name,
+            status, interrupted, active_area_id, active_area_name
+     FROM walkthroughs WHERE id = ?`,
+    [walkthroughId],
+  );
+  if (!row) {
+    return null;
+  }
+  const session = readSession(db);
+  const sameCompany = session?.organization_id === row.organization_id;
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    projectName: row.project_name,
+    customerName: row.customer_name,
+    propertyName: row.property_name,
+    status: statusOf(row.status),
+    interrupted: row.interrupted === 1,
+    activeAreaName: row.active_area_name,
+    canRecord: sameCompany && canCapture(session?.role ?? null),
+  };
+}
+
+export function listTimeline(walkthroughId: string): TimelineRow[] {
+  const db = getDatabase();
+  const segments = db.getAllSync<{
+    id: string;
+    kind: string;
+    duration_ms: number | null;
+    created_at: string;
+  }>(
+    "SELECT id, kind, duration_ms, created_at FROM segments WHERE walkthrough_id = ?",
+    [walkthroughId],
+  );
+  const entries = db.getAllSync<{
+    id: string;
+    type: string;
+    text: string | null;
+    measurement: string | null;
+    unit: string | null;
+    created_at: string;
+  }>(
+    "SELECT id, type, text, measurement, unit, created_at FROM entries WHERE walkthrough_id = ?",
+    [walkthroughId],
+  );
+  const rows: TimelineRow[] = [];
+  for (const segment of segments) {
+    const kind = segment.kind === "voice" ? "voice" : "video";
+    rows.push({
+      id: segment.id,
+      kind,
+      createdAt: segment.created_at,
+      detail: secondsLabel(segment.duration_ms),
+    });
+  }
+  for (const entry of entries) {
+    const kind = entry.type;
+    if (
+      kind !== "photo" &&
+      kind !== "bookmark" &&
+      kind !== "note" &&
+      kind !== "measurement" &&
+      kind !== "room"
+    ) {
+      continue;
+    }
+    let detail: string | null = entry.text;
+    if (kind === "bookmark") {
+      detail = "A photo was not taken.";
+    }
+    if (kind === "measurement" && entry.measurement && entry.unit) {
+      detail = `${entry.measurement} ${entry.unit}`;
+    }
+    rows.push({ id: entry.id, kind, createdAt: entry.created_at, detail });
+  }
+  rows.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  return rows;
+}
+
+export function finishWalkthrough(walkthroughId: string): void {
+  const db = getDatabase();
+  const row = requireWalkthrough(db, walkthroughId);
+  const endedAt = now();
+  db.withTransactionSync(() => {
+    db.runSync(
+      "UPDATE walkthroughs SET status = 'review', ended_at = ? WHERE id = ?",
+      [endedAt, walkthroughId],
+    );
+    enqueue(db, {
+      organizationId: row.organization_id,
+      entityId: walkthroughId,
+      operationType: "walkthrough.review",
+      payload: { status: "review" },
+      dependencyIds: [],
+    });
+  });
+}
+
+export function leaveWalkthrough(walkthroughId: string): void {
+  getDatabase().runSync("UPDATE walkthroughs SET left_at = ? WHERE id = ?", [
+    now(),
+    walkthroughId,
+  ]);
+}
+
+export function addLocalArea(projectId: string, name: string): { areaId: string; name: string } {
+  const label = name.trim();
+  if (!label) {
+    throw new Error("Enter a room name.");
+  }
+  const db = getDatabase();
+  const project = db.getFirstSync<ProjectRow>(
+    `SELECT project_id, organization_id, name, customer_name, property_name, role
+     FROM project_cache WHERE project_id = ?`,
+    [projectId],
+  );
+  if (!project) {
+    throw new Error("This project is not on this phone.");
+  }
+  const areaId = createId();
+  db.withTransactionSync(() => {
+    db.runSync(
+      `INSERT INTO area_cache (area_id, project_id, organization_id, name, parent_area_id, origin)
+       VALUES (?, ?, ?, ?, NULL, 'local')`,
+      [areaId, project.project_id, project.organization_id, label],
+    );
+    enqueue(db, {
+      organizationId: project.organization_id,
+      entityId: areaId,
+      operationType: "area.local",
+      payload: { projectId: project.project_id, name: label },
+      dependencyIds: [project.project_id],
+    });
+  });
+  return { areaId, name: label };
+}
+
+function insertEntry(
+  db: SQLiteDatabase,
+  input: {
+    walkthrough: WalkthroughRow;
+    type: "photo" | "bookmark" | "note" | "measurement" | "room";
+    segmentId?: string | null;
+    offsetMs?: number | null;
+    areaId?: string | null;
+    text?: string | null;
+    measurement?: string | null;
+    unit?: string | null;
+    relativePath?: string | null;
+    createdAt?: string;
+  },
+): string {
+  const id = createId();
+  const createdAt = input.createdAt ?? now();
+  db.runSync(
+    `INSERT INTO entries (
+      id, walkthrough_id, type, segment_id, offset_ms, area_id, text, measurement, unit, relative_path, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.walkthrough.id,
+      input.type,
+      input.segmentId ?? null,
+      input.offsetMs ?? null,
+      input.areaId ?? null,
+      input.text ?? null,
+      input.measurement ?? null,
+      input.unit ?? null,
+      input.relativePath ?? null,
+      createdAt,
+    ],
+  );
+  enqueue(db, {
+    organizationId: input.walkthrough.organization_id,
+    entityId: id,
+    operationType: `entry.${input.type}`,
+    payload: {
+      walkthroughId: input.walkthrough.id,
+      type: input.type,
+      segmentId: input.segmentId ?? null,
+      offsetMs: input.offsetMs ?? null,
+      areaId: input.areaId ?? null,
+      text: input.text ?? null,
+      measurement: input.measurement ?? null,
+      unit: input.unit ?? null,
+      relativePath: input.relativePath ?? null,
+    },
+    dependencyIds: [input.walkthrough.id],
+  });
+  return id;
+}
+
+async function commitRelativeFile(
+  walkthroughId: string,
+  cacheUri: string,
+  fallbackExtension: string,
+): Promise<string> {
+  const relativePath = await commitCaptureFile(walkthroughId, cacheUri, fallbackExtension);
+  if (!segmentSaved({ path: relativePath, committed: true }) || !isDocumentRelativePath(relativePath)) {
+    deleteCommittedFile(relativePath);
+    throw new Error(savedMessage);
+  }
+  return relativePath;
+}
+
+export async function saveVideoSegment(input: {
+  walkthroughId: string;
+  cacheUri: string;
+  startedAt: string;
+  durationMs: number;
+  bookmarks: readonly { offsetMs: number }[];
+}): Promise<void> {
+  const relativePath = await commitRelativeFile(input.walkthroughId, input.cacheUri, "mp4");
+  const db = getDatabase();
+  const walkthrough = requireWalkthrough(db, input.walkthroughId);
+  const segmentId = createId();
+  try {
+    db.withTransactionSync(() => {
+      db.runSync(
+        `INSERT INTO segments (
+          id, walkthrough_id, kind, relative_path, duration_ms, started_at, created_at
+        ) VALUES (?, ?, 'video', ?, ?, ?, ?)`,
+        [segmentId, walkthrough.id, relativePath, input.durationMs, input.startedAt, input.startedAt],
+      );
+      enqueue(db, {
+        organizationId: walkthrough.organization_id,
+        entityId: segmentId,
+        operationType: "segment.video",
+        payload: {
+          walkthroughId: walkthrough.id,
+          kind: "video",
+          relativePath,
+          durationMs: input.durationMs,
+        },
+        dependencyIds: [walkthrough.id],
+      });
+      for (const bookmark of input.bookmarks) {
+        insertEntry(db, {
+          walkthrough,
+          type: "bookmark",
+          segmentId,
+          offsetMs: bookmark.offsetMs,
+          text: "A photo was not taken.",
+          createdAt: new Date(new Date(input.startedAt).getTime() + bookmark.offsetMs).toISOString(),
+        });
+      }
+    });
+  } catch {
+    deleteCommittedFile(relativePath);
+    throw new Error(savedMessage);
+  }
+}
+
+export async function saveVoiceSegment(input: {
+  walkthroughId: string;
+  cacheUri: string;
+  startedAt: string;
+  durationMs: number;
+}): Promise<void> {
+  const relativePath = await commitRelativeFile(input.walkthroughId, input.cacheUri, "m4a");
+  const db = getDatabase();
+  const walkthrough = requireWalkthrough(db, input.walkthroughId);
+  const segmentId = createId();
+  try {
+    db.withTransactionSync(() => {
+      db.runSync(
+        `INSERT INTO segments (
+          id, walkthrough_id, kind, relative_path, duration_ms, started_at, created_at
+        ) VALUES (?, ?, 'voice', ?, ?, ?, ?)`,
+        [segmentId, walkthrough.id, relativePath, input.durationMs, input.startedAt, input.startedAt],
+      );
+      enqueue(db, {
+        organizationId: walkthrough.organization_id,
+        entityId: segmentId,
+        operationType: "segment.voice",
+        payload: {
+          walkthroughId: walkthrough.id,
+          kind: "voice",
+          relativePath,
+          durationMs: input.durationMs,
+        },
+        dependencyIds: [walkthrough.id],
+      });
+    });
+  } catch {
+    deleteCommittedFile(relativePath);
+    throw new Error(savedMessage);
+  }
+}
+
+export async function savePhoto(walkthroughId: string, cacheUri: string): Promise<void> {
+  const relativePath = await commitRelativeFile(walkthroughId, cacheUri, "jpg");
+  const db = getDatabase();
+  const walkthrough = requireWalkthrough(db, walkthroughId);
+  try {
+    db.withTransactionSync(() => {
+      insertEntry(db, { walkthrough, type: "photo", relativePath });
+    });
+  } catch {
+    deleteCommittedFile(relativePath);
+    throw new Error(savedMessage);
+  }
+}
+
+export function saveNote(walkthroughId: string, text: string): void {
+  const body = text.trim();
+  if (!body) {
+    throw new Error("Enter a note.");
+  }
+  const db = getDatabase();
+  const walkthrough = requireWalkthrough(db, walkthroughId);
+  db.withTransactionSync(() => {
+    insertEntry(db, { walkthrough, type: "note", text: body });
+  });
+}
+
+export function saveMeasurement(walkthroughId: string, value: string, unit: string): void {
+  const measurement = value.trim();
+  if (!measurementAccepted(measurement) || !isMeasurementUnit(unit)) {
+    throw new Error("Enter a decimal such as 12 or 12.5, and choose a unit.");
+  }
+  const db = getDatabase();
+  const walkthrough = requireWalkthrough(db, walkthroughId);
+  db.withTransactionSync(() => {
+    insertEntry(db, { walkthrough, type: "measurement", measurement, unit });
+  });
+}
+
+export function saveRoom(walkthroughId: string, areaId: string, label: string): void {
+  const name = label.trim();
+  if (!name) {
+    throw new Error("Enter a room name.");
+  }
+  const db = getDatabase();
+  const walkthrough = requireWalkthrough(db, walkthroughId);
+  db.withTransactionSync(() => {
+    db.runSync(
+      "UPDATE walkthroughs SET active_area_id = ?, active_area_name = ? WHERE id = ?",
+      [areaId, name, walkthrough.id],
+    );
+    insertEntry(db, { walkthrough, type: "room", areaId, text: name });
+  });
+}

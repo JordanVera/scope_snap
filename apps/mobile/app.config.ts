@@ -54,6 +54,28 @@ const config: ExpoConfig = {
         resizeMode: "contain",
       },
     ],
+    [
+      "expo-camera",
+      {
+        cameraPermission:
+          "ScopeSnap uses the camera so a contractor can record a job walkthrough.",
+        microphonePermission:
+          "ScopeSnap uses the microphone so a contractor can narrate a job walkthrough.",
+        recordAudioAndroid: true,
+        barcodeScannerEnabled: false,
+      },
+    ],
+    [
+      "expo-audio",
+      {
+        microphonePermission:
+          "ScopeSnap uses the microphone so a contractor can narrate a job walkthrough.",
+        recordAudioAndroid: true,
+        enableBackgroundRecording: false,
+        enableBackgroundPlayback: false,
+      },
+    ],
+    "expo-sqlite",
   ],
   experiments: {
     typedRoutes: true,

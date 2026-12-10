@@ -17,6 +17,23 @@ Company procedures reject a missing membership with `PRECONDITION_FAILED` and re
 
 `pnpm boundaries` fails if `apps/mobile` value-imports `@scopesnap/api` or imports `@scopesnap/db`.
 
+Capture decisions reject a cache path, accept a document-directory path only after the row commits, turn a recording-time photo intent into a bookmark, reject a measurement of `1e2`, and keep committed segments when an unfinished recording is dropped. Those tests do not open a camera.
+
+## Physical device check
+
+Not run. A simulator recording does not count. On a development build from `expo run:ios` or `expo run:android`, after the project is already on the phone and the network is off:
+
+- Start a walkthrough.
+- Record, bookmark while recording, and stop.
+- Take a photo while stopped.
+- Add a note and a measurement.
+- Change rooms.
+- Background the app.
+- Force-quit.
+- Reopen the review and confirm every committed segment is still listed.
+
+Do not claim this passed until it is done on a device.
+
 ## Phase 1 manual checks
 
 - `pnpm dev:web` serves the marketing shell.

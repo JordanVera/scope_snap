@@ -1,6 +1,6 @@
 # ADR 0007 — Bookmarks instead of unproven live stills
 
-**Status:** Accepted. Capture is not built. The rule applies when it is.
+**Status:** Accepted. While video is recording, the phone writes a bookmark and does not call `takePictureAsync`. A server frame at that time remains Phase 4.
 
 ## Decision
 
