@@ -5,7 +5,7 @@ import { Button, Screen } from "@scopesnap/ui-native";
 import { router, type Href } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, Text, TextInput, useColorScheme, View } from "react-native";
+import { Image, Pressable, Text, TextInput, useColorScheme, View } from "react-native";
 import { BrandMark } from "@/components/brand-mark";
 import { BrandStage } from "@/components/brand-stage";
 import {
@@ -431,12 +431,19 @@ export default function SignInScreen() {
       {phase.name === "credentials" ? (
         <>
           <Pressable
+            accessibilityLabel="Continue with Google"
             accessibilityRole="button"
             accessibilityState={{ disabled: pending }}
             disabled={pending}
             onPress={() => void continueWithGoogle()}
-            className="min-h-12 items-center justify-center rounded-md border border-border bg-surface px-5 active:opacity-80 disabled:opacity-50"
+            className="min-h-12 flex-row items-center justify-center gap-3 rounded-md border border-border bg-surface px-5 active:opacity-80 disabled:opacity-50"
           >
+            <Image
+              accessibilityIgnoresInvertColors
+              source={require("../../assets/google-logo.png")}
+              className="h-5 w-5"
+              resizeMode="contain"
+            />
             <Text className="font-sans text-base text-foreground">
               Continue with Google
             </Text>
