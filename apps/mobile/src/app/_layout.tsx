@@ -50,7 +50,8 @@ export default function RootLayout() {
     return null;
   }
 
-  const backgroundColor = scheme === "light" ? palette.light.background : palette.background;
+  const backgroundColor =
+    scheme === "light" ? palette.light.background : palette.background;
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor }}>
@@ -60,7 +61,7 @@ export default function RootLayout() {
           <AuthenticatedStack backgroundColor={backgroundColor} />
         </ClerkProvider>
       ) : (
-        <BrandStage pitch scan>
+        <BrandStage heading="Sign-in unavailable">
           <Text className="font-sans text-base text-muted">
             Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before signing
             in. Protected API calls stay rejected.
@@ -75,7 +76,7 @@ function AuthenticatedStack({ backgroundColor }: { backgroundColor: string }) {
   const { isLoaded, isSignedIn } = useAuth();
 
   if (!isLoaded) {
-    return <BrandStage pitch scan />;
+    return <BrandStage />;
   }
 
   const signedIn = isSignedIn === true;
