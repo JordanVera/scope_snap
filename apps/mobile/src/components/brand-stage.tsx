@@ -115,6 +115,7 @@ function HairlineGrid({ color }: { color: string }) {
     >
       <Path
         d="M1 0 V4 M2 0 V4 M3 0 V4 M0 1 H4 M0 2 H4 M0 3 H4"
+        fill="none"
         stroke={color}
         strokeWidth={0.02}
       />
@@ -122,9 +123,14 @@ function HairlineGrid({ color }: { color: string }) {
   );
 }
 
-function ScanLine() {
+function ScanLine({ distance }: { distance: number }) {
   const reduceMotion = useReducedMotion();
   const progress = useSharedValue(0);
+  const travel = useSharedValue(Math.max(distance - 2, 0));
+
+  useEffect(() => {
+    travel.value = Math.max(distance - 2, 0);
+  }, [distance, travel]);
 
   useEffect(() => {
     if (reduceMotion) {
@@ -140,7 +146,7 @@ function ScanLine() {
   }, [progress, reduceMotion]);
 
   const style = useAnimatedStyle(() => ({
-    transform: [{ translateY: progress.value * (frameSize - 2) }],
+    transform: [{ translateY: progress.value * travel.value }],
   }));
 
   return (
