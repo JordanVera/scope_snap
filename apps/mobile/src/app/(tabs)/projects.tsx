@@ -32,7 +32,7 @@ function ProjectsBody() {
       return;
     }
     if (!orgId) {
-      setMessage("Choose or create a company in Workspace.");
+      setMessage("Choose or create a company in Settings.");
       setProjects([]);
       setCanCreate(false);
       return;
@@ -82,9 +82,6 @@ function ProjectsBody() {
           </Text>
         </Pressable>
       ))}
-      {!isSignedIn && isLoaded ? (
-        <Button label="Sign in" onPress={() => router.push("/sign-in")} />
-      ) : null}
       {canCreate ? (
         <Button label="New project" onPress={() => router.push("/projects/new")} />
       ) : null}

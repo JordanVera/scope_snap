@@ -11,7 +11,7 @@ import {
   Sora_600SemiBold,
   Sora_700Bold,
 } from "@expo-google-fonts/sora";
-import { ClerkProvider } from "@clerk/expo";
+import { ClerkProvider, useAuth } from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
 import { palette } from "@scopesnap/design-tokens";
 import { useFonts } from "expo-font";
@@ -20,7 +20,8 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect } from "react";
-import { useColorScheme } from "react-native";
+import { Text, useColorScheme } from "react-native";
+import { BrandStage } from "@/components/brand-stage";
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
@@ -50,28 +51,52 @@ export default function RootLayout() {
   }
 
   const backgroundColor = scheme === "light" ? palette.light.background : palette.background;
-  const stack = (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <StatusBar style={scheme === "light" ? "dark" : "light"} />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor },
-        }}
-      >
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="sign-in" />
-      </Stack>
-    </GestureHandlerRootView>
-  );
-
-  if (!publishableKey) {
-    return stack;
-  }
 
   return (
-    <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
-      {stack}
-    </ClerkProvider>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor }}>
+      <StatusBar style={scheme === "light" ? "dark" : "light"} />
+      {publishableKey ? (
+        <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
+          <AuthenticatedStack backgroundColor={backgroundColor} />
+        </ClerkProvider>
+      ) : (
+        <BrandStage pitch scan>
+          <Text className="font-sans text-base text-muted">
+            Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before signing
+            in. Protected API calls stay rejected.
+          </Text>
+        </BrandStage>
+      )}
+    </GestureHandlerRootView>
+  );
+}
+
+function AuthenticatedStack({ backgroundColor }: { backgroundColor: string }) {
+  const { isLoaded, isSignedIn } = useAuth();
+
+  if (!isLoaded) {
+    return <BrandStage pitch scan />;
+  }
+
+  const signedIn = isSignedIn === true;
+
+  return (
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        contentStyle: { backgroundColor },
+      }}
+    >
+      <Stack.Protected guard={signedIn} redirectTo="/sign-in">
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="walkthrough/[walkthroughId]" />
+        <Stack.Screen name="review/[walkthroughId]" />
+        <Stack.Screen name="projects/new" />
+        <Stack.Screen name="projects/[projectId]" />
+      </Stack.Protected>
+      <Stack.Protected guard={!signedIn} redirectTo="/">
+        <Stack.Screen name="sign-in" />
+      </Stack.Protected>
+    </Stack>
   );
 }

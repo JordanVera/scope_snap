@@ -273,7 +273,7 @@ export function replaceProjectCache(
 export function loadCaptureHome(clerkOrganizationId: string | null): CaptureHomeData {
   const empty: CaptureHomeData = {
     closed: true,
-    closedReason: "Choose or create a company in Workspace.",
+    closedReason: "Choose or create a company in Settings.",
     canRecord: false,
     projects: [],
     openWalkthroughs: [],

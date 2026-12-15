@@ -1,17 +1,22 @@
 import { useAuth, useOrganizationList } from "@clerk/expo";
 import type { WorkspaceCurrent } from "@scopesnap/validators";
 import { Button, Screen, TextField } from "@scopesnap/ui-native";
-import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, Text } from "react-native";
+import { SignOutButton } from "@/auth/sign-out-button";
 import { errorMessage, isPrecondition } from "@/lib/trpc";
 import { useCompanyClient } from "@/lib/use-company-client";
 
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
-function WorkspaceBody() {
+function SettingsBody() {
   const { isLoaded, isSignedIn, orgId } = useAuth();
-  const { isLoaded: orgsLoaded, setActive, createOrganization, userMemberships } = useOrganizationList({
+  const {
+    isLoaded: orgsLoaded,
+    setActive,
+    createOrganization,
+    userMemberships,
+  } = useOrganizationList({
     userMemberships: { infinite: true },
   });
   const client = useCompanyClient();
@@ -83,7 +88,9 @@ function WorkspaceBody() {
     try {
       await setActive({ organization: organizationId });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "The company could not be selected.");
+      setMessage(
+        error instanceof Error ? error.message : "The company could not be selected.",
+      );
     } finally {
       setPending(false);
     }
@@ -100,7 +107,9 @@ function WorkspaceBody() {
       await setActive({ organization: created.id });
       setCompanyName("");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "The company could not be created.");
+      setMessage(
+        error instanceof Error ? error.message : "The company could not be created.",
+      );
     } finally {
       setPending(false);
     }
@@ -130,11 +139,12 @@ function WorkspaceBody() {
   const memberships = userMemberships?.data ?? [];
 
   return (
-    <Screen title="Workspace" subtitle="Company profile and the active organization." scroll>
+    <Screen
+      title="Settings"
+      subtitle="Company profile, the active organization, and this phone."
+      scroll
+    >
       {message ? <Text className="font-sans text-base text-muted">{message}</Text> : null}
-      {!isSignedIn && isLoaded ? (
-        <Button label="Sign in" onPress={() => router.push("/sign-in")} />
-      ) : null}
       {isSignedIn && orgsLoaded
         ? memberships.map((membership) => {
             const active = membership.organization.id === orgId;
@@ -153,14 +163,20 @@ function WorkspaceBody() {
                     : "min-h-12 justify-center rounded-md border border-border bg-surface px-4"
                 }
               >
-                <Text className="font-sans text-base text-foreground">{membership.organization.name}</Text>
+                <Text className="font-sans text-base text-foreground">
+                  {membership.organization.name}
+                </Text>
               </Pressable>
             );
           })
         : null}
       {isSignedIn ? (
         <>
-          <TextField label="New company" value={companyName} onChangeText={setCompanyName} />
+          <TextField
+            label="New company"
+            value={companyName}
+            onChangeText={setCompanyName}
+          />
           <Button
             label="Create company"
             disabled={pending || companyName.trim().length === 0}
@@ -176,12 +192,24 @@ function WorkspaceBody() {
           <Text className="font-sans text-sm text-muted">Role {workspace.role}</Text>
           {workspace.canManageOrganization ? (
             <>
-              <TextField label="Legal name" value={legalName} onChangeText={setLegalName} />
-              <TextField label="Currency" value={currencyCode} onChangeText={setCurrencyCode} />
+              <TextField
+                label="Legal name"
+                value={legalName}
+                onChangeText={setLegalName}
+              />
+              <TextField
+                label="Currency"
+                value={currencyCode}
+                onChangeText={setCurrencyCode}
+              />
               <TextField label="Phone" value={phone} onChangeText={setPhone} />
               <TextField label="Email" value={email} onChangeText={setEmail} />
               <TextField label="Website" value={website} onChangeText={setWebsite} />
-              <TextField label="Proposal note" value={proposalNote} onChangeText={setProposalNote} />
+              <TextField
+                label="Proposal note"
+                value={proposalNote}
+                onChangeText={setProposalNote}
+              />
               <Text className="font-sans text-sm text-muted">
                 Logo upload is Phase 4. The price book is not in this build.
               </Text>
@@ -195,25 +223,28 @@ function WorkspaceBody() {
             </>
           ) : (
             <Text className="font-sans text-base text-muted">
-              Your role can view the company profile. Changing it needs an owner or administrator.
+              Your role can view the company profile. Changing it needs an owner or
+              administrator.
             </Text>
           )}
         </>
       ) : null}
+      {isSignedIn ? <SignOutButton /> : null}
     </Screen>
   );
 }
 
-export default function WorkspaceScreen() {
+export default function SettingsScreen() {
   if (!publishableKey) {
     return (
-      <Screen title="Workspace" subtitle="Company profile and the active organization.">
+      <Screen title="Settings" subtitle="Company profile, the active organization, and this phone.">
         <Text className="font-sans text-base text-muted">
-          Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before switching companies.
+          Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before switching
+          companies.
         </Text>
       </Screen>
     );
   }
 
-  return <WorkspaceBody />;
+  return <SettingsBody />;
 }

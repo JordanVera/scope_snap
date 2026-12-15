@@ -4,8 +4,10 @@ import { palette } from "@scopesnap/design-tokens";
 import { Button, Screen } from "@scopesnap/ui-native";
 import { router, type Href } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, TextInput, useColorScheme, View } from "react-native";
+import { BrandMark } from "@/components/brand-mark";
+import { BrandStage } from "@/components/brand-stage";
 import {
   emptyCollectValues,
   fieldFilled,
@@ -70,11 +72,9 @@ export default function SignInScreen() {
   async function activateSession(resource: { finalize: ActiveSignIn["finalize"] }) {
     let navigated = false;
     const finalized = await resource.finalize({
-      navigate: ({ session, decorateUrl }) => {
+      navigate: ({ decorateUrl }) => {
         navigated = true;
-        const path =
-          session.currentTask?.key === "choose-organization" ? "/workspace" : "/";
-        const url = decorateUrl(path);
+        const url = decorateUrl("/");
         if (url.startsWith("http") && typeof globalThis.location !== "undefined") {
           globalThis.location.assign(url);
           return;
@@ -427,7 +427,7 @@ export default function SignInScreen() {
     phase.fields.every((field) => fieldFilled(field, details));
 
   return (
-    <Screen safeBottom scroll title="Sign in" subtitle={subtitle}>
+    <SignInChrome phase={phase} subtitle={subtitle}>
       {phase.name === "credentials" ? (
         <>
           <Pressable
@@ -679,6 +679,46 @@ export default function SignInScreen() {
 
       {message ? <Text className="font-sans text-sm text-danger">{message}</Text> : null}
       <View nativeID="clerk-captcha" />
+    </SignInChrome>
+  );
+}
+
+function SignInChrome({
+  phase,
+  subtitle,
+  children,
+}: {
+  phase: Phase;
+  subtitle: string;
+  children: ReactNode;
+}) {
+  if (phase.name === "credentials") {
+    return (
+      <BrandStage pitch scan>
+        <Text className="text-center font-sans text-base text-muted">{subtitle}</Text>
+        {children}
+      </BrandStage>
+    );
+  }
+
+  const heading =
+    phase.name === "verify"
+      ? phase.plan.reason === "device"
+        ? "Confirm this phone"
+        : "Second check"
+      : phase.name === "new_password"
+        ? "New password"
+        : "Create account";
+
+  return (
+    <Screen
+      header={<BrandMark size={48} />}
+      safeBottom
+      scroll
+      subtitle={subtitle}
+      title={heading}
+    >
+      {children}
     </Screen>
   );
 }

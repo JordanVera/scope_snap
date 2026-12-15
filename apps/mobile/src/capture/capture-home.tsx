@@ -43,7 +43,7 @@ export function CaptureHome() {
       if (!orgId) {
         setHome({
           closed: true,
-          closedReason: "Choose or create a company in Workspace.",
+          closedReason: "Choose or create a company in Settings.",
           canRecord: false,
           projects: [],
           openWalkthroughs: [],
@@ -157,9 +157,6 @@ export function CaptureHome() {
       scroll
     >
       {notice ? <Text className="font-sans text-base text-muted">{notice}</Text> : null}
-      {!isSignedIn && isLoaded ? (
-        <Button label="Sign in" onPress={() => router.push("/sign-in")} />
-      ) : null}
       {home?.closed ? (
         <Text className="font-sans text-base text-muted">{home.closedReason ?? closedCopy}</Text>
       ) : null}
