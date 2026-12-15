@@ -1,6 +1,6 @@
 # Development
 
-**Status:** Commands below match the repository through Phase 3.
+**Status:** Commands below match the repository through Phase 4. `pnpm dev` starts web and mobile. The Trigger.dev worker is not started by that command and is not deployed.
 
 ## Install and run
 
@@ -47,8 +47,8 @@ pnpm test
 
 ## Package boundaries
 
-Mobile source may import `@scopesnap/domain`, `@scopesnap/validators`, `@scopesnap/design-tokens`, and `@scopesnap/ui-native`. It may `import type` from `@scopesnap/api`. It must not import `@scopesnap/db` or value-import the API package. `pnpm boundaries` checks the phone sources.
+Mobile source may import `@scopesnap/domain`, `@scopesnap/validators`, `@scopesnap/design-tokens`, and `@scopesnap/ui-native`. It may `import type` from `@scopesnap/api`. It must not import `@scopesnap/db`, `@scopesnap/storage`, or value-import the API package. `pnpm boundaries` checks the phone sources.
 
 ## What is mocked
 
-Nothing in Phase 1 silently replaces a live integration. AI, storage, and Jobber are absent. Clerk without keys is an explicit unconfigured state.
+Nothing silently replaces a live integration. Storage tests use an in-memory client named `fake`. The app throws when `S3_*` is empty and does not mark an upload complete. Trigger.dev is not called when `TRIGGER_SECRET_KEY` is empty. AI and Jobber are absent. Clerk without keys is an explicit unconfigured state.

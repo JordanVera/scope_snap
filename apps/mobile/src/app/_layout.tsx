@@ -20,8 +20,10 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect } from "react";
-import { Text, useColorScheme } from "react-native";
+import { AppState, Text, useColorScheme } from "react-native";
+import { runSync } from "@/capture/sync-engine";
 import { BrandStage } from "@/components/brand-stage";
+import { useCompanyClient } from "@/lib/use-company-client";
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
@@ -73,7 +75,28 @@ export default function RootLayout() {
 }
 
 function AuthenticatedStack({ backgroundColor }: { backgroundColor: string }) {
-  const { isLoaded, isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn, orgId, getToken } = useAuth();
+  const client = useCompanyClient();
+
+  useEffect(() => {
+    if (!isSignedIn || !orgId) {
+      return;
+    }
+    const sync = () => {
+      void runSync({
+        client,
+        getToken: () => getToken({ skipCache: true }),
+        manual: false,
+      });
+    };
+    sync();
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        sync();
+      }
+    });
+    return () => subscription.remove();
+  }, [client, getToken, isSignedIn, orgId]);
 
   if (!isLoaded) {
     return <BrandStage />;

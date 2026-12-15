@@ -1,6 +1,6 @@
 # ADR 0006 — Trigger.dev for media and AI jobs
 
-**Status:** Accepted as the planned worker. Not deployed. No task code is in the repo.
+**Status:** Accepted. Media task code is in `apps/worker`. Not deployed. A live run is not claimed while `TRIGGER_SECRET_KEY` is empty.
 
 ## Decision
 
@@ -12,4 +12,4 @@ Those stages outlive a serverless request and need a system package. Checkpointe
 
 ## Consequences
 
-Workers are a second deploy with their own environment. Secrets for the model and the bucket exist there, not in the Expo bundle. Until Phase 4, the web completion route is a stub.
+Workers are a second deploy with their own environment. Secrets for the model and the bucket stay there, not in the Expo bundle. The web completion route finalizes the upload and enqueues `media.process` only when `TRIGGER_SECRET_KEY` is set. Otherwise it reports that processing is not configured. Transcription, scope, PDF, and integration tasks are not in this worker yet.

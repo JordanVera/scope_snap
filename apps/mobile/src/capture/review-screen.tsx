@@ -2,6 +2,8 @@ import { Button, Screen } from "@scopesnap/ui-native";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
+import { captureFile } from "./files";
+import { LocalMedia } from "./playback";
 import {
   finishWalkthrough,
   getWalkthrough,
@@ -11,6 +13,7 @@ import {
   type TimelineRow,
   type WalkthroughView,
 } from "./repository";
+import { syncStatusLabel } from "./sync-plan";
 
 const labels: Record<TimelineRow["kind"], string> = {
   video: "Video",
@@ -60,7 +63,7 @@ export function ReviewScreen({ walkthroughId }: { walkthroughId: string }) {
         {walkthrough.customerName} · {walkthrough.propertyName}
       </Text>
       <Text className="font-sans text-base text-muted">
-        Upload is not built. These files stay on this phone.
+        Files stay on this phone until the server confirms them and you clear storage.
       </Text>
       {walkthrough.interrupted ? (
         <Text className="font-sans text-base text-foreground">
@@ -74,6 +77,14 @@ export function ReviewScreen({ walkthroughId }: { walkthroughId: string }) {
         <View key={row.id} className="gap-1 rounded-md border border-border bg-surface px-4 py-3">
           <Text className="font-sans text-base text-foreground">{labels[row.kind]}</Text>
           {row.detail ? <Text className="font-sans text-sm text-muted">{row.detail}</Text> : null}
+          {syncStatusLabel(row.syncStatus, row.syncError) ? (
+            <Text className="font-sans text-sm text-muted">
+              {syncStatusLabel(row.syncStatus, row.syncError)}
+            </Text>
+          ) : null}
+          {row.relativePath && (row.kind === "video" || row.kind === "voice" || row.kind === "photo") ? (
+            <LocalMedia kind={row.kind} uri={captureFile(row.relativePath).uri} />
+          ) : null}
         </View>
       ))}
       {walkthrough.status === "recording" && walkthrough.canRecord ? (

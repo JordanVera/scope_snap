@@ -1,6 +1,6 @@
 # Product
 
-**Status:** Vision and scope are decided. Accounts, companies, customers, properties, nested areas, projects, and assignments run on mobile and web. Walkthrough capture stays on the phone and is not uploaded. Estimates and proposals are not implemented.
+**Status:** Vision and scope are decided. Accounts, companies, customers, properties, nested areas, projects, and assignments run on mobile and web. Walkthrough capture syncs when storage is configured. Estimates and proposals are not implemented. A device check of recording and playback has not been run.
 
 ## Promise
 

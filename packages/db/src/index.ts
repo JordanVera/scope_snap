@@ -20,3 +20,4 @@ export function getDb(): PrismaClient {
 }
 
 export type { OrganizationRole, PrismaClient } from "./generated/prisma/client";
+export { Prisma } from "./generated/prisma/client";

@@ -14,7 +14,7 @@ function fileExtension(uri: string, fallback: string): string {
   return fallback;
 }
 
-function relativeFile(relativePath: string): File {
+export function captureFile(relativePath: string): File {
   const parts = relativePath.split("/").filter((part) => part.length > 0);
   return new File(Paths.document, ...parts);
 }
@@ -61,7 +61,7 @@ export function deleteCommittedFile(relativePath: string): void {
   if (!isDocumentRelativePath(relativePath)) {
     return;
   }
-  const file = relativeFile(relativePath);
+  const file = captureFile(relativePath);
   if (file.exists) {
     file.delete();
   }

@@ -1,6 +1,6 @@
 # Offline sync
 
-**Status:** On-device SQLite, the document directory, and `local_only` outbox rows are in the mobile app. Nothing syncs, retries, or deletes media. Phase 4 owns the server outbox protocol. This document remains the decision record.
+**Status:** The phone outbox orders, retries, and uploads when the app is foregrounded or the user taps Sync. Postgres tests cover idempotency and tenant isolation. A physical device has not confirmed capture or playback. Local files stay after upload.
 
 The phone is the system of record until the server confirms the upload.
 
@@ -36,7 +36,9 @@ Each operation stores:
 
 Statuses: local only, pending synchronization, synchronizing, uploaded, processing, synchronized, failed, requires attention.
 
-Order: customer, property, project, area, walkthrough, segment metadata, then bytes. Bytes go direct to object storage. The outbox row completes only after the complete-upload call succeeds.
+Implemented order: area, walkthrough, segment metadata, entry metadata, then bytes. An operation waits until each dependency that exists in the outbox has its metadata ready. Customers, properties, and projects are created online and are not outbox rows. Bytes go direct to object storage. A byte row stays synchronizing until the complete-upload call succeeds, then processing until required stages succeed. Metadata-only rows become synchronized when the server accepts them.
+
+After 8 attempts the row is `requires_attention`. Backoff is exponential with jitter. `UNAUTHORIZED` and missing storage configuration pause the queue and do not burn an attempt. A mismatched active organization is skipped and is not retargeted.
 
 ## Runtime behavior
 

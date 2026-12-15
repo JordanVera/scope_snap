@@ -59,3 +59,24 @@ export type {
   WorkspaceCurrent,
   WorkspaceUpdate,
 } from "./commercial";
+export {
+  galleryItemSchema,
+  processingSnapshotSchema,
+  projectGallerySchema,
+  syncPushSchema,
+  syncResultSchema,
+  uploadCompleteResultSchema,
+  uploadCompleteSchema,
+  uploadCreateSchema,
+  uploadTargetSchema,
+} from "./media";
+export type {
+  ProcessingSnapshot,
+  ProjectGallery,
+  SyncPush,
+  SyncResult,
+  UploadComplete,
+  UploadCompleteResult,
+  UploadCreate,
+  UploadTarget,
+} from "./media";

@@ -5,7 +5,7 @@ const root = path.resolve(import.meta.dirname, "../apps/mobile");
 const importStatement =
   /^import\s+(type\s+)?[\s\S]*?\sfrom\s+["']([^"']+)["']/gm;
 const dynamicImport =
-  /(?:import|require)\(\s*["'](@scopesnap\/(?:api|db))["']\s*\)/g;
+  /(?:import|require)\(\s*["'](@scopesnap\/(?:api|db|storage))["']\s*\)/g;
 const failures = [];
 
 function walk(directory) {
@@ -28,6 +28,9 @@ function walk(directory) {
       const specifier = match[2];
       if (specifier === "@scopesnap/db") {
         failures.push(`${relative} imports @scopesnap/db`);
+      }
+      if (specifier === "@scopesnap/storage") {
+        failures.push(`${relative} imports @scopesnap/storage`);
       }
       if (specifier === "@scopesnap/api" && !isTypeOnly) {
         failures.push(`${relative} value-imports @scopesnap/api`);

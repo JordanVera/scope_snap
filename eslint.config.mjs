@@ -61,6 +61,10 @@ export default tseslint.config(
               message: "The phone cannot import Prisma or the database package.",
             },
             {
+              name: "@scopesnap/storage",
+              message: "The phone receives presigned URLs. It does not import object storage credentials.",
+            },
+            {
               name: "@scopesnap/api",
               message: "Import AppRouter as a type only: import type { AppRouter } from \"@scopesnap/api\".",
               allowTypeImports: true,

@@ -1,6 +1,6 @@
 # Database
 
-**Status:** Phase 1 tenancy tables and Phase 2 commercial tables exist in Prisma and are migrated. Every other entity below is planned and has no table yet.
+**Status:** Phase 1 tenancy, Phase 2 commercial tables, and Phase 4 walkthrough and media tables exist in Prisma and are migrated. Later entities below are planned and have no table yet.
 
 PostgreSQL via Prisma ORM 7. The connection string lives in `prisma.config.ts`, not in the schema. The runtime client uses `@prisma/adapter-pg`. Local development uses Docker Compose. Hosted Postgres is planned on Neon, with a pooled URL for the app and a direct URL for migrations.
 
@@ -34,11 +34,27 @@ Roles: `OWNER`, `ADMINISTRATOR`, `ESTIMATOR`, `FIELD_TECHNICIAN`, `VIEWER`.
 - `ProjectAssignment` — project and membership, unique per pair
 - `OrganizationBranding` — one row per organization: legal name, phone, email, website, proposal note
 
+## Phase 4 tables
+
+Forward migration `20261215000000_phase4_media`. Ids are the phone’s UUIDv7 values. Every company row has `organizationId` and `@@unique([id, organizationId])`. Children use that pair as the foreign key.
+
+- `Walkthrough` — project, status `RECORDING` or `REVIEW`, start, optional end, interrupted flag
+- `WalkthroughSegment` — video or voice metadata. No bytes
+- `WalkthroughAreaChange` — the room label chosen on the phone. Phase 5 aligns later media to it
+- `MediaAsset` — original or derived object. Private object key. Optional SHA-256 and multipart ETag. No public URL
+- `MediaUpload` — multipart intent, status open, completed, or abandoned
+- `Observation` — user note only. `source` is `USER`. Version starts at 1
+- `Measurement` — decimal quantity, precision 14 scale 4. Units `ft`, `in`, `sq ft`, `m`, or `count`. Version starts at 1
+- `EvidenceReference` — bookmark, photo, or extracted frame. This is not a scope-item link
+- `ProcessingJob` — one row per asset and stage. Unique `(mediaAssetId, stage)`
+- `SyncReceipt` — unique `(organizationId, idempotencyKey)` so a duplicate delivery returns the existing row
+
+`area.local` creates a `PropertyArea` on the project’s property, using the phone’s area id. There is no purge job. Local media stays until the user clears storage.
+
 ## Planned entities
 
 Introduced by migration in the phase that needs them.
 
-- Phase 4: `Walkthrough`, `WalkthroughSegment`, `MediaAsset`, `MediaUpload`, `Observation`, `Measurement`, `EvidenceReference`, `ProcessingJob`
 - Phase 5: `Transcript`, `TranscriptSegment`, `Scope`, `ScopeSection`, `ScopeItem`, `ScopeItemEvidence`, `FollowUpQuestion`, `FollowUpAnswer`
 - Phase 6: `PriceBook`, `PriceBookCategory`, `PriceBookItem`, `PriceBookItemVersion`, `PricingSuggestion`, `PricingFeedback`, `Estimate`, `EstimateVersion`, `EstimateSection`, `EstimateLineItem`, `EstimateAdjustment`, `EstimateTaxRule`
 - Phase 7: `Proposal`, `ProposalVersion`, `ProposalAccessToken` (hash only), `ProposalRecipient`, `ProposalApproval`, `ProposalActivity`

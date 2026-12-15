@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { TRPCError } from "@trpc/server";
 import { ProjectEditor } from "@/components/workspace/project-editor";
+import { WalkthroughGallery } from "@/components/workspace/walkthrough-gallery";
 import { loadWorkspace } from "@/server/caller";
 
 export default async function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
@@ -16,9 +17,10 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
   }
 
   try {
-    const [project, members] = await Promise.all([
+    const [project, members, gallery] = await Promise.all([
       loaded.caller.projects.get({ id: projectId }),
       loaded.caller.workspace.members(),
+      loaded.caller.walkthroughs.forProject({ id: projectId }),
     ]);
 
     return (
@@ -35,9 +37,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
           {project.property.line1}, {project.property.city}, {project.property.region}{" "}
           {project.property.postalCode}
         </p>
-        <p className="text-muted mt-4 text-sm">
-          Walkthroughs are recorded on the phone and are not on the server yet.
-        </p>
+        <WalkthroughGallery gallery={gallery} />
         <div className="mt-10">
           <ProjectEditor
             project={project}

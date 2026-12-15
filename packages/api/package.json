@@ -15,7 +15,9 @@
     "@scopesnap/auth": "workspace:*",
     "@scopesnap/db": "workspace:*",
     "@scopesnap/domain": "workspace:*",
+    "@scopesnap/storage": "workspace:*",
     "@scopesnap/validators": "workspace:*",
+    "@trigger.dev/sdk": "^4.4.1",
     "@trpc/server": "^11.7.2"
   },
   "devDependencies": {

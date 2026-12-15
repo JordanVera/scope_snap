@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** Package boundaries, tenancy, and the Phase 2 company API are implemented. Packages named for later phases are not created until that phase has real code.
+**Status:** Package boundaries, tenancy, the company API, and Phase 4 sync and private storage are implemented. Packages named for later phases are not created until that phase has real code.
 
 ## Shape
 
@@ -8,19 +8,20 @@ pnpm workspaces and Turborepo. One lockfile.
 
 | Path | Responsibility | Status |
 | --- | --- | --- |
-| `apps/mobile` | Expo Router field app | Projects and workspace |
-| `apps/web` | Marketing shell, contractor workspace, proposal route, HTTP edges | Projects and workspace |
+| `apps/mobile` | Expo Router field app | Capture, local playback, and sync |
+| `apps/web` | Marketing shell, contractor workspace, proposal route, HTTP edges | Projects and signed walkthrough playback |
+| `apps/worker` | Trigger.dev media tasks | Code only. Not deployed |
 | `packages/config` | TypeScript, ESLint, Prettier | Built |
 | `packages/design-tokens` | Shared color and type tokens | Built |
 | `packages/domain` | IDs, roles, lifecycles, entitlements | Built for Phase 1 types |
 | `packages/auth` | Permission policies. No database access | Built |
 | `packages/validators` | Zod contracts, decimal strings | Built |
-| `packages/db` | Prisma schema, client, tenant lookups | Phase 2 tables |
-| `packages/api` | tRPC routers and services | Company and project routers |
+| `packages/db` | Prisma schema, client, tenant lookups | Through Phase 4 media tables |
+| `packages/api` | tRPC routers and services | Company, project, sync, and media |
 | `packages/ui-native` | Shared native primitives | Screen, button, and field |
 | `packages/estimating` | Deterministic money | Planned, Phase 6 |
 | `packages/ai` | Providers, prompts, stages | Planned, Phase 5 |
-| `packages/storage` | Private object storage | Planned, Phase 4 |
+| `packages/storage` | Private R2 multipart and signed downloads | Built. Live bucket not connected |
 | `packages/integrations` | Jobber and later providers | Planned, Phase 8 |
 | `packages/ui-web` | Shared web components | Only if a component is reused |
 
@@ -33,7 +34,7 @@ pnpm workspaces and Turborepo. One lockfile.
 - React UI is not shared between web and native.
 - Financial arithmetic will live in `estimating` and will not call a model.
 
-ESLint blocks the mobile app from importing `@scopesnap/db` and from value-importing `@scopesnap/api`.
+ESLint and `pnpm boundaries` block the mobile app from importing `@scopesnap/db` or `@scopesnap/storage`, and from value-importing `@scopesnap/api`. The phone receives presigned URLs only.
 
 ## Identity
 
@@ -53,11 +54,11 @@ Company-owned rows carry `organizationId`. Child rows that point at another comp
 
 tRPC is the first-party API. Decimals and instants cross the wire as strings. See [adr/0005-decimal-strings-on-the-api.md](adr/0005-decimal-strings-on-the-api.md).
 
-Webhooks, OAuth callbacks, upload completion, public proposals, and PDF delivery stay ordinary HTTP routes. Those routes are reserved in the web app and respond as not implemented until their phase.
+Webhooks, OAuth callbacks, public proposals, and PDF delivery stay ordinary HTTP routes and respond as not implemented until their phase. Upload completion is `POST /api/media/uploads/[id]/complete`. It uses the Clerk session, finalizes the multipart upload, and does not proxy media bytes.
 
 ## Background work
 
-**Planned.** Trigger.dev runs video and AI stages because they need FFmpeg and must outlive a Vercel request. See [adr/0006-trigger-dev-for-media.md](adr/0006-trigger-dev-for-media.md).
+Media probe, thumbnail, audio, and bookmark frames live in `apps/worker`. The task runs when `TRIGGER_SECRET_KEY` is set. An empty key leaves processing unconfigured. The worker is not deployed. AI stages are still later. See [adr/0006-trigger-dev-for-media.md](adr/0006-trigger-dev-for-media.md).
 
 ## Entitlements
 

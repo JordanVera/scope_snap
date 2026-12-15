@@ -1,6 +1,6 @@
 # Testing
 
-**Status:** Vitest covers permission policy, procedure access, and Postgres tenant isolation for projects. Playwright, Maestro, and AI evaluations are planned. Physical device tests are mandatory later and are not replaced by a simulator.
+**Status:** Vitest covers permission policy, procedure access, Postgres tenant isolation, sync idempotency, outbox ordering, and processing checkpoints. Playwright, Maestro, and AI evaluations are planned. Physical device tests are mandatory later and are not replaced by a simulator. FFmpeg is not run in unit tests.
 
 ## Now
 
@@ -15,7 +15,9 @@ Policy tests deny `estimate:view_financials` to a field technician and allow it 
 
 Company procedures reject a missing membership with `PRECONDITION_FAILED` and reject project creation from a viewer or field technician with `FORBIDDEN`. An estimator reaches the tenant lookup. Postgres tests create two companies and assert the second cannot read the first company’s project, that a property cannot reference another company’s customer, and that an area cycle is rejected.
 
-`pnpm boundaries` fails if `apps/mobile` value-imports `@scopesnap/api` or imports `@scopesnap/db`.
+`pnpm boundaries` fails if `apps/mobile` value-imports `@scopesnap/api` or imports `@scopesnap/db` or `@scopesnap/storage`.
+
+Outbox tests order area and walkthrough ahead of a segment whose walkthrough is not ready, reject a mismatched organization, and cap retries. Storage tests reject an oversize upload and expire a fake part URL. Worker tests skip a stage that already succeeded and do not spawn FFmpeg. Postgres tests replay one idempotency key, forbid a viewer, and keep a second company from reading or completing the first company’s upload.
 
 Capture decisions reject a cache path, accept a document-directory path only after the row commits, turn a recording-time photo intent into a bookmark, reject a measurement of `1e2`, and keep committed segments when an unfinished recording is dropped. Those tests do not open a camera.
 
@@ -32,7 +34,7 @@ Not run. A simulator recording does not count. On a development build from `expo
 - Force-quit.
 - Reopen the review and confirm every committed segment is still listed.
 
-Do not claim this passed until it is done on a device.
+Do not claim this passed until it is done on a device. Upload, local playback, and the web gallery on a signed-in project were not confirmed on a device. The web gallery was checked in a browser only as far as the signed-out gate.
 
 ## Phase 1 manual checks
 
@@ -45,7 +47,7 @@ Do not claim this passed until it is done on a device.
 
 ## Later
 
-- Unit: money, markup versus margin, tax, optional items, sync ordering, AI schema rejection, estimate transitions.
+- Unit: money, markup versus margin, tax, optional items, AI schema rejection, estimate transitions. Sync ordering is covered now.
 - Integration: tRPC against Postgres, cross-tenant reads, upload authorization, proposal immutability, Jobber idempotency. External providers mocked.
 - Playwright: onboarding, project create, price book, estimate edit, publish, customer approval, forbidden access.
 - Maestro: sign-in, project, walkthrough, offline restart, sync, estimate review.

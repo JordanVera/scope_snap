@@ -4,25 +4,25 @@ overview: Add server walkthrough and media tables, a private R2 storage package,
 todos:
   - id: schema
     content: Add Phase 4 Prisma models, composite tenant keys, and a forward migration
-    status: pending
+    status: completed
   - id: storage
     content: Create packages/storage for private R2 multipart and signed downloads, and ban it from mobile
-    status: pending
+    status: completed
   - id: sync-api
     content: Add idempotent sync and media-upload tRPC procedures plus the completion route
-    status: pending
+    status: completed
   - id: outbox
-    content: 'Promote the phone outbox: ordering, retries, org lock, foreground and manual sync, direct part upload'
-    status: pending
+    content: "Promote the phone outbox: ordering, retries, org lock, foreground and manual sync, direct part upload"
+    status: completed
   - id: worker
     content: Add the Trigger.dev worker with checkpointed probe, thumbnail, audio, and bookmark frames
-    status: pending
+    status: completed
   - id: gallery
     content: Play local media on the phone and signed walkthrough media on the web project page
-    status: pending
+    status: completed
   - id: tests-docs
     content: Cover tenant isolation, idempotency, ordering, and checkpoints; update phase docs to match what ran
-    status: pending
+    status: completed
 isProject: false
 ---
 

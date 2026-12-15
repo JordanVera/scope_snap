@@ -1,6 +1,6 @@
 # Media pipeline
 
-**Status:** Local capture is on the phone. No bucket, upload route, or worker is live. Phase 4 owns upload and processing. The completion route in the web app returns a not-implemented response.
+**Status:** Upload, completion, and the Trigger.dev task are in the repo. No live R2 bucket or Trigger.dev deploy was run. Missing `S3_*` or `TRIGGER_SECRET_KEY` is reported as not configured. The phone does not delete local files after upload.
 
 ## Privacy
 
@@ -10,24 +10,25 @@ Consent copy is shown before the first recording, when capture exists. Retention
 
 ## Upload
 
-1. An authenticated call creates a `MediaUpload` row scoped to the organization, with content type and size limits.
-2. The server returns a short-lived multipart target on private S3-compatible storage (Cloudflare R2 planned).
-3. The phone uploads parts directly. Next.js does not proxy the bytes.
-4. A completion HTTP route checks ownership, finalizes the object, stores the checksum, and enqueues processing.
+1. An authenticated member with `walkthrough:capture` creates a `MediaUpload` row in the session organization, with content type and size limits.
+2. The server returns short-lived part URLs. Upload URLs expire in 15 minutes. Playback URLs expire in 10 minutes.
+3. The phone PUTs each part directly. Next.js does not proxy the bytes.
+4. `POST /api/media/uploads/[id]/complete` checks the Clerk session and ownership, finalizes the multipart upload, stores the size and multipart ETag, and enqueues processing when `TRIGGER_SECRET_KEY` is set.
 
-Allowed types and maximum sizes are enforced on the server. A client-supplied organization id is never trusted over the session.
+The phone does not hash a whole video in memory. The probe stage streams the object and stores SHA-256. A repeated complete returns the existing asset.
+
+Server limits: video `video/mp4` up to 1 GiB, voice `audio/mp4` up to 100 MiB, photo `image/jpeg` up to 30 MiB. Part size is 8 MiB. A client-supplied organization id is never trusted over the session. Object keys stay on the server.
 
 ## Processing
 
-Trigger.dev, with the official FFmpeg extension. Checkpoints:
+`apps/worker` uses Trigger.dev and the official FFmpeg build extension. Checkpoints are `ProcessingJob` rows, unique per asset and stage:
 
-1. Probe and metadata
-2. Thumbnail
-3. Audio extract
-4. Representative frames, including frames at user bookmarks
-5. Later AI stages
+1. Probe, including SHA-256
+2. Thumbnail for video and photo
+3. Audio extract for video. A voice original is the audio asset. No waveform image is invented.
+4. One JPEG at each bookmark offset
 
-A failed later stage does not repeat a checkpoint that already succeeded.
+A failed later stage does not repeat a checkpoint that already succeeded. Transcription and scope stay Phase 5. `ffmpeg` is resolved from `FFMPEG_PATH` when the Trigger extension sets it. Unit tests cover the skip decision and do not run FFmpeg.
 
 ## Stills during video
 

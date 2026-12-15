@@ -22,6 +22,7 @@ const nextConfig = {
     "@scopesnap/domain",
     "@scopesnap/validators",
     "@scopesnap/design-tokens",
+    "@scopesnap/storage",
   ],
 };
 

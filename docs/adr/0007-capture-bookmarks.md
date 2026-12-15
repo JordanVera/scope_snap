@@ -1,6 +1,6 @@
 # ADR 0007 — Bookmarks instead of unproven live stills
 
-**Status:** Accepted. While video is recording, the phone writes a bookmark and does not call `takePictureAsync`. A server frame at that time remains Phase 4.
+**Status:** Accepted. While video is recording, the phone writes a bookmark and does not call `takePictureAsync`. The worker can extract a JPEG at that offset. A physical device has not confirmed the recording path.
 
 ## Decision
 

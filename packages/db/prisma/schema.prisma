@@ -41,12 +41,22 @@ model Organization {
   settings    OrganizationSettings?
   branding    OrganizationBranding?
   auditLogs   AuditLog[]
-  customers   Customer[]
-  contacts    CustomerContact[]
-  properties  Property[]
-  areas       PropertyArea[]
-  projects    Project[]
-  assignments ProjectAssignment[]
+  customers      Customer[]
+  contacts       CustomerContact[]
+  properties     Property[]
+  areas          PropertyArea[]
+  projects       Project[]
+  assignments    ProjectAssignment[]
+  walkthroughs   Walkthrough[]
+  segments       WalkthroughSegment[]
+  areaChanges    WalkthroughAreaChange[]
+  mediaAssets    MediaAsset[]
+  mediaUploads   MediaUpload[]
+  observations   Observation[]
+  measurements   Measurement[]
+  evidence       EvidenceReference[]
+  processingJobs ProcessingJob[]
+  syncReceipts   SyncReceipt[]
 
   @@unique([id])
 }
@@ -187,10 +197,13 @@ model PropertyArea {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  property     Property      @relation(fields: [propertyId, organizationId], references: [id, organizationId], onDelete: Cascade)
-  parent       PropertyArea? @relation("AreaTree", fields: [parentAreaId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  children     PropertyArea[] @relation("AreaTree")
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  property     Property               @relation(fields: [propertyId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  parent       PropertyArea?          @relation("AreaTree", fields: [parentAreaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  children     PropertyArea[]         @relation("AreaTree")
+  areaChanges  WalkthroughAreaChange[]
+  observations Observation[]
+  measurements Measurement[]
 
   @@unique([id, organizationId])
   @@index([organizationId, propertyId])
@@ -210,6 +223,7 @@ model Project {
   customer     Customer            @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Restrict)
   property     Property            @relation(fields: [propertyId, organizationId], references: [id, organizationId], onDelete: Restrict)
   assignments  ProjectAssignment[]
+  walkthroughs Walkthrough[]
 
   @@unique([id, organizationId])
   @@index([organizationId, archivedAt])
@@ -230,4 +244,267 @@ model ProjectAssignment {
   @@unique([projectId, membershipId])
   @@unique([id, organizationId])
   @@index([organizationId, projectId])
+}
+
+enum WalkthroughStatus {
+  RECORDING
+  REVIEW
+}
+
+enum SegmentKind {
+  VIDEO
+  VOICE
+}
+
+enum MediaKind {
+  VIDEO
+  VOICE
+  PHOTO
+  THUMBNAIL
+  AUDIO
+  FRAME
+}
+
+enum MediaUploadStatus {
+  OPEN
+  COMPLETED
+  ABANDONED
+}
+
+enum UploadKind {
+  VIDEO
+  VOICE
+  PHOTO
+}
+
+enum ObservationSource {
+  USER
+}
+
+enum EvidenceKind {
+  BOOKMARK
+  PHOTO
+  FRAME
+}
+
+enum ProcessingStage {
+  PROBE
+  THUMBNAIL
+  AUDIO
+  FRAMES
+}
+
+enum ProcessingStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+model Walkthrough {
+  id             String            @id @db.Uuid
+  organizationId String            @db.Uuid
+  projectId      String            @db.Uuid
+  status         WalkthroughStatus
+  startedAt      DateTime
+  endedAt        DateTime?
+  interrupted    Boolean           @default(false)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project                 @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  segments     WalkthroughSegment[]
+  areaChanges  WalkthroughAreaChange[]
+  assets       MediaAsset[]
+  uploads      MediaUpload[]
+  observations Observation[]
+  measurements Measurement[]
+  evidence     EvidenceReference[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, projectId])
+}
+
+model WalkthroughSegment {
+  id             String      @id @db.Uuid
+  organizationId String      @db.Uuid
+  walkthroughId  String      @db.Uuid
+  kind           SegmentKind
+  durationMs     Int?
+  startedAt      DateTime
+  createdAt      DateTime    @default(now())
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough         @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  assets       MediaAsset[]
+  uploads      MediaUpload[]
+  evidence     EvidenceReference[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+/// Room label chosen on the phone. Phase 5 aligns later media to these rows.
+model WalkthroughAreaChange {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  walkthroughId  String   @db.Uuid
+  areaId         String   @db.Uuid
+  label          String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough  @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  area         PropertyArea @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+model MediaAsset {
+  id                   String    @id @db.Uuid
+  organizationId       String    @db.Uuid
+  walkthroughId        String    @db.Uuid
+  segmentId            String?   @db.Uuid
+  parentAssetId        String?   @db.Uuid
+  captureEntryId       String?   @db.Uuid
+  kind                 MediaKind
+  objectKey            String    @unique
+  contentType          String
+  byteSize             Int
+  checksumSha256       String?
+  multipartEtag        String?
+  processingEnqueuedAt DateTime?
+  createdAt            DateTime  @default(now())
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough         @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  segment      WalkthroughSegment? @relation(fields: [segmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  parent       MediaAsset?         @relation("MediaDerivatives", fields: [parentAssetId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  derivatives  MediaAsset[]        @relation("MediaDerivatives")
+  uploads      MediaUpload[]
+  evidence     EvidenceReference[]
+  jobs         ProcessingJob[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+  @@index([organizationId, captureEntryId])
+}
+
+model MediaUpload {
+  id                String            @id @db.Uuid
+  organizationId    String            @db.Uuid
+  walkthroughId     String            @db.Uuid
+  segmentId         String?           @db.Uuid
+  captureEntryId    String?           @db.Uuid
+  mediaAssetId      String?           @db.Uuid
+  idempotencyKey    String
+  kind              UploadKind
+  contentType       String
+  byteSize          Int
+  objectKey         String            @unique
+  multipartUploadId String
+  status            MediaUploadStatus
+  createdAt         DateTime          @default(now())
+  completedAt       DateTime?
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough         @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  segment      WalkthroughSegment? @relation(fields: [segmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  mediaAsset   MediaAsset?         @relation(fields: [mediaAssetId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, walkthroughId])
+}
+
+model Observation {
+  id             String            @id @db.Uuid
+  organizationId String            @db.Uuid
+  walkthroughId  String            @db.Uuid
+  areaId         String?           @db.Uuid
+  body           String
+  source         ObservationSource @default(USER)
+  version        Int               @default(1)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough   @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  area         PropertyArea? @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+model Measurement {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  walkthroughId  String   @db.Uuid
+  areaId         String?  @db.Uuid
+  quantity       Decimal  @db.Decimal(14, 4)
+  unit           String
+  version        Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough   @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  area         PropertyArea? @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+model EvidenceReference {
+  id             String       @id @db.Uuid
+  organizationId String       @db.Uuid
+  walkthroughId  String       @db.Uuid
+  segmentId      String?      @db.Uuid
+  mediaAssetId   String?      @db.Uuid
+  kind           EvidenceKind
+  offsetMs       Int?
+  createdAt      DateTime     @default(now())
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough         @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  segment      WalkthroughSegment? @relation(fields: [segmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  mediaAsset   MediaAsset?         @relation(fields: [mediaAssetId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+  @@index([organizationId, segmentId])
+}
+
+model ProcessingJob {
+  id             String           @id @db.Uuid
+  organizationId String           @db.Uuid
+  mediaAssetId   String           @db.Uuid
+  stage          ProcessingStage
+  status         ProcessingStatus
+  lastError      String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mediaAsset   MediaAsset   @relation(fields: [mediaAssetId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([mediaAssetId, stage])
+  @@unique([id, organizationId])
+  @@index([organizationId, status])
+}
+
+model SyncReceipt {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  idempotencyKey String
+  operationType  String
+  entityId       String   @db.Uuid
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, idempotencyKey])
+  @@unique([id, organizationId])
+  @@index([organizationId, entityId])
 }

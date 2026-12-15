@@ -104,6 +104,9 @@ export type TimelineRow = {
   kind: "video" | "voice" | "photo" | "bookmark" | "note" | "measurement" | "room";
   createdAt: string;
   detail: string | null;
+  relativePath: string | null;
+  syncStatus: string | null;
+  syncError: string | null;
 };
 
 function now(): string {
@@ -118,8 +121,19 @@ function enqueue(
     operationType: string;
     payload: Record<string, unknown>;
     dependencyIds: string[];
+    version?: number;
   },
 ): void {
+  const idempotencyKey = `${input.operationType}:${input.entityId}${
+    input.version === undefined ? "" : `:v${input.version}`
+  }`;
+  const existing = db.getFirstSync<{ id: string }>(
+    "SELECT id FROM outbox WHERE idempotency_key = ?",
+    [idempotencyKey],
+  );
+  if (existing) {
+    return;
+  }
   db.runSync(
     `INSERT INTO outbox (
       id, organization_id, entity_id, operation_type, payload, dependency_ids,
@@ -132,10 +146,29 @@ function enqueue(
       input.operationType,
       JSON.stringify(input.payload),
       JSON.stringify(input.dependencyIds),
-      input.entityId,
+      idempotencyKey,
       now(),
     ],
   );
+}
+
+export function readActiveOrganizationId(): string | null {
+  return readSession(getDatabase())?.organization_id ?? null;
+}
+
+export function countOutbox(organizationId: string): { waiting: number; attention: number } {
+  const db = getDatabase();
+  const waiting = db.getFirstSync<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM outbox
+     WHERE organization_id = ? AND status NOT IN ('synchronized', 'requires_attention')`,
+    [organizationId],
+  );
+  const attention = db.getFirstSync<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM outbox
+     WHERE organization_id = ? AND status = 'requires_attention'`,
+    [organizationId],
+  );
+  return { waiting: waiting?.count ?? 0, attention: attention?.count ?? 0 };
 }
 
 function readSession(db: SQLiteDatabase): SessionRow | null {
@@ -167,6 +200,14 @@ function secondsLabel(durationMs: number | null): string | null {
   }
   const seconds = Math.max(0, Math.round(durationMs / 1000));
   return `${seconds} seconds`;
+}
+
+function outboxState(db: SQLiteDatabase, entityId: string): { status: string | null; error: string | null } {
+  const row = db.getFirstSync<{ status: string; last_error: string | null }>(
+    "SELECT status, last_error FROM outbox WHERE entity_id = ? ORDER BY created_at DESC LIMIT 1",
+    [entityId],
+  );
+  return { status: row?.status ?? null, error: row?.last_error ?? null };
 }
 
 export function hasConsent(): boolean {
@@ -352,7 +393,7 @@ export function recoverInterruptedWalkthroughs(): string[] {
   const rows = db.getAllSync<{ id: string }>(
     "SELECT id FROM walkthroughs WHERE status = 'recording'",
   );
-  const recoveredIds: string[] = [];
+    const recoveredIds: string[] = [];
   for (const row of rows) {
     const segments = db.getAllSync<{ id: string }>(
       "SELECT id FROM segments WHERE walkthrough_id = ?",
@@ -363,10 +404,20 @@ export function recoverInterruptedWalkthroughs(): string[] {
       committedSegmentIds: segments.map((segment) => segment.id),
       unfinishedFile: true,
     });
-    db.runSync(
-      "UPDATE walkthroughs SET status = ?, interrupted = 1, ended_at = COALESCE(ended_at, ?) WHERE id = ? AND status = 'recording'",
-      [decision.status, now(), row.id],
-    );
+    const full = requireWalkthrough(db, row.id);
+    db.withTransactionSync(() => {
+      db.runSync(
+        "UPDATE walkthroughs SET status = ?, interrupted = 1, ended_at = COALESCE(ended_at, ?) WHERE id = ? AND status = 'recording'",
+        [decision.status, now(), row.id],
+      );
+      enqueue(db, {
+        organizationId: full.organization_id,
+        entityId: full.id,
+        operationType: "walkthrough.review",
+        payload: { status: "review" },
+        dependencyIds: [],
+      });
+    });
     recoveredIds.push(row.id);
   }
   return recoveredIds;
@@ -450,9 +501,10 @@ export function listTimeline(walkthroughId: string): TimelineRow[] {
     id: string;
     kind: string;
     duration_ms: number | null;
+    relative_path: string;
     created_at: string;
   }>(
-    "SELECT id, kind, duration_ms, created_at FROM segments WHERE walkthrough_id = ?",
+    "SELECT id, kind, duration_ms, relative_path, created_at FROM segments WHERE walkthrough_id = ?",
     [walkthroughId],
   );
   const entries = db.getAllSync<{
@@ -461,19 +513,24 @@ export function listTimeline(walkthroughId: string): TimelineRow[] {
     text: string | null;
     measurement: string | null;
     unit: string | null;
+    relative_path: string | null;
     created_at: string;
   }>(
-    "SELECT id, type, text, measurement, unit, created_at FROM entries WHERE walkthrough_id = ?",
+    "SELECT id, type, text, measurement, unit, relative_path, created_at FROM entries WHERE walkthrough_id = ?",
     [walkthroughId],
   );
   const rows: TimelineRow[] = [];
   for (const segment of segments) {
     const kind = segment.kind === "voice" ? "voice" : "video";
+    const sync = outboxState(db, segment.id);
     rows.push({
       id: segment.id,
       kind,
       createdAt: segment.created_at,
       detail: secondsLabel(segment.duration_ms),
+      relativePath: segment.relative_path,
+      syncStatus: sync.status,
+      syncError: sync.error,
     });
   }
   for (const entry of entries) {
@@ -494,7 +551,16 @@ export function listTimeline(walkthroughId: string): TimelineRow[] {
     if (kind === "measurement" && entry.measurement && entry.unit) {
       detail = `${entry.measurement} ${entry.unit}`;
     }
-    rows.push({ id: entry.id, kind, createdAt: entry.created_at, detail });
+    const sync = outboxState(db, entry.id);
+    rows.push({
+      id: entry.id,
+      kind,
+      createdAt: entry.created_at,
+      detail,
+      relativePath: entry.relative_path,
+      syncStatus: sync.status,
+      syncError: sync.error,
+    });
   }
   rows.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   return rows;
@@ -571,14 +637,16 @@ function insertEntry(
     unit?: string | null;
     relativePath?: string | null;
     createdAt?: string;
+    dependencyIds?: string[];
   },
 ): string {
   const id = createId();
   const createdAt = input.createdAt ?? now();
+  const version = input.type === "note" || input.type === "measurement" ? 1 : null;
   db.runSync(
     `INSERT INTO entries (
-      id, walkthrough_id, type, segment_id, offset_ms, area_id, text, measurement, unit, relative_path, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, walkthrough_id, type, segment_id, offset_ms, area_id, text, measurement, unit, relative_path, created_at, version
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       input.walkthrough.id,
@@ -591,6 +659,7 @@ function insertEntry(
       input.unit ?? null,
       input.relativePath ?? null,
       createdAt,
+      version ?? 1,
     ],
   );
   enqueue(db, {
@@ -606,9 +675,9 @@ function insertEntry(
       text: input.text ?? null,
       measurement: input.measurement ?? null,
       unit: input.unit ?? null,
-      relativePath: input.relativePath ?? null,
     },
-    dependencyIds: [input.walkthrough.id],
+    dependencyIds: input.dependencyIds ?? [input.walkthrough.id],
+    ...(version === null ? {} : { version }),
   });
   return id;
 }
@@ -756,11 +825,19 @@ export function saveRoom(walkthroughId: string, areaId: string, label: string): 
   }
   const db = getDatabase();
   const walkthrough = requireWalkthrough(db, walkthroughId);
+  const area = db.getFirstSync<{ origin: string }>(
+    "SELECT origin FROM area_cache WHERE area_id = ?",
+    [areaId],
+  );
+  const dependencyIds = [walkthrough.id];
+  if (area?.origin === "local") {
+    dependencyIds.push(areaId);
+  }
   db.withTransactionSync(() => {
     db.runSync(
       "UPDATE walkthroughs SET active_area_id = ?, active_area_name = ? WHERE id = ?",
       [areaId, name, walkthrough.id],
     );
-    insertEntry(db, { walkthrough, type: "room", areaId, text: name });
+    insertEntry(db, { walkthrough, type: "room", areaId, text: name, dependencyIds });
   });
 }

@@ -1,0 +1,23 @@
+{
+  "name": "@scopesnap/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@scopesnap/db": "workspace:*",
+    "@scopesnap/domain": "workspace:*",
+    "@scopesnap/storage": "workspace:*",
+    "@trigger.dev/sdk": "^4.4.1"
+  },
+  "devDependencies": {
+    "@scopesnap/config": "workspace:*",
+    "@trigger.dev/build": "^4.4.1",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

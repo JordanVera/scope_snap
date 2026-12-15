@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status:** Phase 0, Phase 1, Phase 2, and Phase 3 are in this repository. Later phases are not started.
+**Status:** Phase 0 through Phase 4 are in this repository. Phase 4 sync, private storage, and media jobs are code. A live R2 bucket, a Trigger.dev deploy, and a device playback check were not run. Later phases are not started.
 
 ## Phase 0 — Architecture
 
@@ -20,11 +20,13 @@ Acceptance: a user creates an organization, customer, property, and project. Ano
 
 ## Phase 3 — Walkthrough capture
 
-Built on the phone. A development build records video, bookmarks, photos, voice notes, notes, measurements, and room changes into SQLite and the document directory. The outbox rows stay `local_only`. Expo Go shows that the camera is unavailable. Upload, server media, and AI remain later phases. A simulator recording is not proof.
+Built on the phone. A development build records video, bookmarks, photos, voice notes, notes, measurements, and room changes into SQLite and the document directory. Expo Go shows that the camera is unavailable. A simulator recording is not proof. Upload of those rows is Phase 4.
 
 ## Phase 4 — Sync and media
 
-Durable outbox, direct multipart upload to private object storage, retries, Trigger.dev media jobs, thumbnails, audio and frames, gallery playback.
+In the repo. The phone orders outbox rows, retries with backoff, and uploads bytes directly to private R2 when storage credentials exist. The server stores walkthroughs, media, user notes, and measurements. The project page signs playback URLs. Trigger.dev task code probes, thumbnails, extracts audio, and writes bookmark frames, and skips a stage that already succeeded.
+
+Not run: a live R2 bucket, a Trigger.dev deploy, and playback on a physical phone. Empty `S3_*` or `TRIGGER_SECRET_KEY` stays an unconfigured state. The app does not pretend those uploads or jobs succeeded. Company logo upload stays a stub. AI transcription is Phase 5.
 
 ## Phase 5 — AI scope
 
