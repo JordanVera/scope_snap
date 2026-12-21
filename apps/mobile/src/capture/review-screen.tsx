@@ -12,7 +12,8 @@ import {
   Segmented,
 } from "@scopesnap/ui-native";
 import { router, useIsFocused } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import type { PipelinePhase } from "@scopesnap/validators";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Text, View } from "react-native";
 import { useCompanySession } from "@/lib/use-company-client";
 import { useFieldConnection } from "@/lib/use-field-connection";
@@ -28,6 +29,8 @@ import {
   type TimelineRow,
   type WalkthroughView,
 } from "./repository";
+import { PipelineStatus } from "./pipeline-status";
+import { RoomConfirmation } from "./room-confirmation";
 import { ScopeApprovalList } from "./scope-approval";
 
 const labels: Record<TimelineRow["kind"], string> = {
@@ -145,6 +148,24 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
   const [generation, setGeneration] = useState(0);
   const [section, setSection] = useState<"evidence" | "scope">("evidence");
   const [activeMedia, setActiveMedia] = useState<string | null>(null);
+  const [phase, setPhase] = useState<PipelinePhase | null>(null);
+  const [pollKey, setPollKey] = useState(0);
+  const lastPhase = useRef<PipelinePhase | null>(null);
+
+  const onPhase = useCallback((next: PipelinePhase) => {
+    setPhase(next);
+    // Reload the scope list once when drafting finishes. Polling alone does not refresh it.
+    if (next === "ready_for_review" && lastPhase.current !== "ready_for_review") {
+      setGeneration((value) => value + 1);
+    }
+    lastPhase.current = next;
+  }, []);
+
+  const roomsConfirmed = useCallback(() => {
+    lastPhase.current = "drafting_scope";
+    setPhase("drafting_scope");
+    setPollKey((value) => value + 1);
+  }, []);
 
   const reload = useCallback(() => {
     setLocal(readLocalReview(orgId, walkthroughId));
@@ -269,6 +290,24 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
           tone="warning"
           detail="The OS stopped the recording. Evidence saved before the interruption is still listed here."
         />
+      ) : null}
+      {!recording && connection === "available" ? (
+        <View className="gap-3">
+          <PipelineStatus
+            client={client}
+            walkthroughId={walkthroughId}
+            pollKey={pollKey}
+            onPhase={onPhase}
+          />
+          {phase === "awaiting_rooms" ? (
+            <RoomConfirmation
+              client={client}
+              walkthroughId={walkthroughId}
+              isCurrentCompany={isCurrentCompany}
+              onConfirmed={roomsConfirmed}
+            />
+          ) : null}
+        </View>
       ) : null}
       <Segmented
         value={section}

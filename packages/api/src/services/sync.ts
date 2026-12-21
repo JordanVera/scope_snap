@@ -47,6 +47,60 @@ async function requireArea(
 async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<void> {
   const organizationId = actor.organizationId;
 
+  if (input.operationType === "project.draft") {
+    // A phone can start a visit before anyone has typed customer or address details. That is a
+    // project create, so it needs the same permission as creating one on the web.
+    if (!roleHasPermission(actor.role, "project:create")) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "You do not have permission to do that." });
+    }
+    const existing = await tx.project.findUnique({ where: { id: input.entityId } });
+    if (existing) {
+      if (existing.organizationId !== organizationId) {
+        notFound();
+      }
+      return;
+    }
+    const [customer, property] = await Promise.all([
+      tx.customer.findUnique({ where: { id: input.customerId }, select: { organizationId: true } }),
+      tx.property.findUnique({ where: { id: input.propertyId }, select: { organizationId: true } }),
+    ]);
+    if (
+      (customer && customer.organizationId !== organizationId) ||
+      (property && property.organizationId !== organizationId)
+    ) {
+      notFound();
+    }
+    if (!customer) {
+      await tx.customer.create({
+        data: { id: input.customerId, organizationId, displayName: "Customer to be added" },
+      });
+    }
+    if (!property) {
+      await tx.property.create({
+        data: {
+          id: input.propertyId,
+          organizationId,
+          customerId: input.customerId,
+          name: input.name,
+          line1: "Address to be added",
+          city: "",
+          region: "",
+          postalCode: "",
+        },
+      });
+    }
+    await tx.project.create({
+      data: {
+        id: input.entityId,
+        organizationId,
+        customerId: input.customerId,
+        propertyId: input.propertyId,
+        name: input.name,
+      },
+    });
+    return;
+  }
+
   if (input.operationType === "area.local") {
     const existing = await tx.propertyArea.findUnique({ where: { id: input.entityId } });
     if (existing) {
@@ -350,6 +404,16 @@ export async function pushSync(actor: Actor, input: SyncPush): Promise<SyncResul
       }
     }
     throw error;
+  }
+
+  if (input.operationType === "project.draft") {
+    await writeAudit({
+      organizationId: actor.organizationId,
+      actorUserId: actor.userId,
+      action: "project.draft",
+      resourceType: "Project",
+      resourceId: input.entityId,
+    });
   }
 
   if (input.operationType === "walkthrough.start") {

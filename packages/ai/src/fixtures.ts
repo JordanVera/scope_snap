@@ -24,7 +24,10 @@ const requiredTitle: Record<FixtureName, string> = {
 export function fixturePacket(name: FixtureName): EvidencePacket {
   return {
     walkthroughId: `walkthrough-${name}`,
+    durationMs: 4000,
     areas: [{ id: `area-${name}`, label: name }],
+    markers: [],
+    frames: [{ id: `frame-${name}`, offsetMs: 2000 }],
     segments: [
       {
         id: `seg-${name}`,

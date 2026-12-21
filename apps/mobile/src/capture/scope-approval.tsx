@@ -226,6 +226,7 @@ function ScopeContents({
           client={client}
           projectId={projectId}
           canEdit={review.canEdit}
+          mock={review.mock || review.run?.mock === true}
           isCurrentCompany={isCurrentCompany}
         />
       ) : null}

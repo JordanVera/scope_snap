@@ -1,6 +1,7 @@
 export const maxSyncAttempts = 8;
 
 const ranks: Record<string, number> = {
+  "project.draft": 0,
   "area.local": 0,
   "walkthrough.start": 1,
   "walkthrough.review": 2,

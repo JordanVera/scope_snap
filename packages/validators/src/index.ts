@@ -76,13 +76,26 @@ export {
   aiSettingsViewSchema,
   aiStageSchema,
   answerQuestionSchema,
+  pipelinePhaseSchema,
+  roomProposalSchema,
+  roomsConfirmSchema,
+  roomsReviewInputSchema,
+  roomsReviewSchema,
+  roomTimeRangeSchema,
   scopeItemEditSchema,
   scopePrepareSchema,
   scopeReviewInputSchema,
   scopeReviewSchema,
   transcriptCorrectionSchema,
 } from "./scope";
-export type { AiSettingsView, ScopeReview } from "./scope";
+export type {
+  AiSettingsView,
+  PipelinePhase,
+  RoomProposalView,
+  RoomsConfirm,
+  RoomsReview,
+  ScopeReview,
+} from "./scope";
 export {
   deriveAreaSchema,
   estimateAdjustmentSchema,

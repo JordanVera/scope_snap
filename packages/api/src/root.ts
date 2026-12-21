@@ -3,7 +3,7 @@ import { areasRouter, propertiesRouter } from "./routers/properties";
 import { assignmentsRouter, projectsRouter } from "./routers/projects";
 import { customersRouter } from "./routers/customers";
 import { syncMediaRouter, walkthroughsRouter } from "./routers/media";
-import { aiSettingsRouter, scopeRouter } from "./routers/scope";
+import { aiSettingsRouter, roomsRouter, scopeRouter } from "./routers/scope";
 import { sessionRouter } from "./routers/session";
 import { syncRouter } from "./routers/sync";
 import { workspaceRouter } from "./routers/workspace";
@@ -24,6 +24,7 @@ export const appRouter = router({
   media: syncMediaRouter,
   walkthroughs: walkthroughsRouter,
   scope: scopeRouter,
+  rooms: roomsRouter,
   aiSettings: aiSettingsRouter,
   priceBook: priceBookRouter,
   estimates: estimatesRouter,

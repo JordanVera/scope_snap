@@ -51,6 +51,7 @@ model Organization {
   walkthroughs   Walkthrough[]
   segments       WalkthroughSegment[]
   areaChanges    WalkthroughAreaChange[]
+  roomProposals  RoomProposal[]
   mediaAssets    MediaAsset[]
   mediaUploads   MediaUpload[]
   observations   Observation[]
@@ -230,6 +231,7 @@ model PropertyArea {
   parent       PropertyArea?          @relation("AreaTree", fields: [parentAreaId, organizationId], references: [id, organizationId], onDelete: Restrict)
   children     PropertyArea[]         @relation("AreaTree")
   areaChanges  WalkthroughAreaChange[]
+  roomProposals RoomProposal[]
   observations Observation[]
   measurements Measurement[]
   extractedObservations ExtractedObservation[]
@@ -340,6 +342,8 @@ model Walkthrough {
   startedAt      DateTime
   endedAt        DateTime?
   interrupted    Boolean           @default(false)
+  /// Set when the phone has uploaded everything it will upload for this visit. The scope pipeline starts after this and media processing.
+  uploadsCompletedAt DateTime?
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
 
@@ -347,6 +351,7 @@ model Walkthrough {
   project      Project                 @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
   segments     WalkthroughSegment[]
   areaChanges  WalkthroughAreaChange[]
+  roomProposals RoomProposal[]
   assets       MediaAsset[]
   uploads      MediaUpload[]
   observations Observation[]
@@ -561,6 +566,7 @@ enum AiPreset {
 
 enum AiStage {
   TRANSCRIBE
+  ROOMS
   OBSERVE
   SCOPE
   CLARIFY
@@ -697,6 +703,41 @@ model AiStageRun {
   @@unique([walkthroughId, scopeKey, stage, generation])
   @@unique([id, organizationId])
   @@index([organizationId, walkthroughId])
+}
+
+enum RoomProposalStatus {
+  PROPOSED
+  CONFIRMED
+  REJECTED
+}
+
+/// A room the AI proposed from the narration. It is a suggestion. It becomes a PropertyArea only when a person confirms it.
+/// `ranges` is a JSON array of { startMs, endMs } on the walkthrough timeline. Cited ids were grounded against the evidence packet.
+model RoomProposal {
+  id               String             @id @db.Uuid
+  organizationId   String             @db.Uuid
+  walkthroughId    String             @db.Uuid
+  generation       Int
+  sortOrder        Int
+  name             String
+  modelName        String
+  confidence       Int
+  announcedByVoice Boolean
+  needsReview      Boolean
+  status           RoomProposalStatus @default(PROPOSED)
+  ranges           Json
+  citedSegmentIds  String[]           @db.Uuid
+  citedEvidenceIds String[]           @db.Uuid
+  areaId           String?            @db.Uuid
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough   @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  area         PropertyArea? @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId, status])
 }
 
 model Transcript {

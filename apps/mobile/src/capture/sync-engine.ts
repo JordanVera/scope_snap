@@ -7,7 +7,7 @@ import { createId } from "@scopesnap/domain";
 import { isMeasurementUnit } from "./decisions";
 import { captureFile } from "./files";
 import { getDatabase } from "./database";
-import { countOutbox, saveSession } from "./repository";
+import { countOutbox, saveSession, visitUploadsRemaining } from "./repository";
 import {
   maxSyncAttempts,
   nextAttemptDelayMs,
@@ -156,6 +156,32 @@ function markMissing(row: OutboxRow): void {
 function buildPush(row: OutboxRow): SyncPush | null {
   const db = getDatabase();
   const identity = { idempotencyKey: row.idempotency_key, entityId: row.entity_id };
+
+  if (row.operation_type === "project.draft") {
+    try {
+      const draft = JSON.parse(row.payload) as {
+        customerId?: unknown;
+        propertyId?: unknown;
+        name?: unknown;
+      };
+      if (
+        typeof draft.customerId !== "string" ||
+        typeof draft.propertyId !== "string" ||
+        typeof draft.name !== "string"
+      ) {
+        return null;
+      }
+      return {
+        operationType: "project.draft",
+        ...identity,
+        customerId: draft.customerId,
+        propertyId: draft.propertyId,
+        name: draft.name,
+      };
+    } catch {
+      return null;
+    }
+  }
 
   if (row.operation_type === "area.local") {
     const area = db.getFirstSync<{ project_id: string; name: string }>(
@@ -598,6 +624,32 @@ async function processRow(
   }
 }
 
+/**
+ * Tells the server when a finished visit has nothing left to upload. The server then starts the
+ * pipeline once media is processed. A failure is retried on the next sync.
+ */
+async function markUploadsComplete(client: Client, organizationId: string): Promise<void> {
+  const db = getDatabase();
+  const visits = db.getAllSync<{ id: string }>(
+    "SELECT id FROM walkthroughs WHERE organization_id = ? AND status = 'review' AND uploads_marked = 0",
+    [organizationId],
+  );
+  for (const visit of visits) {
+    if (visitUploadsRemaining(visit.id) > 0) {
+      continue;
+    }
+    try {
+      await client.walkthroughs.uploadsComplete.mutate({ id: visit.id });
+      db.runSync("UPDATE walkthroughs SET uploads_marked = 1 WHERE id = ?", [visit.id]);
+    } catch (error) {
+      if (failureKind(error) === "auth") {
+        throw error;
+      }
+      // Any other failure leaves uploads_marked at 0, so the next sync tries again.
+    }
+  }
+}
+
 export async function runSync(input: {
   client: Client;
   getToken: () => Promise<string | null>;
@@ -667,6 +719,8 @@ export async function runSync(input: {
         seen.add(row.id);
       }
     }
+
+    await markUploadsComplete(input.client, workspace.organizationId);
 
     const counts = countOutbox(workspace.organizationId);
     if (counts.attention > 0) {

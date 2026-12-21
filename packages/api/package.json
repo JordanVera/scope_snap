@@ -19,7 +19,7 @@
     "@scopesnap/estimating": "workspace:*",
     "@scopesnap/storage": "workspace:*",
     "@scopesnap/validators": "workspace:*",
-    "@trigger.dev/sdk": "^4.4.1",
+    "@trigger.dev/sdk": "^4.9.10",
     "@trpc/server": "^11.7.2"
   },
   "devDependencies": {

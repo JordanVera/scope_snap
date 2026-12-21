@@ -17,6 +17,13 @@ const identity = {
 
 export const syncPushSchema = z.discriminatedUnion("operationType", [
   z.object({
+    operationType: z.literal("project.draft"),
+    ...identity,
+    customerId: idSchema,
+    propertyId: idSchema,
+    name: z.string().trim().min(1).max(200),
+  }),
+  z.object({
     operationType: z.literal("area.local"),
     ...identity,
     projectId: idSchema,

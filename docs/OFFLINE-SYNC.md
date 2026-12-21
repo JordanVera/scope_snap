@@ -36,7 +36,7 @@ Each operation stores:
 
 Statuses: local only, pending synchronization, synchronizing, uploaded, processing, synchronized, failed, requires attention.
 
-Implemented order: area, walkthrough, segment metadata, entry metadata, then bytes. An operation waits until each dependency that exists in the outbox has its metadata ready. Customers, properties, and projects are created online and are not outbox rows. Bytes go direct to object storage. A byte row stays synchronizing until the complete-upload call succeeds, then processing until required stages succeed. Metadata-only rows become synchronized when the server accepts them.
+Implemented order: project draft, area, walkthrough, segment metadata, entry metadata, then bytes. An operation waits until each dependency that exists in the outbox has its metadata ready. A one-tap walkthrough with no project creates a draft customer, property, and project from ids made on the phone (`project.draft`, needs `project:create`). Other customers, properties, and projects are created online and are not outbox rows. After a visit has nothing left to upload, the phone tells the server once (`walkthroughs.uploadsComplete`), which lets the AI pipeline start. Bytes go direct to object storage. A byte row stays synchronizing until the complete-upload call succeeds, then processing until required stages succeed. Metadata-only rows become synchronized when the server accepts them.
 
 After 8 attempts the row is `requires_attention`. Backoff is exponential with jitter. `UNAUTHORIZED` and missing storage configuration pause the queue and do not burn an attempt. A mismatched active organization is skipped and is not retargeted.
 

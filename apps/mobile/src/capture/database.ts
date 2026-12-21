@@ -32,6 +32,7 @@ function migrate(db: SQLiteDatabase): void {
     addColumn(db, "outbox", "metadata_ready", "INTEGER NOT NULL DEFAULT 0");
     addColumn(db, "outbox", "upload_id", "TEXT");
     addColumn(db, "outbox", "asset_id", "TEXT");
+    addColumn(db, "walkthroughs", "uploads_marked", "INTEGER NOT NULL DEFAULT 0");
     db.execSync(
       `UPDATE outbox
        SET idempotency_key = operation_type || ':' || entity_id

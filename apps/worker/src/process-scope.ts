@@ -16,17 +16,22 @@ import {
   imageCap,
   inputHash,
   knownArea,
+  mockRooms,
   mockTranscript,
+  normalizeRooms,
   observePrompt,
   packetIds,
+  parseRanges,
   phraseList,
   promptVersion,
   questionPrompt,
   resolveModels,
   reviewChecks,
+  roomsPrompt,
   scopePrompt,
   shouldSkipStage,
   stagesFrom,
+  assignSegmentAreas,
   walkthroughScopeKey,
   type AiStageName,
   type Cites,
@@ -37,6 +42,7 @@ import {
   groundCites,
   observationOutputSchema,
   questionOutputSchema,
+  roomOutputSchema,
   scopeOutputSchema,
 } from "@scopesnap/ai";
 import { createId } from "@scopesnap/domain";
@@ -45,6 +51,7 @@ import { derivedObjectKey, getStorageClient } from "@scopesnap/storage";
 
 const stageEnum = {
   transcribe: "TRANSCRIBE",
+  rooms: "ROOMS",
   observe: "OBSERVE",
   scope: "SCOPE",
   clarify: "CLARIFY",
@@ -74,12 +81,6 @@ function runCommand(command: string, args: readonly string[]): Promise<void> {
     });
   });
 }
-
-type StageRow = {
-  id: string;
-  status: "PENDING" | "SUCCEEDED" | "FAILED";
-  inputHash: string;
-};
 
 async function stageRow(input: {
   organizationId: string;
@@ -231,10 +232,31 @@ export async function processScope(payload: {
     }
 
     const packet = await loadPacket(payload.organizationId, payload.walkthroughId);
-    const images = mock ? [] : await loadImages(payload.organizationId, payload.walkthroughId);
-    const note = coverageNote(Math.min(images.length, imageCap), packet.frameCount);
     const provider = mock ? null : createGatewayStructured();
     const byok = byokForModel(models.generatorModelId, keys);
+
+    if (stages.has("rooms")) {
+      const { awaitingConfirmation } = await runRooms({
+        payload,
+        runId: run.id,
+        packet,
+        mock,
+        provider,
+        models,
+        byok,
+      });
+      if (awaitingConfirmation) {
+        // A person confirms the rooms first. Confirming queues the rest of the pipeline.
+        await db.aiRun.update({
+          where: { id: run.id },
+          data: { status: "SUCCEEDED", mock, finishedAt: new Date() },
+        });
+        return;
+      }
+    }
+
+    const images = mock ? [] : await loadImages(payload.organizationId, payload.walkthroughId);
+    const note = coverageNote(Math.min(images.length, imageCap), packet.frameCount);
 
     if (stages.has("observe")) {
       await runObserve({
@@ -500,27 +522,87 @@ async function saveTranscript(input: {
 
 async function loadPacket(organizationId: string, walkthroughId: string): Promise<EvidencePacket> {
   const db = getDb();
-  const [areas, transcripts, notes, measurements, evidence, questions] = await Promise.all([
-    db.walkthroughAreaChange.findMany({ where: { organizationId, walkthroughId }, orderBy: { createdAt: "asc" } }),
-    db.transcript.findMany({ where: { organizationId, walkthroughId }, include: { segments: true } }),
-    db.observation.findMany({ where: { organizationId, walkthroughId } }),
-    db.measurement.findMany({ where: { organizationId, walkthroughId } }),
-    db.evidenceReference.findMany({ where: { organizationId, walkthroughId, kind: { in: ["FRAME", "PHOTO"] } } }),
-    db.followUpQuestion.findMany({
-      where: { organizationId, walkthroughId, status: "ANSWERED" },
-      include: { answers: true },
-    }),
-  ]);
-  const segments = transcripts.flatMap((transcript) => latestRevision(transcript.segments));
-  return {
-    walkthroughId,
-    areas: areas.map((area) => ({ id: area.areaId, label: area.label })),
-    segments: segments.map((segment) => ({
+  const [walkthrough, areas, transcripts, notes, measurements, evidence, questions, confirmedRooms] =
+    await Promise.all([
+      db.walkthrough.findFirst({
+        where: { id: walkthroughId, organizationId },
+        include: { segments: true },
+      }),
+      db.walkthroughAreaChange.findMany({ where: { organizationId, walkthroughId }, orderBy: { createdAt: "asc" } }),
+      db.transcript.findMany({
+        where: { organizationId, walkthroughId },
+        include: { segments: true, mediaAsset: { select: { segmentId: true } } },
+      }),
+      db.observation.findMany({ where: { organizationId, walkthroughId } }),
+      db.measurement.findMany({ where: { organizationId, walkthroughId } }),
+      db.evidenceReference.findMany({
+        where: { organizationId, walkthroughId, kind: { in: ["FRAME", "PHOTO"] } },
+        orderBy: { createdAt: "asc" },
+      }),
+      db.followUpQuestion.findMany({
+        where: { organizationId, walkthroughId, status: "ANSWERED" },
+        include: { answers: true },
+      }),
+      db.roomProposal.findMany({
+        where: { organizationId, walkthroughId, status: "CONFIRMED", areaId: { not: null } },
+      }),
+    ]);
+
+  // Each audio file starts at zero. The walkthrough timeline starts when recording began.
+  const startedAt = walkthrough?.startedAt.getTime() ?? 0;
+  const segmentOffset = new Map(
+    (walkthrough?.segments ?? []).map((segment) => [segment.id, Math.max(0, segment.startedAt.getTime() - startedAt)]),
+  );
+  const timeline = transcripts.flatMap((transcript) => {
+    const offset = (transcript.mediaAsset.segmentId ? segmentOffset.get(transcript.mediaAsset.segmentId) : 0) ?? 0;
+    return latestRevision(transcript.segments).map((segment) => ({
       id: segment.id,
       text: segment.text,
-      startMs: segment.startMs,
-      endMs: segment.endMs,
+      startMs: segment.startMs + offset,
+      endMs: segment.endMs + offset,
+    }));
+  });
+  timeline.sort((left, right) => left.startMs - right.startMs);
+
+  const recordedMs = (walkthrough?.segments ?? []).reduce(
+    (highest, segment) => Math.max(highest, (segmentOffset.get(segment.id) ?? 0) + (segment.durationMs ?? 0)),
+    0,
+  );
+  const wallClockMs = walkthrough?.endedAt ? Math.max(0, walkthrough.endedAt.getTime() - startedAt) : 0;
+  const spokenMs = timeline.reduce((highest, segment) => Math.max(highest, segment.endMs), 0);
+
+  const rooms = confirmedRooms.flatMap((room) =>
+    room.areaId ? [{ areaId: room.areaId, ranges: parseRanges(room.ranges) }] : [],
+  );
+  const segments = assignSegmentAreas(timeline, rooms);
+
+  const seenAreas = new Set<string>();
+  const uniqueAreas = areas.filter((area) => {
+    if (seenAreas.has(area.areaId)) {
+      return false;
+    }
+    seenAreas.add(area.areaId);
+    return true;
+  });
+
+  return {
+    walkthroughId,
+    durationMs: Math.max(recordedMs, wallClockMs, spokenMs),
+    areas: uniqueAreas.map((area) => ({ id: area.areaId, label: area.label })),
+    markers: areas.map((area) => ({
+      areaId: area.areaId,
+      label: area.label,
+      atMs: Math.max(0, area.createdAt.getTime() - startedAt),
     })),
+    frames: evidence.map((item) => ({
+      id: item.id,
+      offsetMs: item.segmentId && typeof item.offsetMs === "number"
+        ? (segmentOffset.get(item.segmentId) ?? 0) + item.offsetMs
+        : item.kind === "PHOTO"
+          ? Math.max(0, item.createdAt.getTime() - startedAt)
+          : null,
+    })),
+    segments,
     evidenceIds: evidence.map((item) => item.id),
     notes: notes.map((note) => ({ id: note.id, body: note.body, areaId: note.areaId })),
     measurements: measurements.map((measurement) => ({
@@ -534,6 +616,43 @@ async function loadPacket(organizationId: string, walkthroughId: string): Promis
     ),
     frameCount: evidence.length,
   };
+}
+
+/** Frames and photos that have an image, oldest first, with the frame list in the same order. */
+async function loadRoomFrames(
+  organizationId: string,
+  walkthroughId: string,
+  frames: EvidencePacket["frames"],
+): Promise<{ frames: EvidencePacket["frames"]; images: { mediaType: string; data: Uint8Array }[] }> {
+  const db = getDb();
+  const references = await db.evidenceReference.findMany({
+    where: {
+      organizationId,
+      walkthroughId,
+      id: { in: frames.map((frame) => frame.id) },
+      mediaAssetId: { not: null },
+    },
+    include: { mediaAsset: true },
+  });
+  const usable = frames
+    .flatMap((frame) => {
+      const reference = references.find((item) => item.id === frame.id);
+      const asset = reference?.mediaAsset;
+      return asset && asset.contentType === "image/jpeg" ? [{ frame, asset }] : [];
+    })
+    .slice(0, imageCap);
+  const directory = await mkdtemp(path.join(tmpdir(), "scopesnap-roomframes-"));
+  try {
+    const images: { mediaType: string; data: Uint8Array }[] = [];
+    for (const { asset } of usable) {
+      const filePath = path.join(directory, `${asset.id}.jpg`);
+      await getStorageClient().downloadToFile({ key: asset.objectKey, filePath });
+      images.push({ mediaType: "image/jpeg", data: new Uint8Array(await readFile(filePath)) });
+    }
+    return { frames: usable.map((item) => item.frame), images };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 async function loadImages(organizationId: string, walkthroughId: string): Promise<{ mediaType: string; data: Uint8Array }[]> {
@@ -620,6 +739,109 @@ async function writeLinks(input: {
   }
   if (rows.length > 0) {
     await getDb().evidenceLink.createMany({ data: rows });
+  }
+}
+
+async function runRooms(input: {
+  payload: { organizationId: string; walkthroughId: string; generation: number };
+  runId: string;
+  packet: EvidencePacket;
+  mock: boolean;
+  provider: ReturnType<typeof createGatewayStructured> | null;
+  models: { generatorModelId: string; fallbackModelId: string };
+  byok: Record<string, { apiKey: string }[]> | undefined;
+}): Promise<{ awaitingConfirmation: boolean }> {
+  const db = getDb();
+  const where = { organizationId: input.payload.organizationId, walkthroughId: input.payload.walkthroughId };
+  const hash = inputHash({
+    stage: "rooms",
+    duration: input.packet.durationMs,
+    markers: input.packet.markers,
+    frames: input.packet.frames,
+    segments: input.packet.segments.map((segment) => ({
+      id: segment.id,
+      text: segment.text,
+      startMs: segment.startMs,
+      endMs: segment.endMs,
+    })),
+  });
+  const stage = await stageRow({
+    ...where,
+    runId: input.runId,
+    scopeKey: walkthroughScopeKey,
+    stage: "rooms",
+    generation: input.payload.generation,
+    nextHash: hash,
+  });
+  if (stage.skip) {
+    return { awaitingConfirmation: (await db.roomProposal.count({ where: { ...where, status: "PROPOSED" } })) > 0 };
+  }
+  try {
+    // Rooms a person already confirmed are never proposed again.
+    if ((await db.roomProposal.count({ where: { ...where, status: "CONFIRMED" } })) > 0) {
+      await finishStage({
+        id: stage.id,
+        modelId: null,
+        inputTokens: 0,
+        outputTokens: 0,
+        coverage: "Rooms were already confirmed.",
+      });
+      return { awaitingConfirmation: false };
+    }
+
+    let modelId = input.mock ? "mock" : input.models.generatorModelId;
+    let tokensIn = 0;
+    let tokensOut = 0;
+    let output;
+    let roomPacket = input.packet;
+    if (input.mock || !input.provider) {
+      output = mockRooms(input.packet);
+    } else {
+      const seen = await loadRoomFrames(input.payload.organizationId, input.payload.walkthroughId, input.packet.frames);
+      roomPacket = { ...input.packet, frames: seen.frames };
+      const prompt = roomsPrompt(roomPacket);
+      const live = await input.provider.generate({
+        model: input.models.generatorModelId,
+        fallbackModel: input.models.fallbackModelId,
+        schema: roomOutputSchema,
+        system: prompt.system,
+        user: prompt.user,
+        images: seen.images,
+        byok: input.byok,
+      });
+      output = live.value;
+      modelId = live.usage.modelId;
+      tokensIn = live.usage.inputTokens;
+      tokensOut = live.usage.outputTokens;
+    }
+    const detected = normalizeRooms(input.packet, output);
+    await db.$transaction(async (tx) => {
+      await tx.roomProposal.deleteMany({ where: { ...where, status: "PROPOSED" } });
+      if (detected.length > 0) {
+        await tx.roomProposal.createMany({
+          data: detected.map((room, sortOrder) => ({
+            id: createId(),
+            ...where,
+            generation: input.payload.generation,
+            sortOrder,
+            name: room.name,
+            modelName: room.modelName,
+            confidence: room.confidence,
+            announcedByVoice: room.announcedByVoice,
+            needsReview: room.needsReview,
+            ranges: room.ranges,
+            citedSegmentIds: room.citedSegmentIds,
+            citedEvidenceIds: room.citedEvidenceIds,
+            areaId: room.matchedAreaId,
+          })),
+        });
+      }
+    });
+    await finishStage({ id: stage.id, modelId, inputTokens: tokensIn, outputTokens: tokensOut });
+    return { awaitingConfirmation: detected.length > 0 };
+  } catch (error) {
+    await failStage(stage.id, error);
+    throw error;
   }
 }
 

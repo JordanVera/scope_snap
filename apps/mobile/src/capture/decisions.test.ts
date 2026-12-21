@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  canCreateProject,
+  draftProjectName,
   measurementAccepted,
   recoverWalkthrough,
   segmentSaved,
@@ -39,5 +41,24 @@ describe("capture commit decisions", () => {
     expect(recovered.interrupted).toBe(true);
     expect(recovered.keptSegmentIds).toEqual(["segment-1"]);
     expect(recovered.keptUnfinishedFile).toBe(false);
+  });
+});
+
+describe("one-tap capture", () => {
+  it("lets only roles that can create projects start a draft project", () => {
+    expect(canCreateProject("OWNER")).toBe(true);
+    expect(canCreateProject("ESTIMATOR")).toBe(true);
+    expect(canCreateProject("FIELD_TECHNICIAN")).toBe(false);
+    expect(canCreateProject("VIEWER")).toBe(false);
+    expect(canCreateProject(null)).toBe(false);
+    expect(canCreateProject("SUPERUSER")).toBe(false);
+  });
+
+  it("names a draft project from the label, or from the local time", () => {
+    const when = new Date(2026, 11, 20, 15, 41);
+    expect(draftProjectName("  12 Oak   Street ", when)).toBe("12 Oak Street");
+    expect(draftProjectName("", when)).toBe("Walkthrough Dec 20, 3:41 PM");
+    expect(draftProjectName(null, new Date(2026, 0, 2, 0, 5))).toBe("Walkthrough Jan 2, 12:05 AM");
+    expect(draftProjectName("x".repeat(500), when)).toHaveLength(200);
   });
 });

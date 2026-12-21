@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status:** Phase 0 through Phase 6 are in this repository. A live R2 bucket, a Trigger.dev deploy, a live model call, and a device playback check were not run. Phases 7 through 9 are not started.
+**Status:** Phase 0 through Phase 6, and the one-video flow (6.5), are in this repository. A live R2 bucket, a Trigger.dev deploy, a live model call, and a device playback check were not run. Phases 7 through 9 are not started.
 
 ## Phase 0 — Architecture
 
@@ -35,6 +35,12 @@ In the repo. Transcription, observations, scope, evidence links, follow-up quest
 ## Phase 6 — Price book and estimates
 
 In the repo. Company price book, CSV preview and commit, match order, the decimal engine, web editor, and mobile priced review. A saved version keeps its amounts after the book changes. The local development database accepted migrations `20261215120000_phase5_ai_scope` and `20261215130000_phase6_price_book`. That is not a hosted deploy. The phone was not checked on a device. Embeddings are not called.
+
+## Phase 6.5 — One-video flow
+
+In the repo, as code and unit tests only. One tap starts a walkthrough, with an optional address label and a draft project made offline (`project.draft` sync op). The contractor says each room aloud. After upload, the pipeline starts by itself, proposes rooms, and waits for the person to confirm them. Scope is then drafted per room, and the draft estimate rebuilds as scope is approved. Details are in [AI-PIPELINE.md](AI-PIPELINE.md).
+
+Not run: the new migration `20261220000000_rooms_stage` against any database, a live model call, and a device. A live on-device "Got it, kitchen" acknowledgement during recording is not built. Rooms appear after upload.
 
 ## Phase 7 — Proposals
 

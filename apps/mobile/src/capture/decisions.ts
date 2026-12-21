@@ -22,6 +22,31 @@ export function canCapture(role: string | null): boolean {
   return roleHasPermission(role, "walkthrough:capture");
 }
 
+/** One-tap capture starts a draft project, which the server only allows for roles that can create projects. */
+export function canCreateProject(role: string | null): boolean {
+  if (!role || !isKnownRole(role)) {
+    return false;
+  }
+  return roleHasPermission(role, "project:create");
+}
+
+const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+/**
+ * The name of a project made by one-tap capture. A label the person typed wins. Otherwise the
+ * name is the local date and time, so the project is easy to find and rename later.
+ */
+export function draftProjectName(label: string | null, when: Date): string {
+  const typed = (label ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (typed) {
+    return typed;
+  }
+  const hours = when.getHours();
+  const minutes = String(when.getMinutes()).padStart(2, "0");
+  const clock = `${hours % 12 === 0 ? 12 : hours % 12}:${minutes} ${hours < 12 ? "AM" : "PM"}`;
+  return `Walkthrough ${monthNames[when.getMonth()]} ${when.getDate()}, ${clock}`;
+}
+
 export function isCachePath(path: string): boolean {
   return (
     path.includes("/Caches/") ||

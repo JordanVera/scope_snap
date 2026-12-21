@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import { derivePipeline } from "./pipeline";
+import { duplicateRoomNames, roomsOverlap } from "./room-rules";
+
+describe("derivePipeline", () => {
+  it("waits on media before any run exists", () => {
+    expect(derivePipeline({ mediaPending: true, stages: {}, run: null, roomsState: "none" }).phase).toBe(
+      "preparing_media",
+    );
+    expect(derivePipeline({ mediaPending: false, stages: {}, run: null, roomsState: "none" }).phase).toBe(
+      "not_started",
+    );
+  });
+
+  it("shows finding rooms until transcription and rooms are done", () => {
+    const early = derivePipeline({
+      mediaPending: false,
+      stages: { transcribe: "succeeded", rooms: "pending" },
+      run: { status: "pending" },
+      roomsState: "none",
+    });
+    expect(early).toEqual({ phase: "finding_rooms", label: "Finding rooms" });
+  });
+
+  it("asks for confirmation whenever proposed rooms are waiting", () => {
+    const waiting = derivePipeline({
+      mediaPending: false,
+      stages: { transcribe: "succeeded", rooms: "succeeded" },
+      run: { status: "succeeded" },
+      roomsState: "awaiting_confirmation",
+    });
+    expect(waiting.phase).toBe("awaiting_rooms");
+  });
+
+  it("drafts scope after rooms are confirmed, then reports ready", () => {
+    const drafting = derivePipeline({
+      mediaPending: false,
+      stages: { transcribe: "succeeded", rooms: "succeeded", observe: "pending" },
+      run: { status: "pending" },
+      roomsState: "confirmed",
+    });
+    expect(drafting.phase).toBe("drafting_scope");
+    const done = derivePipeline({
+      mediaPending: false,
+      stages: { transcribe: "succeeded", rooms: "succeeded", checks: "succeeded" },
+      run: { status: "succeeded" },
+      roomsState: "confirmed",
+    });
+    expect(done).toEqual({ phase: "ready_for_review", label: "Ready to review" });
+  });
+
+  it("reports a failed run so the person can retry", () => {
+    const failed = derivePipeline({
+      mediaPending: false,
+      stages: { transcribe: "failed" },
+      run: { status: "failed" },
+      roomsState: "none",
+    });
+    expect(failed.phase).toBe("failed");
+  });
+});
+
+describe("room list rules", () => {
+  it("rejects two rooms that hold the same moment", () => {
+    expect(
+      roomsOverlap([
+        { ranges: [{ startMs: 0, endMs: 10_000 }] },
+        { ranges: [{ startMs: 9_000, endMs: 20_000 }] },
+      ]),
+    ).toBe(true);
+  });
+
+  it("allows a room to come back later without overlapping another", () => {
+    expect(
+      roomsOverlap([
+        {
+          ranges: [
+            { startMs: 0, endMs: 10_000 },
+            { startMs: 30_000, endMs: 40_000 },
+          ],
+        },
+        { ranges: [{ startMs: 10_000, endMs: 30_000 }] },
+      ]),
+    ).toBe(false);
+  });
+
+  it("finds a name that compares equal to an earlier one", () => {
+    expect(duplicateRoomNames(["Kitchen", "Bath", "the kitchen"])).toEqual(["the kitchen"]);
+    expect(duplicateRoomNames(["Bedroom 1", "Bedroom 2"])).toEqual([]);
+  });
+});

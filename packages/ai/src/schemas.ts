@@ -20,6 +20,20 @@ export const observationOutputSchema = z.object({
   ),
 });
 
+export const roomOutputSchema = z.object({
+  rooms: z.array(
+    z.object({
+      name: z.string().min(1).max(120),
+      /** 0 to 1. Rounded to a whole percent after the output is checked. */
+      confidence: z.number().min(0).max(1),
+      announcedByVoice: z.boolean(),
+      needsReview: z.boolean(),
+      segments: z.array(z.object({ startMs: z.number(), endMs: z.number() })),
+      cites: citesSchema,
+    }),
+  ),
+});
+
 export const scopeOutputSchema = z.object({
   items: z.array(
     z.object({
@@ -72,6 +86,7 @@ export const verifierOutputSchema = z.object({
 });
 
 export type ObservationOutput = z.infer<typeof observationOutputSchema>;
+export type RoomOutput = z.infer<typeof roomOutputSchema>;
 export type ScopeOutput = z.infer<typeof scopeOutputSchema>;
 export type QuestionOutput = z.infer<typeof questionOutputSchema>;
 export type GapOutput = z.infer<typeof gapOutputSchema>;

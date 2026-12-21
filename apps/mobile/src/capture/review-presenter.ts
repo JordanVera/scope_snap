@@ -37,13 +37,16 @@ export function presentReviewEstimate(
   return {
     kind: "ready",
     currencyCode,
+    draft: version.status === "DRAFT",
     title: version.status === "DRAFT" ? "Priced draft" : "Saved estimate version",
     number: version.number,
     subtotal: version.subtotal,
     tax: version.tax,
     total: version.total,
+    sections: version.sections.map((section) => ({ id: section.id, name: section.name })),
     lines: version.lines.map((line) => ({
       id: line.id,
+      sectionId: line.sectionId,
       description: line.description,
       quantity: line.quantity,
       unit: line.unit,

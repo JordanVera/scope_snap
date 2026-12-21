@@ -12,11 +12,14 @@ import { getDb } from "@scopesnap/db";
 import { deriveArea } from "@scopesnap/estimating";
 import { scopeReviewSchema, type ScopeReview } from "@scopesnap/validators";
 import { TRPCError } from "@trpc/server";
+import { buildEstimateDraft } from "./estimate";
+import { derivePipeline } from "./pipeline";
 import type { Actor } from "./records";
 import { badRequest, isUniqueViolation, notFound, writeAudit } from "./records";
 
 const stageToEnum = {
   transcribe: "TRANSCRIBE",
+  rooms: "ROOMS",
   observe: "OBSERVE",
   scope: "SCOPE",
   clarify: "CLARIFY",
@@ -26,6 +29,7 @@ const stageToEnum = {
 
 const enumToStage: Record<(typeof stageToEnum)[AiStageName], AiStageName> = {
   TRANSCRIBE: "transcribe",
+  ROOMS: "rooms",
   OBSERVE: "observe",
   SCOPE: "scope",
   CLARIFY: "clarify",
@@ -35,6 +39,12 @@ const enumToStage: Record<(typeof stageToEnum)[AiStageName], AiStageName> = {
 
 function assertEdit(actor: Actor): void {
   if (!roleHasPermission(actor.role, "estimate:edit")) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "You do not have permission to do that." });
+  }
+}
+
+function assertCapture(actor: Actor): void {
+  if (!roleHasPermission(actor.role, "walkthrough:capture")) {
     throw new TRPCError({ code: "FORBIDDEN", message: "You do not have permission to do that." });
   }
 }
@@ -74,8 +84,14 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
     }),
   ]);
   const latest = runs[0] ?? null;
+  // A stage that ran in an earlier generation still counts. Confirming rooms starts a new
+  // generation at the observation stage, and transcription is not repeated.
   const stages = aiStages.map((stage) => {
-    const row = latest?.stages.find((item) => enumToStage[item.stage] === stage);
+    const rows = runs
+      .flatMap((run) => run.stages)
+      .filter((item) => enumToStage[item.stage] === stage)
+      .sort((left, right) => right.generation - left.generation);
+    const row = rows[0];
     const status = row
       ? row.status === "SUCCEEDED"
         ? "succeeded"
@@ -83,7 +99,27 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
           ? "failed"
           : "pending"
       : "not_started";
-    return { stage, label: stageLabels[stage], status };
+    return { stage, label: stageLabels[stage], status } as const;
+  });
+  const [proposed, confirmed, pendingJobs] = await Promise.all([
+    db.roomProposal.count({ where: { organizationId: actor.organizationId, walkthroughId, status: "PROPOSED" } }),
+    db.roomProposal.count({ where: { organizationId: actor.organizationId, walkthroughId, status: "CONFIRMED" } }),
+    db.processingJob.count({
+      where: {
+        organizationId: actor.organizationId,
+        status: { not: "SUCCEEDED" },
+        mediaAsset: { walkthroughId },
+      },
+    }),
+  ]);
+  const roomsState = proposed > 0 ? "awaiting_confirmation" : confirmed > 0 ? "confirmed" : "none";
+  const pipeline = derivePipeline({
+    mediaPending: walkthrough.status !== "REVIEW" || pendingJobs > 0,
+    stages: Object.fromEntries(stages.map((item) => [item.stage, item.status])),
+    run: latest
+      ? { status: latest.status === "SUCCEEDED" ? "succeeded" : latest.status === "FAILED" ? "failed" : "pending" }
+      : null,
+    roomsState,
   });
   const latestSegments = transcripts.flatMap((transcript) => {
     const max = transcript.segments.reduce((highest, segment) => Math.max(highest, segment.revision), 0);
@@ -103,6 +139,7 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
           mock: latest.mock,
         }
       : null,
+    pipeline,
     stages,
     transcript:
       transcripts.length === 0
@@ -170,16 +207,41 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
   });
 }
 
+export type ScopeQueueState = "not_configured" | "running" | "ready" | "queued";
+
 export async function prepareScope(
   actor: Actor,
   walkthroughId: string,
   requestedStart: AiStageName | null,
-): Promise<{ state: "not_configured" | "running" | "ready" | "queued"; generation: number | null }> {
+): Promise<{ state: ScopeQueueState; generation: number | null }> {
   assertEdit(actor);
   await walkthroughOrNotFound(actor, walkthroughId);
+  return queueScopeRun({ organizationId: actor.organizationId, walkthroughId, requestedStart });
+}
+
+/** Run the pipeline again after a failure. The person who captured the visit can do this. */
+export async function retryScope(
+  actor: Actor,
+  walkthroughId: string,
+): Promise<{ state: ScopeQueueState; generation: number | null }> {
+  assertCapture(actor);
+  await walkthroughOrNotFound(actor, walkthroughId);
+  return queueScopeRun({ organizationId: actor.organizationId, walkthroughId, requestedStart: null });
+}
+
+/**
+ * Queues the pipeline for a visit. The caller has already decided this person or system may do it.
+ * One pending run is allowed per visit.
+ */
+export async function queueScopeRun(input: {
+  organizationId: string;
+  walkthroughId: string;
+  requestedStart: AiStageName | null;
+}): Promise<{ state: ScopeQueueState; generation: number | null }> {
+  const { organizationId, walkthroughId, requestedStart } = input;
   const db = getDb();
   const runs = await db.aiRun.findMany({
-    where: { organizationId: actor.organizationId, walkthroughId },
+    where: { organizationId, walkthroughId },
     orderBy: { generation: "desc" },
     include: { stages: true },
   });
@@ -189,7 +251,12 @@ export async function prepareScope(
     hasPending: runs.some((run) => run.status === "PENDING"),
     latestGeneration: latest?.generation ?? 0,
     requestedStart,
-    failedStage: failed ? enumToStage[failed.stage] : null,
+    // A run that failed while queueing has no failed stage. Start it again from where it began.
+    failedStage: failed
+      ? enumToStage[failed.stage]
+      : latest?.status === "FAILED"
+        ? enumToStage[latest.startStage]
+        : null,
   });
   if (plan.kind === "busy") {
     return { state: "running", generation: latest?.generation ?? null };
@@ -212,7 +279,7 @@ export async function prepareScope(
       await db.aiRun.create({
         data: {
           id: runId,
-          organizationId: actor.organizationId,
+          organizationId,
           walkthroughId,
           generation: plan.generation,
           status: "PENDING",
@@ -229,7 +296,7 @@ export async function prepareScope(
   try {
     const { tasks } = await import("@trigger.dev/sdk");
     await tasks.trigger(aiScopeTaskId, {
-      organizationId: actor.organizationId,
+      organizationId,
       walkthroughId,
       generation: plan.generation,
       startStage: plan.start,
@@ -242,6 +309,111 @@ export async function prepareScope(
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Scope processing could not be queued." });
   }
   return { state: "queued", generation: plan.generation };
+}
+
+export type AutoPrepareResult = "queued" | "waiting" | "exists" | "not_configured" | "failed";
+
+/**
+ * Starts the pipeline without a button press once everything it needs is in place: the visit is
+ * finished, the phone says its uploads are done, and every media file is processed. It starts at
+ * most one run. A visit that already has a run is left alone.
+ */
+export async function autoPrepareScope(input: {
+  organizationId: string;
+  walkthroughId: string;
+}): Promise<AutoPrepareResult> {
+  const db = getDb();
+  const walkthrough = await db.walkthrough.findFirst({
+    where: { id: input.walkthroughId, organizationId: input.organizationId },
+    select: { status: true, uploadsCompletedAt: true },
+  });
+  if (!walkthrough || walkthrough.status !== "REVIEW" || !walkthrough.uploadsCompletedAt) {
+    return "waiting";
+  }
+  if (!process.env.TRIGGER_SECRET_KEY) {
+    return "not_configured";
+  }
+  const unfinished = await db.processingJob.count({
+    where: {
+      organizationId: input.organizationId,
+      status: { not: "SUCCEEDED" },
+      mediaAsset: { walkthroughId: input.walkthroughId },
+    },
+  });
+  if (unfinished > 0) {
+    return "waiting";
+  }
+  const existing = await db.aiRun.count({
+    where: { organizationId: input.organizationId, walkthroughId: input.walkthroughId },
+  });
+  if (existing > 0) {
+    return "exists";
+  }
+  try {
+    const queued = await queueScopeRun({ ...input, requestedStart: null });
+    return queued.state === "queued" ? "queued" : "exists";
+  } catch (error) {
+    if (error instanceof TRPCError) {
+      // The run row is marked failed. The status line shows it and the person can retry.
+      return "failed";
+    }
+    throw error;
+  }
+}
+
+/** The phone calls this once it has nothing left to upload for a visit. */
+export async function markUploadsComplete(
+  actor: Actor,
+  walkthroughId: string,
+): Promise<{ pipeline: AutoPrepareResult }> {
+  assertCapture(actor);
+  const walkthrough = await walkthroughOrNotFound(actor, walkthroughId);
+  if (walkthrough.status !== "REVIEW") {
+    badRequest("Finish the walkthrough before uploads can be complete.");
+  }
+  if (!walkthrough.uploadsCompletedAt) {
+    await getDb().walkthrough.update({
+      where: { id: walkthrough.id },
+      data: { uploadsCompletedAt: new Date() },
+    });
+  }
+  const pipeline = await autoPrepareScope({ organizationId: actor.organizationId, walkthroughId });
+  return { pipeline };
+}
+
+/**
+ * Keeps the draft estimate in step with approved scope, so nobody presses a build button. Pricing
+ * stays deterministic in buildEstimateDraft. A failure here must not undo the approval.
+ */
+async function refreshDraftEstimate(
+  actor: Actor,
+  scopeId: string,
+  options: { onlyIfEstimateExists: boolean },
+): Promise<void> {
+  const db = getDb();
+  const scope = await db.scope.findFirst({
+    where: { id: scopeId, organizationId: actor.organizationId },
+    select: { walkthrough: { select: { projectId: true } } },
+  });
+  if (!scope) {
+    return;
+  }
+  const projectId = scope.walkthrough.projectId;
+  if (options.onlyIfEstimateExists) {
+    const estimate = await db.estimate.findFirst({
+      where: { organizationId: actor.organizationId, projectId },
+      select: { id: true },
+    });
+    if (!estimate) {
+      return;
+    }
+  }
+  try {
+    await buildEstimateDraft({ organizationId: actor.organizationId, projectId, actorUserId: null });
+  } catch (error) {
+    // Do not log the message. Pricing errors can name company price book items.
+    console.warn("Draft estimate refresh failed.", error instanceof Error ? error.name : "UnknownError");
+  }
 }
 
 async function itemOrNotFound(actor: Actor, id: string) {
@@ -272,6 +444,7 @@ export async function setScopeItemState(
     resourceType: "scope_item",
     resourceId: item.id,
   });
+  await refreshDraftEstimate(actor, item.scopeId, { onlyIfEstimateExists: reviewState === "REJECTED" });
 }
 
 export async function editScopeItem(
@@ -299,6 +472,7 @@ export async function editScopeItem(
     resourceType: "scope_item",
     resourceId: item.id,
   });
+  await refreshDraftEstimate(actor, item.scopeId, { onlyIfEstimateExists: false });
 }
 
 export async function setObservationState(
@@ -409,6 +583,7 @@ export async function setGapState(actor: Actor, id: string, reviewState: "APPROV
     where: { id: gap.id },
     data: { reviewState: "APPROVED", promotedScopeItemId: itemId },
   });
+  await refreshDraftEstimate(actor, gap.scopeId, { onlyIfEstimateExists: false });
 }
 
 export async function correctTranscript(actor: Actor, segmentId: string, text: string): Promise<void> {

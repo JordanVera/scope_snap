@@ -3,6 +3,8 @@ import {
   answerQuestionSchema,
   deriveAreaSchema,
   idInputSchema,
+  roomsConfirmSchema,
+  roomsReviewInputSchema,
   scopeItemEditSchema,
   scopePrepareSchema,
   scopeReviewInputSchema,
@@ -16,11 +18,13 @@ import {
   editScopeItem,
   getScopeReview,
   prepareScope,
+  retryScope,
   setGapState,
   setObservationState,
   setScopeItemState,
 } from "../services/scope";
 import { getAiSettings, updateAiSettings } from "../services/ai-settings";
+import { confirmRooms, getRoomsReview } from "../services/rooms";
 import type { Actor } from "../services/records";
 import { requirePermission, router, tenantProcedure } from "../trpc";
 
@@ -43,6 +47,9 @@ export const scopeRouter = router({
   prepare: requirePermission("estimate:edit")
     .input(scopePrepareSchema)
     .mutation(({ ctx, input }) => prepareScope(actorOf(ctx), input.walkthroughId, input.startStage)),
+  retry: requirePermission("walkthrough:capture")
+    .input(scopeReviewInputSchema)
+    .mutation(({ ctx, input }) => retryScope(actorOf(ctx), input.walkthroughId)),
   approveItem: requirePermission("estimate:edit")
     .input(idInputSchema)
     .mutation(({ ctx, input }) => setScopeItemState(actorOf(ctx), input.id, "APPROVED")),
@@ -78,6 +85,15 @@ export const scopeRouter = router({
     .mutation(({ ctx, input }) =>
       deriveScopeArea(actorOf(ctx), input.scopeItemId, input.lengthMeasurementId, input.widthMeasurementId),
     ),
+});
+
+export const roomsRouter = router({
+  review: tenantProcedure
+    .input(roomsReviewInputSchema)
+    .query(({ ctx, input }) => getRoomsReview(actorOf(ctx), input.walkthroughId)),
+  confirm: requirePermission("walkthrough:capture")
+    .input(roomsConfirmSchema)
+    .mutation(({ ctx, input }) => confirmRooms(actorOf(ctx), input)),
 });
 
 export const aiSettingsRouter = router({

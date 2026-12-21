@@ -8,6 +8,7 @@ const decimalStringSchema = z
 export const aiPresetSchema = z.enum(["accuracy", "balanced", "fast"]);
 export const aiStageSchema = z.enum([
   "transcribe",
+  "rooms",
   "observe",
   "scope",
   "clarify",
@@ -59,6 +60,67 @@ export const answerQuestionSchema = z.object({
   body: z.string().trim().min(1).max(4000),
 });
 
+export const roomTimeRangeSchema = z
+  .object({
+    startMs: z.number().int().min(0),
+    endMs: z.number().int().min(1),
+  })
+  .refine((range) => range.endMs > range.startMs, "A range must end after it starts.");
+
+export const roomsReviewInputSchema = z.object({
+  walkthroughId: idSchema,
+});
+
+export const roomsConfirmSchema = z.object({
+  walkthroughId: idSchema,
+  /** The final list. A room that is not listed is rejected. A new id adds a room by hand. */
+  rooms: z
+    .array(
+      z.object({
+        id: idSchema,
+        name: z.string().trim().min(1).max(80),
+        ranges: z.array(roomTimeRangeSchema).max(50),
+      }),
+    )
+    .max(40),
+});
+
+export const roomProposalSchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  modelName: z.string(),
+  confidence: z.number().int().min(0).max(100),
+  announcedByVoice: z.boolean(),
+  needsReview: z.boolean(),
+  status: z.enum(["PROPOSED", "CONFIRMED", "REJECTED"]),
+  ranges: z.array(roomTimeRangeSchema),
+  durationMs: z.number().int().min(0),
+  areaId: idSchema.nullable(),
+  /** The first words that announced the room. Null when the room was seen but not announced. */
+  announcement: z.string().nullable(),
+  /** A short-lived signed link to one frame from the room, or null when none exists or storage is off. */
+  thumbnailUrl: z.string().nullable(),
+});
+
+export const roomsReviewSchema = z.object({
+  walkthroughId: idSchema,
+  mock: z.boolean(),
+  canConfirm: z.boolean(),
+  durationMs: z.number().int().min(0),
+  state: z.enum(["none", "awaiting_confirmation", "confirmed"]),
+  rooms: z.array(roomProposalSchema),
+});
+
+export const pipelinePhaseSchema = z.enum([
+  "preparing_media",
+  "finding_rooms",
+  "awaiting_rooms",
+  "drafting_scope",
+  "ready_for_review",
+  "failed",
+  "not_started",
+]);
+
 const citeSchema = z.object({
   kind: z.enum([
     "TRANSCRIPT",
@@ -77,6 +139,10 @@ export const scopeReviewSchema = z.object({
   processingConfigured: z.boolean(),
   gatewayConfigured: z.boolean(),
   canEdit: z.boolean(),
+  pipeline: z.object({
+    phase: pipelinePhaseSchema,
+    label: z.string(),
+  }),
   run: z
     .object({
       generation: z.number().int(),
@@ -184,4 +250,8 @@ export const aiSettingsViewSchema = z.object({
 });
 
 export type ScopeReview = z.infer<typeof scopeReviewSchema>;
+export type RoomsReview = z.infer<typeof roomsReviewSchema>;
+export type RoomProposalView = z.infer<typeof roomProposalSchema>;
+export type RoomsConfirm = z.infer<typeof roomsConfirmSchema>;
+export type PipelinePhase = z.infer<typeof pipelinePhaseSchema>;
 export type AiSettingsView = z.infer<typeof aiSettingsViewSchema>;

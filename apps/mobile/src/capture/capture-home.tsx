@@ -10,6 +10,7 @@ import {
   LoadingState,
   Screen,
   SectionHeader,
+  TextField,
 } from "@scopesnap/ui-native";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
@@ -18,14 +19,18 @@ import { useCompanySession } from "@/lib/use-company-client";
 import { useFieldConnection } from "@/lib/use-field-connection";
 import {
   acceptConsent,
+  canStartQuick,
   hasConsent,
   loadCaptureHome,
   recoverInterruptedWalkthroughs,
   replaceProjectCache,
   saveSession,
+  startQuickWalkthrough,
   startWalkthrough,
   type CaptureHomeData,
 } from "./repository";
+
+type StartTarget = { kind: "quick" } | { kind: "project"; projectId: string };
 
 function ActiveCaptureHome({ orgId }: { orgId: string }) {
   const { client, isCurrentCompany } = useCompanySession();
@@ -33,9 +38,11 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
   const offline = connection === "offline";
   const [home, setHome] = useState<CaptureHomeData | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [consentProjectId, setConsentProjectId] = useState<string | null>(null);
+  const [consentTarget, setConsentTarget] = useState<StartTarget | null>(null);
+  const [label, setLabel] = useState("");
   const [revision, setRevision] = useState(0);
   const navigating = useRef(false);
+  const quick = home && !home.closed ? canStartQuick(orgId) : false;
 
   useFocusEffect(
     useCallback(() => {
@@ -116,21 +123,24 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
     }, [client, connection, isCurrentCompany, orgId, revision]),
   );
 
-  function begin(projectId: string, accepted = false) {
+  function begin(target: StartTarget, accepted = false) {
     if (navigating.current || !isCurrentCompany() || !home?.canRecord) return;
     try {
       if (accepted) acceptConsent();
       if (!hasConsent()) {
-        setConsentProjectId(projectId);
+        setConsentTarget(target);
         return;
       }
       navigating.current = true;
-      setConsentProjectId(null);
-      const walkthroughId = startWalkthrough(projectId);
+      setConsentTarget(null);
+      const walkthroughId =
+        target.kind === "quick"
+          ? startQuickWalkthrough(label)
+          : startWalkthrough(target.projectId);
       router.push(`/walkthrough/${walkthroughId}`);
     } catch (error: unknown) {
       navigating.current = false;
-      setConsentProjectId(null);
+      setConsentTarget(null);
       setNotice(
         error instanceof Error ? error.message : "The walkthrough did not start.",
       );
@@ -176,6 +186,26 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
           }
         />
       ) : null}
+      {home && !home.closed && home.canRecord && quick ? (
+        <Card selected={!home.openWalkthroughs.length}>
+          <SectionHeader
+            title="Record one walkthrough"
+            detail="Say each room out loud as you walk in, like “now entering the kitchen.” ScopeSnap finds the rooms and drafts the scope for you."
+          />
+          <TextField
+            label="Address or customer (optional)"
+            value={label}
+            onChangeText={setLabel}
+            placeholder="12 Oak Street"
+            autoCapitalize="words"
+          />
+          <Button
+            label="Start walkthrough"
+            variant="recording"
+            onPress={() => begin({ kind: "quick" })}
+          />
+        </Card>
+      ) : null}
       {home?.openWalkthroughs.length ? <SectionHeader title="Open walkthroughs" /> : null}
       {home?.openWalkthroughs.map((walkthrough, index) => {
         const resume = walkthrough.status === "recording" && home.canRecord;
@@ -213,7 +243,10 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
       })}
       {home && !home.closed ? (
         <>
-          <SectionHeader title="Projects" detail="Available to use on this phone" />
+          <SectionHeader
+            title={quick ? "Or record for an existing project" : "Projects"}
+            detail="Available to use on this phone"
+          />
           {!home.canRecord ? (
             <Banner
               title="Recording unavailable for your role"
@@ -233,7 +266,7 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
                     <Button
                       label="Record"
                       variant={home.openWalkthroughs.length ? "secondary" : "recording"}
-                      onPress={() => begin(project.projectId)}
+                      onPress={() => begin({ kind: "project", projectId: project.projectId })}
                     />
                   ) : undefined
                 }
@@ -260,10 +293,10 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
           )}
         </>
       ) : null}
-      {consentProjectId ? (
+      {consentTarget ? (
         <ConsentSheet
-          onClose={() => setConsentProjectId(null)}
-          onAccept={() => begin(consentProjectId, true)}
+          onClose={() => setConsentTarget(null)}
+          onAccept={() => begin(consentTarget, true)}
         />
       ) : null}
     </Screen>

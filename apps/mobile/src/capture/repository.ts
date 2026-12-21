@@ -3,6 +3,8 @@ import { createId } from "@scopesnap/domain";
 import { getDatabase } from "./database";
 import {
   canCapture,
+  canCreateProject,
+  draftProjectName,
   isDocumentRelativePath,
   isMeasurementUnit,
   measurementAccepted,
@@ -413,6 +415,24 @@ export function walkthroughSyncStatus(walkthroughId: string): string | null {
   );
 }
 
+/**
+ * How many outbox rows for a visit have not reached the server yet. Zero means every item and
+ * file is uploaded. An unreadable count reports one so nothing is called done by mistake.
+ */
+export function visitUploadsRemaining(walkthroughId: string): number {
+  const waiting = getDatabase().getFirstSync<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM outbox
+     WHERE status NOT IN ('uploaded', 'processing', 'synchronized')
+       AND (
+         entity_id = ?1
+         OR entity_id IN (SELECT id FROM segments WHERE walkthrough_id = ?1)
+         OR entity_id IN (SELECT id FROM entries WHERE walkthrough_id = ?1)
+       )`,
+    [walkthroughId],
+  );
+  return waiting?.count ?? 1;
+}
+
 export function listAreas(projectId: string): AreaChoice[] {
   return getDatabase()
     .getAllSync<{ area_id: string; name: string; parent_area_id: string | null }>(
@@ -468,6 +488,39 @@ export function recoverInterruptedWalkthroughs(): string[] {
   return recoveredIds;
 }
 
+function insertWalkthrough(
+  db: SQLiteDatabase,
+  session: SessionRow,
+  project: ProjectRow,
+  dependencyIds: string[],
+): string {
+  const id = createId();
+  const startedAt = now();
+  db.runSync(
+    `INSERT INTO walkthroughs (
+      id, organization_id, project_id, project_name, customer_name, property_name,
+      status, started_at, ended_at, left_at, interrupted, active_area_id, active_area_name
+    ) VALUES (?, ?, ?, ?, ?, ?, 'recording', ?, NULL, NULL, 0, NULL, NULL)`,
+    [
+      id,
+      session.organization_id,
+      project.project_id,
+      project.name,
+      project.customer_name,
+      project.property_name,
+      startedAt,
+    ],
+  );
+  enqueue(db, {
+    organizationId: session.organization_id,
+    entityId: id,
+    operationType: "walkthrough.start",
+    payload: { projectId: project.project_id, status: "recording" },
+    dependencyIds,
+  });
+  return id;
+}
+
 export function startWalkthrough(projectId: string): string {
   const db = getDatabase();
   const session = readSession(db);
@@ -485,33 +538,74 @@ export function startWalkthrough(projectId: string): string {
   if (!project) {
     throw new Error("This project is not on this phone.");
   }
-  const id = createId();
-  const startedAt = now();
+  let id = "";
+  db.withTransactionSync(() => {
+    id = insertWalkthrough(db, session, project, []);
+  });
+  return id;
+}
+
+/**
+ * One-tap capture. Starts a draft project and a walkthrough together, with no network. The draft
+ * project reaches the server first in the outbox, so a visit recorded offline still lands under
+ * a real project. Customer and address are filled in later.
+ */
+export function startQuickWalkthrough(label: string | null): string {
+  const db = getDatabase();
+  const session = readSession(db);
+  if (!session || !canCapture(session.role)) {
+    throw new Error("Your role cannot record.");
+  }
+  if (!canCreateProject(session.role)) {
+    throw new Error("Your role records on an existing project. Choose one below.");
+  }
+  if (!hasConsent()) {
+    throw new Error("Accept the recording notice first.");
+  }
+  const projectId = createId();
+  const name = draftProjectName(label, new Date());
+  const project: ProjectRow = {
+    project_id: projectId,
+    organization_id: session.organization_id,
+    name,
+    customer_name: "To be added",
+    property_name: "To be added",
+    role: session.role,
+  };
+  let id = "";
   db.withTransactionSync(() => {
     db.runSync(
-      `INSERT INTO walkthroughs (
-        id, organization_id, project_id, project_name, customer_name, property_name,
-        status, started_at, ended_at, left_at, interrupted, active_area_id, active_area_name
-      ) VALUES (?, ?, ?, ?, ?, ?, 'recording', ?, NULL, NULL, 0, NULL, NULL)`,
+      `INSERT INTO project_cache (
+        project_id, organization_id, name, customer_name, property_name, role, cached_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [
-        id,
-        session.organization_id,
         project.project_id,
+        project.organization_id,
         project.name,
         project.customer_name,
         project.property_name,
-        startedAt,
+        project.role,
+        now(),
       ],
     );
     enqueue(db, {
       organizationId: session.organization_id,
-      entityId: id,
-      operationType: "walkthrough.start",
-      payload: { projectId: project.project_id, status: "recording" },
+      entityId: projectId,
+      operationType: "project.draft",
+      payload: { customerId: createId(), propertyId: createId(), name },
       dependencyIds: [],
     });
+    id = insertWalkthrough(db, session, project, [projectId]);
   });
   return id;
+}
+
+/** Whether this phone can make a draft project without a network. */
+export function canStartQuick(clerkOrganizationId: string): boolean {
+  const session = readSession(getDatabase());
+  return (
+    session?.clerk_organization_id === clerkOrganizationId && canCreateProject(session.role)
+  );
 }
 
 export function getWalkthrough(walkthroughId: string): WalkthroughView | null {

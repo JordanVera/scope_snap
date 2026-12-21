@@ -82,14 +82,17 @@ describe("customer pricing projection", () => {
     expect(presentReviewEstimate(editor, "project-a", draft)).toEqual({
       kind: "ready",
       currencyCode: "CAD",
+      draft: true,
       title: "Priced draft",
       number: 7,
       subtotal: "9007199254740993.10",
       tax: "0.09",
       total: "9007199254740993.19",
+      sections: [],
       lines: [
         {
           id: "line-a",
+          sectionId: "section-a",
           description: "Install trim",
           quantity: "1.250",
           unit: "ft",

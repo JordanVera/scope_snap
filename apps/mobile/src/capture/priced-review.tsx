@@ -13,11 +13,14 @@ import { useLayoutEffect, useState } from "react";
 import { Text, View } from "react-native";
 import type { createMobileClient } from "@/lib/trpc";
 import { canReadReviewEstimate, presentReviewEstimate } from "./review-presenter";
+import { groupEstimateByRoom } from "./room-estimate";
 
 type Props = {
   client: ReturnType<typeof createMobileClient>;
   projectId: string;
   canEdit: boolean;
+  /** True when the scope behind this draft is sample data from a run with no AI configured. */
+  mock?: boolean;
   isCurrentCompany: () => boolean;
 };
 
@@ -28,6 +31,7 @@ function EstimateRead({
   client,
   projectId,
   canEdit,
+  mock = false,
   isCurrentCompany,
   onRetry,
 }: Props & { onRetry: () => void }) {
@@ -67,7 +71,7 @@ function EstimateRead({
     return (
       <EmptyState
         title="No priced estimate yet"
-        detail="This project does not have a priced draft or saved estimate version."
+        detail="Approve scope items above and the draft estimate builds itself, one section per room."
       />
     );
   }
@@ -92,39 +96,73 @@ function EstimateRead({
     );
   }
 
+  const rooms = groupEstimateByRoom(estimate.sections, estimate.lines);
   return (
     <View className="gap-3">
       <SectionHeader
-        title={estimate.title}
-        detail={`Version ${estimate.number} · Existing project estimate, not generated in this review.`}
+        title={estimate.draft ? "Draft estimate" : estimate.title}
+        detail={
+          estimate.draft
+            ? `Version ${estimate.number} · AI draft, needs your review. Built from the scope you approved. The app calculates every price from your price book.`
+            : `Version ${estimate.number} · Existing project estimate, not generated in this review.`
+        }
       />
-      {estimate.lines.map((line) => (
-        <Card key={line.id}>
-          <Text
-            className="font-sans text-base text-foreground"
-            style={{ fontFamily: "Inter_700Bold" }}
-          >
-            {line.description}
-          </Text>
-          <Text
-            className="font-sans text-sm text-muted"
-            style={{ fontVariant: ["tabular-nums"] }}
-          >
-            {line.quantity} {line.unit}
-          </Text>
-          {line.customerAmount === null ? (
-            <Chip label="Needs a price" tone="warning" />
-          ) : (
-            <MoneyText amount={line.customerAmount} currency={estimate.currencyCode} />
-          )}
-          {line.requiresReview || line.optional || !line.selected ? (
-            <View className="flex-row flex-wrap gap-2">
-              {line.requiresReview ? <Chip label="Needs review" tone="warning" /> : null}
-              {line.optional ? <Chip label="Optional" /> : null}
-              {!line.selected ? <Chip label="Not included" /> : null}
-            </View>
-          ) : null}
-        </Card>
+      {mock ? (
+        <Banner
+          title="Sample estimate"
+          tone="warning"
+          detail="This draft comes from sample scope, not from your video. Do not send it to a customer."
+        />
+      ) : null}
+      {rooms.map((room) => (
+        <View key={room.id || "other"} className="gap-2">
+          <SectionHeader title={room.name} />
+          {room.lines.map((line) => (
+            <Card key={line.id}>
+              <Text
+                className="font-sans text-base text-foreground"
+                style={{ fontFamily: "Inter_700Bold" }}
+              >
+                {line.description}
+              </Text>
+              <Text
+                className="font-sans text-sm text-muted"
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {line.quantity} {line.unit}
+              </Text>
+              {line.customerAmount === null ? (
+                <Chip label="Needs a price" tone="warning" />
+              ) : (
+                <MoneyText amount={line.customerAmount} currency={estimate.currencyCode} />
+              )}
+              {line.requiresReview || line.optional || !line.selected ? (
+                <View className="flex-row flex-wrap gap-2">
+                  {line.requiresReview ? <Chip label="Needs review" tone="warning" /> : null}
+                  {line.optional ? <Chip label="Optional" /> : null}
+                  {!line.selected ? <Chip label="Not included" /> : null}
+                </View>
+              ) : null}
+            </Card>
+          ))}
+          <Card>
+            {room.subtotal === null ? (
+              <Chip label={`${room.name} has no prices yet`} tone="warning" />
+            ) : (
+              <AmountRow
+                label={`${room.name} subtotal`}
+                amount={room.subtotal}
+                currency={estimate.currencyCode}
+              />
+            )}
+            {room.subtotal !== null && room.unpricedCount > 0 ? (
+              <Chip
+                label={`${room.unpricedCount} ${room.unpricedCount === 1 ? "line needs" : "lines need"} a price`}
+                tone="warning"
+              />
+            ) : null}
+          </Card>
+        </View>
       ))}
       <Card>
         <AmountRow

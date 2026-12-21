@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { autoPrepareScope } from "@scopesnap/api";
 import { createId } from "@scopesnap/domain";
 import { getDb } from "@scopesnap/db";
 import {
@@ -272,4 +273,7 @@ export async function processMediaAsset(input: {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+
+  // The last file to finish starts the pipeline. Nothing else needs to be pressed.
+  await autoPrepareScope({ organizationId: asset.organizationId, walkthroughId: asset.walkthroughId });
 }

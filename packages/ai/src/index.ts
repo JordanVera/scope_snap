@@ -32,8 +32,26 @@ export { citeCount, groundCites, knownArea } from "./grounding";
 export { inputHash } from "./hash";
 export { mockGaps, mockObservations, mockQuestions, mockScope, mockTranscript } from "./mock";
 export { packetIds } from "./packet";
-export type { EvidencePacket, PacketIds, PacketMeasurement, PacketSegment } from "./packet";
-export { gapPrompt, observePrompt, questionPrompt, scopePrompt, verifierPrompt } from "./prompts";
+export type {
+  EvidencePacket,
+  PacketFrame,
+  PacketIds,
+  PacketMarker,
+  PacketMeasurement,
+  PacketSegment,
+} from "./packet";
+export { gapPrompt, observePrompt, questionPrompt, roomsPrompt, scopePrompt, verifierPrompt } from "./prompts";
+export {
+  assignSegmentAreas,
+  maxRooms,
+  mergeRanges,
+  mockRooms,
+  normalizeRooms,
+  parseRanges,
+  rangesDurationMs,
+  roomKey,
+} from "./rooms";
+export type { DetectedRoom, TimeRange } from "./rooms";
 export type { GenerationUsage, StructuredProvider, TranscriptDraft, TranscriptionProvider } from "./provider";
 export { classifyQuantity } from "./quantity";
 export type { QuantityDecision } from "./quantity";
@@ -42,10 +60,19 @@ export {
   gapOutputSchema,
   observationOutputSchema,
   questionOutputSchema,
+  roomOutputSchema,
   scopeOutputSchema,
   verifierOutputSchema,
 } from "./schemas";
-export type { Cites, GapOutput, ObservationOutput, QuestionOutput, ScopeOutput, VerifierOutput } from "./schemas";
+export type {
+  Cites,
+  GapOutput,
+  ObservationOutput,
+  QuestionOutput,
+  RoomOutput,
+  ScopeOutput,
+  VerifierOutput,
+} from "./schemas";
 export { reviseTranscript } from "./revise";
 export type { RevisionSegment } from "./revise";
 export { decryptSecret, encryptSecret, last4 } from "./secrets";
