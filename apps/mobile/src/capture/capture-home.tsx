@@ -1,10 +1,21 @@
 import { useAuth } from "@clerk/expo";
-import { Button, Screen } from "@scopesnap/ui-native";
+import {
+  Banner,
+  Button,
+  Card,
+  Chip,
+  ConsentSheet,
+  EmptyState,
+  ListRow,
+  LoadingState,
+  Screen,
+  SectionHeader,
+} from "@scopesnap/ui-native";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useCallback, useRef, useState } from "react";
 import { isPrecondition } from "@/lib/trpc";
-import { useCompanyClient } from "@/lib/use-company-client";
+import { useCompanySession } from "@/lib/use-company-client";
+import { useFieldConnection } from "@/lib/use-field-connection";
 import {
   acceptConsent,
   hasConsent,
@@ -16,44 +27,28 @@ import {
   type CaptureHomeData,
 } from "./repository";
 
-const closedCopy =
-  "Capture stays closed until this phone has saved your role for the active company. Open this tab while signed in and online.";
-
-export function CaptureHome() {
-  const { isLoaded, isSignedIn, orgId } = useAuth();
-  const client = useCompanyClient();
+function ActiveCaptureHome({ orgId }: { orgId: string }) {
+  const { client, isCurrentCompany } = useCompanySession();
+  const connection = useFieldConnection();
+  const offline = connection === "offline";
   const [home, setHome] = useState<CaptureHomeData | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
   const [consentProjectId, setConsentProjectId] = useState<string | null>(null);
-
-  const reload = useCallback((clerkOrganizationId: string | null) => {
-    setHome(loadCaptureHome(clerkOrganizationId));
-  }, []);
+  const [revision, setRevision] = useState(0);
+  const navigating = useRef(false);
 
   useFocusEffect(
     useCallback(() => {
-      if (!isLoaded) {
-        return;
-      }
-      if (!isSignedIn) {
-        setHome(null);
-        setNotice("Sign in to record a walkthrough.");
-        return;
-      }
-      if (!orgId) {
-        setHome({
-          closed: true,
-          closedReason: "Choose or create a company in Settings.",
-          canRecord: false,
-          projects: [],
-          openWalkthroughs: [],
-        });
-        setNotice("");
-        return;
-      }
-
+      navigating.current = false;
       let cancelled = false;
-      recoverInterruptedWalkthroughs();
+      setNotice(null);
+      try {
+        recoverInterruptedWalkthroughs();
+        setHome(loadCaptureHome(orgId));
+      } catch {
+        setNotice("Could not open the saved capture workspace on this phone.");
+      }
+      if (connection !== "available") return;
       void (async () => {
         try {
           const [workspace, listed] = await Promise.all([
@@ -69,7 +64,7 @@ export function CaptureHome() {
               }
             }),
           );
-          if (cancelled) {
+          if (cancelled || !isCurrentCompany()) {
             return;
           }
           saveSession({
@@ -99,113 +94,198 @@ export function CaptureHome() {
                 : [],
             ),
           );
-          setNotice("");
+          setHome(loadCaptureHome(orgId));
+          setNotice(
+            details.some((detail) => detail === null)
+              ? "Some room lists could not be refreshed."
+              : null,
+          );
         } catch (error: unknown) {
-          if (!cancelled && isPrecondition(error)) {
-            setNotice("Signed in. Membership has not been mirrored yet.");
+          if (!cancelled && isCurrentCompany()) {
+            setNotice(
+              isPrecondition(error)
+                ? "Your company membership isn’t ready on the server yet. Try again shortly."
+                : "Could not refresh projects. Previously saved projects are still available.",
+            );
           }
         }
-        if (!cancelled) {
-          reload(orgId);
-        }
       })();
-
       return () => {
         cancelled = true;
       };
-    }, [client, isLoaded, isSignedIn, orgId, reload]),
+    }, [client, connection, isCurrentCompany, orgId, revision]),
   );
 
-  function begin(projectId: string) {
-    if (!hasConsent()) {
-      setConsentProjectId(projectId);
-      return;
-    }
+  function begin(projectId: string, accepted = false) {
+    if (navigating.current || !isCurrentCompany() || !home?.canRecord) return;
     try {
+      if (accepted) acceptConsent();
+      if (!hasConsent()) {
+        setConsentProjectId(projectId);
+        return;
+      }
+      navigating.current = true;
+      setConsentProjectId(null);
       const walkthroughId = startWalkthrough(projectId);
       router.push(`/walkthrough/${walkthroughId}`);
     } catch (error: unknown) {
-      setNotice(error instanceof Error ? error.message : "The walkthrough did not start.");
+      navigating.current = false;
+      setConsentProjectId(null);
+      setNotice(
+        error instanceof Error ? error.message : "The walkthrough did not start.",
+      );
     }
-  }
-
-  if (consentProjectId) {
-    return (
-      <Screen title="Before you record" scroll>
-        <Text className="font-sans text-base text-foreground">
-          This recording can show a home and the people in it. It stays on this phone. This build
-          does not upload it.
-        </Text>
-        <Button
-          label="I understand"
-          onPress={() => {
-            acceptConsent();
-            const projectId = consentProjectId;
-            setConsentProjectId(null);
-            begin(projectId);
-          }}
-        />
-        <Button label="Not now" onPress={() => setConsentProjectId(null)} />
-      </Screen>
-    );
   }
 
   return (
     <Screen
       title="Capture"
-      subtitle="Record a walkthrough on this phone. Nothing in this build uploads."
+      eyebrow="Field capture"
+      subtitle="Record evidence on site. Sync when a connection is available."
       scroll
     >
-      {notice ? <Text className="font-sans text-base text-muted">{notice}</Text> : null}
+      {offline ? (
+        <Banner
+          title="Offline"
+          tone="offline"
+          detail="You can record on saved projects. New evidence stays on this phone until it syncs."
+        />
+      ) : null}
+      {!home && !notice ? <LoadingState label="Checking saved projects" /> : null}
+      {notice ? (
+        <Banner
+          title={notice}
+          tone="warning"
+          action={
+            !offline ? (
+              <Button
+                label="Refresh projects"
+                variant="secondary"
+                onPress={() => setRevision((value) => value + 1)}
+              />
+            ) : undefined
+          }
+        />
+      ) : null}
       {home?.closed ? (
-        <Text className="font-sans text-base text-muted">{home.closedReason ?? closedCopy}</Text>
+        <EmptyState
+          title="Capture not ready on this phone"
+          detail={
+            home.closedReason ??
+            "Open this tab while online to save your company’s projects."
+          }
+        />
       ) : null}
-      {home?.openWalkthroughs.map((walkthrough) => (
-        <View key={walkthrough.id} className="gap-3 rounded-md border border-border bg-surface p-4">
-          <Text className="font-sans text-base text-foreground">{walkthrough.projectName}</Text>
-          {walkthrough.interrupted ? (
-            <Text className="font-sans text-sm text-muted">
-              The OS stopped the recording. Segments saved before the interruption are still here.
-            </Text>
+      {home?.openWalkthroughs.length ? <SectionHeader title="Open walkthroughs" /> : null}
+      {home?.openWalkthroughs.map((walkthrough, index) => {
+        const resume = walkthrough.status === "recording" && home.canRecord;
+        return (
+          <Card key={walkthrough.id} selected={index === 0}>
+            <Chip
+              label={
+                walkthrough.interrupted
+                  ? "Interrupted"
+                  : resume
+                    ? "In progress"
+                    : "Ready to review"
+              }
+              tone={walkthrough.interrupted ? "warning" : "neutral"}
+            />
+            <SectionHeader
+              title={walkthrough.projectName}
+              detail={
+                walkthrough.interrupted
+                  ? "The OS stopped recording. Evidence saved before the interruption is still here."
+                  : undefined
+              }
+            />
+            <Button
+              label={resume ? "Resume walkthrough" : "Open review"}
+              variant={index === 0 ? "primary" : "secondary"}
+              onPress={() =>
+                router.push(
+                  resume ? `/walkthrough/${walkthrough.id}` : `/review/${walkthrough.id}`,
+                )
+              }
+            />
+          </Card>
+        );
+      })}
+      {home && !home.closed ? (
+        <>
+          <SectionHeader title="Projects" detail="Available to use on this phone" />
+          {!home.canRecord ? (
+            <Banner
+              title="Recording unavailable for your role"
+              detail="You can still open walkthroughs saved for this company on this phone."
+            />
           ) : null}
-          <Button
-            label={walkthrough.status === "recording" ? "Resume walkthrough" : "Open review"}
-            onPress={() =>
-              router.push(
-                walkthrough.status === "recording"
-                  ? `/walkthrough/${walkthrough.id}`
-                  : `/review/${walkthrough.id}`,
-              )
-            }
-          />
-        </View>
-      ))}
-      {home && !home.closed
-        ? home.projects.map((project) => (
-            <View key={project.projectId} className="gap-3 rounded-md border border-border bg-surface p-4">
-              <Text className="font-sans text-base text-foreground">{project.name}</Text>
-              <Text className="font-sans text-sm text-muted">
-                {project.customerName} · {project.propertyName}
-              </Text>
-              {home.canRecord ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => begin(project.projectId)}
-                  className="min-h-12 items-center justify-center rounded-md bg-primary px-4"
-                >
-                  <Text className="font-sans text-base text-primary-foreground">Record</Text>
-                </Pressable>
-              ) : (
-                <Text className="font-sans text-sm text-muted">Your role cannot record.</Text>
-              )}
-            </View>
-          ))
-        : null}
-      {home && !home.closed && home.projects.length === 0 ? (
-        <Text className="font-sans text-base text-muted">
-          No projects are saved on this phone yet.
-        </Text>
+          {home.projects.length ? (
+            home.projects.map((project) => (
+              <ListRow
+                key={project.projectId}
+                title={project.name}
+                detail={[project.customerName, project.propertyName]
+                  .filter(Boolean)
+                  .join(" · ")}
+                trailing={
+                  home.canRecord ? (
+                    <Button
+                      label="Record"
+                      variant={home.openWalkthroughs.length ? "secondary" : "recording"}
+                      onPress={() => begin(project.projectId)}
+                    />
+                  ) : undefined
+                }
+              />
+            ))
+          ) : (
+            <EmptyState
+              title="No projects saved here yet"
+              detail={
+                offline
+                  ? "Reconnect to load projects for this company."
+                  : "Check Projects for the active company, then come back to record."
+              }
+              action={
+                offline ? undefined : (
+                  <Button
+                    label="Open Projects"
+                    variant="secondary"
+                    onPress={() => router.push("/projects")}
+                  />
+                )
+              }
+            />
+          )}
+        </>
       ) : null}
+      {consentProjectId ? (
+        <ConsentSheet
+          onClose={() => setConsentProjectId(null)}
+          onAccept={() => begin(consentProjectId, true)}
+        />
+      ) : null}
+    </Screen>
+  );
+}
+
+export function CaptureHome() {
+  const { isLoaded, isSignedIn, orgId } = useAuth();
+  if (isSignedIn && orgId) return <ActiveCaptureHome key={orgId} orgId={orgId} />;
+  return (
+    <Screen title="Capture" eyebrow="Field capture" scroll>
+      {!isLoaded ? (
+        <LoadingState label="Checking company access" />
+      ) : (
+        <EmptyState
+          title="Select a company"
+          detail="Sign in and choose a company before recording a walkthrough."
+          action={
+            <Button label="Open Settings" onPress={() => router.push("/settings")} />
+          }
+        />
+      )}
     </Screen>
   );
 }

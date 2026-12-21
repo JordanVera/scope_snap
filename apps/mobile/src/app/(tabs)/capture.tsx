@@ -1,6 +1,5 @@
-import { Screen } from "@scopesnap/ui-native";
+import { EmptyState, LoadingState, Screen } from "@scopesnap/ui-native";
 import { useEffect, useState, type ComponentType } from "react";
-import { Text } from "react-native";
 import { isExpoGo } from "@/capture/runtime";
 
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
@@ -29,18 +28,19 @@ function CaptureHomeLoader() {
 
   if (failed) {
     return (
-      <Screen title="Capture">
-        <Text className="font-sans text-base text-muted">
-          Camera preview is not active. This install cannot open the capture database.
-        </Text>
+      <Screen title="Capture" eyebrow="Field capture" scroll>
+        <EmptyState
+          title="Capture couldn’t open"
+          detail="Close and reopen the app. If Capture still won’t open, contact the person who set up this build."
+        />
       </Screen>
     );
   }
 
   if (!Home) {
     return (
-      <Screen title="Capture">
-        <Text className="font-sans text-base text-muted">Opening capture…</Text>
+      <Screen title="Capture" eyebrow="Field capture">
+        <LoadingState label="Opening Capture" />
       </Screen>
     );
   }
@@ -51,31 +51,25 @@ function CaptureHomeLoader() {
 export default function CaptureScreen() {
   if (isExpoGo()) {
     return (
-      <Screen title="Capture" subtitle="Recording needs a development build.">
-        <ViewUnavailable />
+      <Screen title="Capture" eyebrow="Field capture" scroll>
+        <EmptyState
+          title="Recording needs a development build"
+          detail="Expo Go can’t open ScopeSnap’s camera or local capture storage. Open the ScopeSnap development build to record a walkthrough."
+        />
       </Screen>
     );
   }
 
   if (!publishableKey) {
     return (
-      <Screen title="Capture">
-        <Text className="font-sans text-base text-muted">
-          Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before recording a
-          walkthrough.
-        </Text>
+      <Screen title="Capture" eyebrow="Field capture" scroll>
+        <EmptyState
+          title="Sign-in isn’t configured"
+          detail="This install can’t open company projects. Contact the person who set up this build."
+        />
       </Screen>
     );
   }
 
   return <CaptureHomeLoader />;
-}
-
-function ViewUnavailable() {
-  return (
-    <Text className="font-sans text-base text-muted">
-      Camera preview is not active. Expo Go cannot load the camera. Use a development build from
-      expo run:ios or expo run:android.
-    </Text>
-  );
 }

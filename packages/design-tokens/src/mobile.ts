@@ -1,0 +1,33 @@
+// CSS consumers use mobile.css; these values are for native APIs that take colors.
+export const mobilePalette = {
+  dark: {
+    background: "#080F1A",
+    ink: "#F0F6FF",
+    muted: "#A6B6CD",
+    panel: "#121F30",
+    line: "#314661",
+    action: "#62E6FF",
+    onAction: "#071826",
+    indigo: "#797AFF",
+    teal: "#60DFC7",
+    alert: "#FFCF7D",
+    danger: "#FF9BAC",
+    live: "#FF455E",
+    onLive: "#23050B",
+  },
+  light: {
+    background: "#EDF4FA",
+    ink: "#122539",
+    muted: "#4D637A",
+    panel: "#FFFFFF",
+    line: "#ABBDD0",
+    action: "#006785",
+    onAction: "#FFFFFF",
+    indigo: "#4644B5",
+    teal: "#087861",
+    alert: "#80510C",
+    danger: "#A51835",
+    live: "#C7203E",
+    onLive: "#FFFFFF",
+  },
+} as const;

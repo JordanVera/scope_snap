@@ -1,42 +1,61 @@
 import { useClerk } from "@clerk/expo";
-import { Button } from "@scopesnap/ui-native";
-import { useState } from "react";
-import { Alert, Text } from "react-native";
+import { Banner, Button, ConfirmDialog, useFieldTheme } from "@scopesnap/ui-native";
+import { LogOut } from "lucide-react-native";
+import { useRef, useState } from "react";
 
 export function SignOutButton() {
   const { signOut } = useClerk();
+  const theme = useFieldTheme();
+  const inFlight = useRef(false);
+  const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  function leave() {
-    Alert.alert("Sign out", "This phone will need a sign-in before it can open your company again.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Sign out",
-        style: "destructive",
-        onPress: () => {
-          void endSession();
-        },
-      },
-    ]);
-  }
+  const [failed, setFailed] = useState(false);
 
   async function endSession() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setConfirming(false);
     setPending(true);
-    setMessage(null);
+    setFailed(false);
     try {
       await signOut();
-    } catch (error: unknown) {
-      setMessage(error instanceof Error ? error.message : "Sign out failed. Try again.");
+    } catch {
+      setFailed(true);
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
 
   return (
     <>
-      {message ? <Text className="font-sans text-base text-muted">{message}</Text> : null}
-      <Button label={pending ? "Signing out…" : "Sign out"} disabled={pending} onPress={leave} />
+      {failed ? (
+        <Banner
+          title="Could not sign out"
+          detail="Check your connection and try again."
+          tone="danger"
+        />
+      ) : null}
+      <Button
+        label={pending ? "Signing out…" : "Sign out of ScopeSnap"}
+        variant="secondary"
+        busy={pending}
+        icon={<LogOut color={theme.ink} size={18} />}
+        onPress={() => {
+          if (!inFlight.current) setConfirming(true);
+        }}
+      />
+      {confirming ? (
+        <ConfirmDialog
+          title="Sign out of ScopeSnap?"
+          detail="You’ll need to sign in again to open your company. Signing out doesn’t delete captures stored on this phone."
+          label="Sign out"
+          onClose={() => setConfirming(false)}
+          onConfirm={() => {
+            void endSession();
+          }}
+        />
+      ) : null}
     </>
   );
 }

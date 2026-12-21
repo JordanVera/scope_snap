@@ -1,192 +1,550 @@
+import {
+  Banner,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  ListRow,
+  LoadingState,
+  Screen,
+  SectionHeader,
+  Sheet,
+  TextField,
+  useFieldTheme,
+} from "@scopesnap/ui-native";
 import type { Member, ProjectDetail } from "@scopesnap/validators";
-import { Button, Screen, TextField } from "@scopesnap/ui-native";
-import { router, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
-import { Pressable, Text } from "react-native";
-import { errorMessage } from "@/lib/trpc";
-import { useCompanyClient } from "@/lib/use-company-client";
+import { TRPCClientError } from "@trpc/client";
+import { useLocalSearchParams } from "expo-router";
+import {
+  Check,
+  CornerDownRight,
+  Layers,
+  MapPin,
+  Plus,
+  UserRoundMinus,
+  UserRoundPlus,
+} from "lucide-react-native";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { Text, View } from "react-native";
+import {
+  backToProjects,
+  projectProblem,
+  ProjectProblemBanner,
+  ProjectRoute,
+  type ProjectScope,
+  useProjectData,
+} from "@/components/project-screen";
 
-const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+type Problem = ReturnType<typeof projectProblem>;
+type WriteAction = "area" | "assign" | "remove";
+type Area = ProjectDetail["property"]["areas"][number];
+type AreaRow = { area: Area; parentPath?: string };
+
+const roleLabels: Record<Member["role"], string> = {
+  OWNER: "Owner",
+  ADMINISTRATOR: "Administrator",
+  ESTIMATOR: "Estimator",
+  FIELD_TECHNICIAN: "Field technician",
+  VIEWER: "Viewer",
+};
+
+const writeLabels: Record<WriteAction, string> = {
+  area: "Couldn’t add the area",
+  assign: "Couldn’t assign this person",
+  remove: "Couldn’t remove the assignment",
+};
+
+function describeAreas(areas: Area[] = []): AreaRow[] {
+  const ids = new Set(areas.map((area) => area.id));
+  const children = new Map<string | null, Area[]>();
+  for (const area of areas) {
+    const parent =
+      area.parentAreaId && ids.has(area.parentAreaId) ? area.parentAreaId : null;
+    const group = children.get(parent);
+    if (group) group.push(area);
+    else children.set(parent, [area]);
+  }
+  const rows: AreaRow[] = [];
+  const seen = new Set<string>();
+  function visit(root: Area) {
+    const stack: AreaRow[] = [{ area: root }];
+    while (stack.length > 0) {
+      const row = stack.pop();
+      if (!row || seen.has(row.area.id)) continue;
+      seen.add(row.area.id);
+      rows.push(row);
+      const nested = children.get(row.area.id) ?? [];
+      const parentPath = row.parentPath
+        ? `${row.parentPath} / ${row.area.name}`
+        : row.area.name;
+      for (let index = nested.length - 1; index >= 0; index--) {
+        const area = nested[index];
+        if (area) stack.push({ area, parentPath });
+      }
+    }
+  }
+  for (const root of children.get(null) ?? []) visit(root);
+  for (const area of areas) if (!seen.has(area.id)) visit(area);
+  return rows;
+}
 
 export default function ProjectDetailScreen() {
-  if (!publishableKey) {
+  const { projectId } = useLocalSearchParams<{ projectId: string }>();
+  if (typeof projectId !== "string" || !projectId) {
     return (
-      <Screen title="Project">
-        <Text className="font-sans text-base text-muted">
-          Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before opening a project.
-        </Text>
+      <Screen title="Project details" onBack={backToProjects} scroll safeBottom>
+        <EmptyState
+          title="Project link is incomplete"
+          detail="Go back to Projects and open the project from the list."
+        />
       </Screen>
     );
   }
-
-  return <ProjectDetail />;
+  return (
+    <ProjectRoute
+      title="Project details"
+      eyebrow="Project record"
+      onBack={backToProjects}
+    >
+      {(scope) => (
+        <ProjectDetailBody key={projectId} projectId={projectId} scope={scope} />
+      )}
+    </ProjectRoute>
+  );
 }
 
-function ProjectDetail() {
-  const { projectId } = useLocalSearchParams<{ projectId: string }>();
-  const client = useCompanyClient();
-  const [project, setProject] = useState<ProjectDetail | null>(null);
-  const [members, setMembers] = useState<Member[]>([]);
-  const [canEdit, setCanEdit] = useState(false);
-  const [areaName, setAreaName] = useState("");
-  const [parentAreaId, setParentAreaId] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>("Loading project…");
-  const [pending, setPending] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!projectId) {
-      setMessage("This project link is missing an id.");
-      return;
-    }
-    try {
-      const [detail, people, workspace] = await Promise.all([
-        client.projects.get.query({ id: projectId }),
-        client.workspace.members.query(),
-        client.workspace.current.query(),
+function ProjectDetailBody({
+  projectId,
+  scope,
+}: {
+  projectId: string;
+  scope: ProjectScope;
+}) {
+  const { client, connection, isCurrent } = scope;
+  const theme = useFieldTheme();
+  const [sheet, setSheet] = useState<"area" | "assign" | null>(null);
+  const [failure, setFailure] = useState<{
+    action: WriteAction;
+    problem: Problem;
+  } | null>(null);
+  const [pending, setPending] = useState<{ action: WriteAction; id?: string } | null>(
+    null,
+  );
+  const writing = useRef(false);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const [project, members, workspace] = await Promise.all([
+        client.projects.get.query({ id: projectId }, { signal }),
+        client.workspace.members.query(undefined, { signal }),
+        client.workspace.current.query(undefined, { signal }),
       ]);
-      setProject(detail);
-      setMembers(people);
-      setCanEdit(workspace.canCreateProject);
-      setMessage("");
-    } catch (error) {
-      setProject(null);
-      setMessage(errorMessage(error));
-    }
-  }, [client, projectId]);
+      return { project, members, canEdit: workspace.canCreateProject };
+    },
+    [client, projectId],
+  );
+  const { data, loading, problem, reload } = useProjectData(
+    scope,
+    load,
+    "Couldn’t load the project",
+  );
+  const project = data?.project;
+  const property = project?.property;
+  const areaRows = useMemo(() => describeAreas(property?.areas), [property?.areas]);
+  const available = useMemo(() => {
+    const assigned = new Set(
+      data?.project.assignments.map((assignment) => assignment.membershipId),
+    );
+    return data?.members.filter((member) => !assigned.has(member.membershipId)) ?? [];
+  }, [data]);
+  const offline = connection === "offline";
+  const canEdit = Boolean(data?.canEdit && project && !project.archivedAt);
+  const ready = canEdit && !pending && connection === "available" && !loading && !problem;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  function showSheet(next: "area" | "assign") {
+    setFailure(null);
+    setSheet(next);
+  }
 
-  async function run(action: () => Promise<unknown>) {
-    setPending(true);
-    setMessage(null);
+  function closeSheet() {
+    setSheet(null);
+    setFailure(null);
+  }
+
+  async function run(action: WriteAction, write: () => Promise<unknown>, id?: string) {
+    if (!ready || !isCurrent() || writing.current) return;
+    writing.current = true;
+    setPending({ action, id });
+    setFailure(null);
     try {
-      await action();
-      await load();
+      await write();
+      if (!isCurrent()) return;
+      closeSheet();
+      reload();
     } catch (error) {
-      setMessage(errorMessage(error));
+      if (!isCurrent()) return;
+      const result =
+        action === "area" &&
+        error instanceof TRPCClientError &&
+        error.data?.code === "BAD_REQUEST"
+          ? {
+              kind: "request" as const,
+              title: writeLabels.area,
+              detail: "Check the area name and selected parent.",
+            }
+          : projectProblem(error, writeLabels[action]);
+      setFailure({ action, problem: result });
+      if (result.kind === "access") reload();
     } finally {
-      setPending(false);
+      writing.current = false;
+      if (isCurrent()) setPending(null);
     }
   }
 
-  const assigned = new Set(project?.assignments.map((assignment) => assignment.membershipId) ?? []);
-  const available = members.filter((member) => !assigned.has(member.membershipId));
-
   return (
-    <Screen title={project?.name ?? "Project"} subtitle={project ? `${project.customer.displayName} · ${project.property.name}` : undefined} scroll>
-      <Pressable accessibilityRole="button" onPress={() => router.back()} className="min-h-12 justify-center">
-        <Text className="font-sans text-base text-primary">Back</Text>
-      </Pressable>
-      {message ? <Text className="font-sans text-base text-muted">{message}</Text> : null}
-      {project ? (
+    <Screen
+      title="Project details"
+      eyebrow="Project record"
+      onBack={backToProjects}
+      scroll
+      safeBottom
+      footer={
+        canEdit ? (
+          <Button
+            label="Add area"
+            disabled={!ready}
+            icon={<Plus size={19} color={theme.onAction} />}
+            onPress={() => showSheet("area")}
+          />
+        ) : undefined
+      }
+    >
+      {offline ? (
+        <Banner
+          title="You’re offline"
+          tone="offline"
+          detail={
+            project
+              ? "Showing details already loaded on this screen. Reconnect to refresh or make changes."
+              : "Connect to the internet to open this project."
+          }
+        />
+      ) : problem ? (
+        <ProjectProblemBanner problem={problem} onRetry={loading ? undefined : reload} />
+      ) : null}
+      {!project && loading && !offline ? <LoadingState label="Loading project" /> : null}
+      {project && property ? (
         <>
-          <Text className="font-sans text-sm text-muted">
-            {project.property.line1}, {project.property.city}, {project.property.region}{" "}
-            {project.property.postalCode}
-          </Text>
-          <Text className="font-display text-xl text-foreground">Areas</Text>
-          {project.property.areas.length === 0 ? (
-            <Text className="font-sans text-base text-muted">No areas yet.</Text>
-          ) : (
-            project.property.areas.map((area) => {
-              const parent = project.property.areas.find((item) => item.id === area.parentAreaId);
-              return (
-                <Text key={area.id} className="font-sans text-base text-foreground">
-                  {parent ? `${parent.name} / ${area.name}` : area.name}
-                </Text>
-              );
-            })
-          )}
-          {canEdit && !project.archivedAt ? (
-            <>
-              <TextField label="New area" value={areaName} onChangeText={setAreaName} />
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setParentAreaId(null)}
-                className="min-h-12 justify-center rounded-md border border-border bg-surface px-4"
-              >
-                <Text className="font-sans text-base text-foreground">No parent</Text>
-              </Pressable>
-              {project.property.areas.map((area) => (
-                <Pressable
+          <Card>
+            <Chip
+              label={project.archivedAt ? "Archived" : "Active"}
+              tone={project.archivedAt ? "warning" : "success"}
+            />
+            <SectionHeader title={project.name} detail={project.customer.displayName} />
+            <ListRow
+              title={property.name}
+              detail={[
+                property.line1,
+                property.line2,
+                `${property.city}, ${property.region} ${property.postalCode}`,
+                property.country,
+              ]
+                .filter(Boolean)
+                .join("\n")}
+              leading={<MapPin color={theme.action} size={21} />}
+            />
+            {project.archivedAt ? (
+              <Text className="font-sans text-sm text-muted">
+                This project is read-only.
+              </Text>
+            ) : null}
+          </Card>
+          <View className="gap-3">
+            <SectionHeader title="Areas" detail="Work locations at this property." />
+            {areaRows.length ? (
+              areaRows.map(({ area, parentPath }) => (
+                <ListRow
                   key={area.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: parentAreaId === area.id }}
-                  onPress={() => setParentAreaId(area.id)}
-                  className={
-                    parentAreaId === area.id
-                      ? "min-h-12 justify-center rounded-md border border-primary bg-surface px-4"
-                      : "min-h-12 justify-center rounded-md border border-border bg-surface px-4"
+                  title={area.name}
+                  detail={parentPath ? `Inside ${parentPath}` : undefined}
+                  leading={
+                    parentPath ? (
+                      <CornerDownRight color={theme.muted} size={18} />
+                    ) : (
+                      <Layers color={theme.action} size={19} />
+                    )
                   }
-                >
-                  <Text className="font-sans text-base text-foreground">Inside {area.name}</Text>
-                </Pressable>
-              ))}
-              <Button
-                label="Add area"
-                disabled={pending || areaName.trim().length === 0}
-                onPress={() => {
-                  void run(async () => {
-                    await client.areas.create.mutate({
-                      propertyId: project.property.id,
-                      name: areaName,
-                      parentAreaId,
-                    });
-                    setAreaName("");
-                  });
-                }}
-              />
-            </>
-          ) : null}
-          <Text className="font-display text-xl text-foreground">People</Text>
-          {project.assignments.length === 0 ? (
-            <Text className="font-sans text-base text-muted">
-              Nobody is assigned yet. Anyone in the company can still open this project.
-            </Text>
-          ) : (
-            project.assignments.map((assignment) => (
-              <Pressable
-                key={assignment.id}
-                accessibilityRole="button"
-                disabled={!canEdit || pending || Boolean(project.archivedAt)}
-                onPress={() => {
-                  void run(() => client.assignments.remove.mutate({ assignmentId: assignment.id }));
-                }}
-                className="min-h-12 justify-center rounded-md border border-border bg-surface px-4"
-              >
-                <Text className="font-sans text-base text-foreground">
-                  {assignment.displayName ?? assignment.email}
-                </Text>
-                <Text className="font-sans text-sm text-muted">
-                  {canEdit && !project.archivedAt ? "Remove" : assignment.role}
-                </Text>
-              </Pressable>
-            ))
-          )}
-          {canEdit && !project.archivedAt
-            ? available.map((member) => (
-                <Button
-                  key={member.membershipId}
-                  label={`Assign ${member.displayName ?? member.email}`}
-                  disabled={pending}
-                  onPress={() => {
-                    void run(() =>
-                      client.assignments.add.mutate({
-                        projectId: project.id,
-                        membershipId: member.membershipId,
-                      }),
-                    );
-                  }}
                 />
               ))
-            : null}
-          {project.archivedAt ? (
-            <Text className="font-sans text-base text-muted">This project is archived.</Text>
+            ) : (
+              <EmptyState
+                title="No areas yet"
+                detail={
+                  canEdit ? "Add an area to name a space at this property." : undefined
+                }
+              />
+            )}
+          </View>
+          <View className="gap-3">
+            <SectionHeader
+              title="People"
+              detail="Assignments show who’s working on this project. They don’t control access."
+            />
+            {failure && !sheet ? (
+              <ProjectProblemBanner problem={failure.problem} />
+            ) : null}
+            {project.assignments.length ? (
+              project.assignments.map((assignment) => {
+                const name = assignment.displayName ?? assignment.email;
+                return (
+                  <ListRow
+                    key={assignment.id}
+                    title={name}
+                    detail={roleLabels[assignment.role]}
+                    trailing={
+                      canEdit ? (
+                        <Button
+                          label={`Remove ${name} from project`}
+                          variant="icon"
+                          iconOnly
+                          disabled={!ready}
+                          busy={
+                            pending?.action === "remove" && pending.id === assignment.id
+                          }
+                          icon={<UserRoundMinus color={theme.ink} size={20} />}
+                          onPress={() => {
+                            void run(
+                              "remove",
+                              () =>
+                                client.assignments.remove.mutate({
+                                  assignmentId: assignment.id,
+                                }),
+                              assignment.id,
+                            );
+                          }}
+                        />
+                      ) : undefined
+                    }
+                  />
+                );
+              })
+            ) : (
+              <EmptyState title="Nobody assigned yet" />
+            )}
+            {canEdit && available.length ? (
+              <Button
+                label="Assign person"
+                variant="secondary"
+                disabled={!ready}
+                icon={<UserRoundPlus color={theme.ink} size={19} />}
+                onPress={() => showSheet("assign")}
+              />
+            ) : null}
+          </View>
+          {canEdit && sheet === "area" ? (
+            <AddAreaSheet
+              areas={areaRows}
+              ready={ready}
+              busy={pending?.action === "area"}
+              offline={offline}
+              problem={failure?.action === "area" ? failure.problem : null}
+              onClose={closeSheet}
+              onAdd={(name, parentAreaId) => {
+                void run("area", () =>
+                  client.areas.create.mutate({
+                    propertyId: property.id,
+                    name,
+                    parentAreaId,
+                  }),
+                );
+              }}
+            />
+          ) : null}
+          {canEdit && sheet === "assign" ? (
+            <AssignPersonSheet
+              members={available}
+              ready={ready}
+              busy={pending?.action === "assign"}
+              offline={offline}
+              problem={failure?.action === "assign" ? failure.problem : null}
+              onClose={closeSheet}
+              onAssign={(membershipId) => {
+                void run("assign", () =>
+                  client.assignments.add.mutate({ projectId: project.id, membershipId }),
+                );
+              }}
+            />
           ) : null}
         </>
       ) : null}
     </Screen>
+  );
+}
+
+function AddAreaSheet({
+  areas,
+  ready,
+  busy,
+  offline,
+  problem,
+  onClose,
+  onAdd,
+}: {
+  areas: AreaRow[];
+  ready: boolean;
+  busy: boolean;
+  offline: boolean;
+  problem: Problem | null;
+  onClose: () => void;
+  onAdd: (name: string, parentAreaId: string | null) => void;
+}) {
+  const [name, setName] = useState("");
+  const [parentAreaId, setParentAreaId] = useState<string | null>(null);
+  const parentMissing =
+    parentAreaId !== null && !areas.some(({ area }) => area.id === parentAreaId);
+  return (
+    <Sheet
+      title="Add area"
+      detail="Add a space at this property or place it inside an existing area."
+      onClose={onClose}
+      footer={
+        <Button
+          label="Add area"
+          busy={busy}
+          disabled={!ready || !name.trim() || parentMissing}
+          onPress={() => onAdd(name, parentAreaId)}
+        />
+      }
+    >
+      {offline ? (
+        <Banner
+          title="You’re offline"
+          tone="offline"
+          detail="Reconnect to save this area."
+        />
+      ) : null}
+      {problem ? <ProjectProblemBanner problem={problem} /> : null}
+      <TextField
+        label="Area name"
+        placeholder="Kitchen"
+        value={name}
+        onChangeText={setName}
+        editable={!busy}
+      />
+      <SectionHeader
+        title="Location"
+        detail={
+          parentMissing
+            ? "That parent area is unavailable. Choose a location below."
+            : undefined
+        }
+      />
+      <ChoiceRow
+        title="Top-level area"
+        detail="Not inside another area"
+        selected={parentAreaId === null}
+        disabled={busy}
+        onPress={() => setParentAreaId(null)}
+      />
+      {areas.map(({ area, parentPath }) => (
+        <ChoiceRow
+          key={area.id}
+          title={`Inside ${area.name}`}
+          detail={parentPath}
+          selected={parentAreaId === area.id}
+          disabled={busy}
+          onPress={() => setParentAreaId(area.id)}
+        />
+      ))}
+    </Sheet>
+  );
+}
+
+function AssignPersonSheet({
+  members,
+  ready,
+  busy,
+  offline,
+  problem,
+  onClose,
+  onAssign,
+}: {
+  members: Member[];
+  ready: boolean;
+  busy: boolean;
+  offline: boolean;
+  problem: Problem | null;
+  onClose: () => void;
+  onAssign: (membershipId: string) => void;
+}) {
+  const [membershipId, setMembershipId] = useState<string | null>(null);
+  const chosen = members.find((member) => member.membershipId === membershipId);
+  return (
+    <Sheet
+      title="Assign person"
+      detail="Choose a company member to add to the project."
+      onClose={onClose}
+      footer={
+        <Button
+          label="Assign person"
+          busy={busy}
+          disabled={!ready || !chosen}
+          onPress={() => {
+            if (chosen) onAssign(chosen.membershipId);
+          }}
+        />
+      }
+    >
+      {offline ? (
+        <Banner
+          title="You’re offline"
+          tone="offline"
+          detail="Reconnect to make assignments."
+        />
+      ) : null}
+      {problem ? <ProjectProblemBanner problem={problem} /> : null}
+      {members.length ? (
+        members.map((member) => (
+          <ChoiceRow
+            key={member.membershipId}
+            title={member.displayName ?? member.email}
+            detail={roleLabels[member.role]}
+            selected={member.membershipId === membershipId}
+            disabled={busy}
+            onPress={() => setMembershipId(member.membershipId)}
+          />
+        ))
+      ) : (
+        <EmptyState
+          title="No one else to assign"
+          detail="All available company members are already assigned."
+        />
+      )}
+    </Sheet>
+  );
+}
+
+function ChoiceRow({
+  title,
+  detail,
+  selected,
+  disabled,
+  onPress,
+}: {
+  title: string;
+  detail?: string;
+  selected: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  const theme = useFieldTheme();
+  return (
+    <ListRow
+      title={title}
+      detail={detail}
+      selected={selected}
+      disabled={disabled}
+      onPress={onPress}
+      trailing={selected ? <Check color={theme.action} size={20} /> : undefined}
+    />
   );
 }

@@ -1,18 +1,36 @@
 import {
+  Banner,
+  Button,
+  CameraScrim,
+  CaptureControls,
+  IconButton,
+  LiveIndicator,
+} from "@scopesnap/ui-native";
+import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
+  setAudioModeAsync,
   useAudioRecorder,
 } from "expo-audio";
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
-import { router } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { AppState, Pressable, ScrollView, Text, View } from "react-native";
+import * as Haptics from "expo-haptics";
+import { router, useFocusEffect, useIsFocused, usePreventRemove } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { ArrowLeft } from "lucide-react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState, Linking, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button, TextField } from "@scopesnap/ui-native";
-import { measurementUnits, stillIntent, type MeasurementUnit } from "./decisions";
+import type { MeasurementUnit } from "./decisions";
+import {
+  leaveRecorder,
+  RecorderGuard,
+  RecorderTools,
+  type RecorderPanel,
+} from "./recorder-presenter";
+import { formatElapsed, recorderPresentation, type Phase } from "./recorder-state";
 import {
   addLocalArea,
-  getWalkthrough,
+  getCompanyWalkthrough,
   listAreas,
   recoverInterruptedWalkthroughs,
   saveMeasurement,
@@ -25,526 +43,679 @@ import {
   type WalkthroughView,
 } from "./repository";
 
-type Mode = "idle" | "video" | "voice";
-type Panel = "note" | "measurement" | "room" | null;
+type Notice = { title: string; detail?: string; tone?: "success" | "warning" | "danger" };
+type VideoCapture = {
+  camera: CameraView;
+  startedMs: number;
+  confirmed: boolean;
+  bookmarks: { offsetMs: number }[];
+};
 
-const savedMessage = "The capture was not saved on this phone.";
+const notSaved: Notice = {
+  title: "The capture couldn’t be saved on this phone.",
+  tone: "danger",
+};
+const backgroundStop: Notice = {
+  title: "Recording can’t continue in the background.",
+  tone: "warning",
+};
 
-export function Recorder({ walkthroughId }: { walkthroughId: string }) {
+function feedback(event: "recording" | "photo" | "bookmark" | "saved") {
+  // Haptics are optional, including when a device suppresses them with the camera active.
+  void Promise.resolve()
+    .then(() => {
+      if (event === "saved")
+        return Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (event === "bookmark") return Haptics.selectionAsync();
+      return Haptics.impactAsync(
+        event === "photo"
+          ? Haptics.ImpactFeedbackStyle.Light
+          : Haptics.ImpactFeedbackStyle.Medium,
+      );
+    })
+    .catch(() => undefined);
+}
+
+export function Recorder({
+  walkthroughId,
+  orgId,
+}: {
+  walkthroughId: string;
+  orgId: string;
+}) {
   const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
   const cameraRef = useRef<CameraView>(null);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
-  const [microphonePermission, requestMicrophonePermission] = useMicrophonePermissions();
-  const [walkthrough, setWalkthrough] = useState<WalkthroughView | null | undefined>(undefined);
-  const [mode, setMode] = useState<Mode>("idle");
-  const [notice, setNotice] = useState("");
-  const [panel, setPanel] = useState<Panel>(null);
-  const [note, setNote] = useState("");
-  const [measurement, setMeasurement] = useState("");
-  const [unit, setUnit] = useState<MeasurementUnit>("ft");
-  const [roomLabel, setRoomLabel] = useState("");
+  const [cameraPermission, requestCameraPermission, getCameraPermission] =
+    useCameraPermissions();
+  const [microphonePermission, requestMicrophonePermission, getMicrophonePermission] =
+    useMicrophonePermissions();
+  const [walkthrough, setWalkthrough] = useState<WalkthroughView | null | undefined>(
+    undefined,
+  );
+  const [loadFailed, setLoadFailed] = useState(false);
   const [areas, setAreas] = useState<AreaChoice[]>([]);
-  const modeRef = useRef<Mode>("idle");
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [cameraStatus, setCameraStatus] = useState<"opening" | "ready" | "unavailable">(
+    "opening",
+  );
+  const [permissionBusy, setPermissionBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [panel, setPanel] = useState<RecorderPanel | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const phaseRef = useRef<Phase>("idle");
   const mounted = useRef(true);
-  const startedAt = useRef<string>("");
-  const startedMs = useRef(0);
-  const bookmarks = useRef<{ offsetMs: number }[]>([]);
-  const saving = useRef(false);
-  const stopVoiceRef = useRef<() => Promise<void>>(async () => undefined);
+  const leaving = useRef(false);
+  const permissionPending = useRef(false);
+  const interrupted = useRef(false);
+  const video = useRef<VideoCapture | null>(null);
+  const voiceStartedMs = useRef(0);
+  const pendingRoom = useRef<AreaChoice | null>(null);
+  const interruptRef = useRef<(background: boolean) => void>(() => undefined);
+
+  const presentation = recorderPresentation(phase);
+  const { cameraMode } = presentation;
+  const permissionsGranted = cameraPermission?.granted && microphonePermission?.granted;
+
+  function moveTo(next: Phase) {
+    phaseRef.current = next;
+    if (mounted.current) setPhase(next);
+  }
+
+  function show(next: Notice | null) {
+    if (mounted.current) setNotice(next);
+  }
+
+  function saved(title: string, wasInterrupted = false) {
+    feedback("saved");
+    show(
+      wasInterrupted ? { ...backgroundStop, detail: title } : { title, tone: "success" },
+    );
+  }
+
+  function resetVideoMode() {
+    if (mounted.current) setCameraStatus("opening");
+    moveTo("idle");
+  }
+
+  function cancelArmingVideo() {
+    if (phaseRef.current === "armingVideo") resetVideoMode();
+  }
+
+  useFocusEffect(
+    useCallback(() => {
+      leaving.current = false;
+      try {
+        if (recoverInterruptedWalkthroughs().includes(walkthroughId)) {
+          router.replace(`/review/${walkthroughId}`);
+          return;
+        }
+        const current = getCompanyWalkthrough(orgId, walkthroughId);
+        setWalkthrough(current);
+        if (current) setAreas(listAreas(current.projectId));
+        setLoadFailed(false);
+      } catch {
+        setLoadFailed(true);
+      }
+      return () => setCameraStatus("opening");
+    }, [orgId, walkthroughId]),
+  );
+
+  usePreventRemove(phase !== "idle", () => {
+    if (phaseRef.current === "video" || phaseRef.current === "voice") {
+      show({ title: "Stop recording before leaving.", tone: "warning" });
+    } else {
+      show({ title: "Wait for capture to finish before leaving.", tone: "warning" });
+    }
+  });
 
   useEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
+    if (phase !== "voice") return;
+    const timer = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - voiceStartedMs.current) / 1000));
+    }, 250);
+    return () => clearInterval(timer);
+  }, [phase]);
 
   useEffect(() => {
-    const recovered = recoverInterruptedWalkthroughs();
-    if (recovered.includes(walkthroughId)) {
-      router.replace(`/review/${walkthroughId}`);
+    if (permissionsGranted) return;
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active" && !permissionPending.current) {
+        void Promise.all([getCameraPermission(), getMicrophonePermission()]).catch(
+          () => undefined,
+        );
+      }
+    });
+    return () => subscription.remove();
+  }, [getCameraPermission, getMicrophonePermission, permissionsGranted]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next !== "active") interruptRef.current(next === "background");
+    });
+    return () => {
+      mounted.current = false;
+      subscription.remove();
+      interruptRef.current(true);
+    };
+  }, []);
+
+  function canStart() {
+    const appState = AppState.currentState;
+    return (
+      phaseRef.current === "idle" &&
+      !leaving.current &&
+      focused &&
+      appState !== "background" &&
+      appState !== "inactive"
+    );
+  }
+
+  function armVideo() {
+    if (!canStart() || cameraStatus !== "ready" || !cameraRef.current) return;
+    interrupted.current = false;
+    setElapsed(0);
+    show(null);
+    // On Android the video use case and still capture are separate camera bindings.
+    setCameraStatus("opening");
+    moveTo("armingVideo");
+  }
+
+  async function recordVideo(camera: CameraView) {
+    const capture: VideoCapture = {
+      camera,
+      startedMs: Date.now(),
+      confirmed: false,
+      bookmarks: [],
+    };
+    video.current = capture;
+    moveTo("startingVideo");
+    try {
+      const result = await camera.recordAsync({ progressUpdateInterval: 0.25 });
+      if (!result?.uri) {
+        show(notSaved);
+        return;
+      }
+      const durationMs = Math.max(0, Date.now() - capture.startedMs);
+      moveTo("savingVideo");
+      feedback("recording");
+      await saveVideoSegment({
+        walkthroughId,
+        cacheUri: result.uri,
+        startedAt: new Date(capture.startedMs).toISOString(),
+        durationMs,
+        bookmarks: capture.bookmarks,
+      });
+      saved("Video saved on this phone.", interrupted.current);
+    } catch {
+      show(notSaved);
+    } finally {
+      video.current = null;
+      resetVideoMode();
+    }
+  }
+
+  function videoProgress(duration: number) {
+    const capture = video.current;
+    const current = phaseRef.current;
+    if (
+      !capture ||
+      (current !== "startingVideo" && current !== "video" && current !== "stoppingVideo")
+    )
       return;
+    if (!capture.confirmed) {
+      capture.confirmed = true;
+      capture.startedMs = Date.now() - Math.round(duration * 1000);
+      if (current === "stoppingVideo") {
+        // The stop may have raced the native start; progress confirms it can now stop.
+        stopNativeVideo(capture);
+        return;
+      }
+      moveTo("video");
+      feedback("recording");
     }
-    const current = getWalkthrough(walkthroughId);
-    setWalkthrough(current);
-    if (current) {
-      setAreas(listAreas(current.projectId));
+    if (current !== "stoppingVideo" && mounted.current) {
+      setElapsed(Math.floor(duration));
     }
-  }, [walkthroughId]);
+  }
 
-  function refresh() {
-    const current = getWalkthrough(walkthroughId);
-    if (mounted.current) {
-      setWalkthrough(current);
-      if (current) {
-        setAreas(listAreas(current.projectId));
+  function stopNativeVideo(capture: VideoCapture) {
+    try {
+      capture.camera.stopRecording();
+    } catch {
+      if (mounted.current) {
+        moveTo(capture.confirmed ? "video" : "startingVideo");
+        show({ title: "Couldn’t stop video. Try again.", tone: "warning" });
+      }
+    }
+  }
+
+  function stopVideo() {
+    const capture = video.current;
+    if (
+      !capture ||
+      (phaseRef.current !== "video" && phaseRef.current !== "startingVideo")
+    )
+      return;
+    moveTo("stoppingVideo");
+    stopNativeVideo(capture);
+  }
+
+  async function releaseMicrophone() {
+    // Cleanup must not affect the result of a local repository commit.
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(
+      () => undefined,
+    );
+  }
+
+  async function startVoice() {
+    if (!canStart()) return;
+    interrupted.current = false;
+    moveTo("startingVoice");
+    show(null);
+    let audioModeSet = false;
+    const canceled = () =>
+      !mounted.current || interrupted.current || AppState.currentState === "background";
+    try {
+      const permission = await requestRecordingPermissionsAsync();
+      if (canceled()) return;
+      if (!permission.granted) {
+        show({
+          title: "Microphone access is needed to record a voice note.",
+          tone: "warning",
+        });
+        return;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      audioModeSet = true;
+      if (canceled()) return;
+      await recorder.prepareToRecordAsync();
+      if (canceled()) return;
+      if (AppState.currentState === "inactive") {
+        show(backgroundStop);
+        return;
+      }
+      recorder.record();
+      if (!recorder.isRecording) throw new Error("Microphone did not start.");
+      voiceStartedMs.current = Date.now();
+      setElapsed(0);
+      moveTo("voice");
+      feedback("recording");
+    } catch {
+      show({ title: "Couldn’t start a voice note.", tone: "danger" });
+    } finally {
+      if (phaseRef.current === "startingVoice") {
+        if (audioModeSet) await releaseMicrophone();
+        moveTo("idle");
       }
     }
   }
 
   async function finishVoice() {
-    if (modeRef.current !== "voice" || saving.current) {
-      return;
-    }
-    modeRef.current = "idle";
-    if (mounted.current) {
-      setMode("idle");
-    }
-    saving.current = true;
+    if (phaseRef.current !== "voice") return;
+    moveTo("savingVoice");
+    const durationMs = Math.max(0, Date.now() - voiceStartedMs.current);
     try {
       await recorder.stop();
+      feedback("recording");
       const uri = recorder.uri;
       if (!uri) {
-        if (mounted.current) {
-          setNotice(savedMessage);
-        }
+        show(notSaved);
         return;
       }
       await saveVoiceSegment({
         walkthroughId,
         cacheUri: uri,
-        startedAt: startedAt.current,
-        durationMs: Date.now() - startedMs.current,
-      });
-      refresh();
-    } catch {
-      if (mounted.current) {
-        setNotice(savedMessage);
-      }
-    } finally {
-      saving.current = false;
-    }
-  }
-
-  stopVoiceRef.current = finishVoice;
-
-  useEffect(() => {
-    mounted.current = true;
-    const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "active") {
-        return;
-      }
-      if (modeRef.current === "video" || modeRef.current === "voice") {
-        setNotice("Recording cannot continue in the background.");
-      }
-      if (modeRef.current === "video") {
-        cameraRef.current?.stopRecording();
-      }
-      if (modeRef.current === "voice") {
-        void stopVoiceRef.current();
-      }
-    });
-    return () => {
-      mounted.current = false;
-      subscription.remove();
-      if (modeRef.current === "video") {
-        cameraRef.current?.stopRecording();
-      }
-      if (modeRef.current === "voice") {
-        void stopVoiceRef.current();
-      }
-    };
-  }, [walkthroughId]);
-
-  async function startVideo() {
-    if (!cameraRef.current || modeRef.current !== "idle" || saving.current) {
-      return;
-    }
-    bookmarks.current = [];
-    startedAt.current = new Date().toISOString();
-    startedMs.current = Date.now();
-    modeRef.current = "video";
-    setMode("video");
-    setNotice("");
-    try {
-      const result = await cameraRef.current.recordAsync();
-      const marks = bookmarks.current;
-      const durationMs = Date.now() - startedMs.current;
-      const started = startedAt.current;
-      modeRef.current = "idle";
-      if (mounted.current) {
-        setMode("idle");
-      }
-      if (!result?.uri) {
-        if (mounted.current) {
-          setNotice(savedMessage);
-        }
-        return;
-      }
-      saving.current = true;
-      await saveVideoSegment({
-        walkthroughId,
-        cacheUri: result.uri,
-        startedAt: started,
+        startedAt: new Date(voiceStartedMs.current).toISOString(),
         durationMs,
-        bookmarks: marks,
       });
-      refresh();
+      saved("Voice note saved on this phone.", interrupted.current);
     } catch {
-      modeRef.current = "idle";
-      if (mounted.current) {
-        setMode("idle");
-        setNotice(savedMessage);
-      }
+      show(notSaved);
     } finally {
-      saving.current = false;
-      bookmarks.current = [];
+      await releaseMicrophone();
+      moveTo("idle");
     }
   }
 
-  function stopVideo() {
-    if (modeRef.current !== "video") {
+  interruptRef.current = (background) => {
+    const current = phaseRef.current;
+    if (
+      !["armingVideo", "startingVideo", "video", "voice"].includes(current) &&
+      !(current === "startingVoice" && background)
+    )
       return;
-    }
-    cameraRef.current?.stopRecording();
-  }
-
-  async function startVoice() {
-    if (modeRef.current !== "idle" || saving.current) {
-      return;
-    }
-    const permission = await requestRecordingPermissionsAsync();
-    if (!permission.granted) {
-      setNotice(`Microphone: ${permission.status}.`);
-      return;
-    }
-    startedAt.current = new Date().toISOString();
-    startedMs.current = Date.now();
-    modeRef.current = "voice";
-    setMode("voice");
-    setNotice("");
-    try {
-      await recorder.prepareToRecordAsync();
-      recorder.record();
-    } catch {
-      modeRef.current = "idle";
-      setMode("idle");
-      setNotice(savedMessage);
-    }
-  }
-
-  function addBookmark() {
-    if (modeRef.current !== "video") {
-      return;
-    }
-    bookmarks.current = [...bookmarks.current, { offsetMs: Date.now() - startedMs.current }];
-    setNotice("Bookmark saved with this segment when the recording stops.");
-  }
+    interrupted.current = true;
+    show(backgroundStop);
+    if (current === "armingVideo") resetVideoMode();
+    if (current === "startingVideo" || current === "video") stopVideo();
+    if (current === "voice") void finishVoice();
+  };
 
   async function takePhoto() {
-    if (!cameraRef.current || modeRef.current !== "idle" || saving.current) {
-      return;
-    }
-    saving.current = true;
+    const camera = cameraRef.current;
+    if (!canStart() || !camera || cameraStatus !== "ready") return;
+    moveTo("takingPhoto");
+    show(null);
     try {
-      const picture = await cameraRef.current.takePictureAsync();
+      const picture = await camera.takePictureAsync();
       if (!picture?.uri) {
-        setNotice(savedMessage);
+        show(notSaved);
         return;
       }
+      feedback("photo");
+      moveTo("savingPhoto");
       await savePhoto(walkthroughId, picture.uri);
-      setNotice("");
-      refresh();
+      saved("Photo saved on this phone.");
     } catch {
-      setNotice(savedMessage);
+      show(notSaved);
     } finally {
-      saving.current = false;
+      moveTo("idle");
     }
   }
 
-  function onStill() {
-    const intent = stillIntent(modeRef.current === "video");
-    if (intent === "bookmark") {
-      addBookmark();
-      return;
-    }
-    void takePhoto();
+  function queueBookmark() {
+    const capture = video.current;
+    if (phaseRef.current !== "video" || !capture) return;
+    capture.bookmarks.push({ offsetMs: Math.max(0, Date.now() - capture.startedMs) });
+    feedback("bookmark");
+    const count = capture.bookmarks.length;
+    show({
+      title: count === 1 ? "Bookmark queued" : `${count} bookmarks queued`,
+      detail: "Bookmarks save with the video. No photo is taken.",
+    });
   }
 
-  function commitNote() {
+  function commitEntry(action: () => void, title: string) {
+    if (!canStart()) return false;
     try {
-      saveNote(walkthroughId, note);
-      setNote("");
-      setPanel(null);
-      setNotice("");
-    } catch (error: unknown) {
-      setNotice(error instanceof Error ? error.message : savedMessage);
+      action();
+    } catch {
+      return false;
     }
+    saved(title);
+    return true;
   }
 
-  function commitMeasurement() {
-    try {
-      saveMeasurement(walkthroughId, measurement, unit);
-      setMeasurement("");
-      setPanel(null);
-      setNotice("");
-    } catch (error: unknown) {
-      setNotice(error instanceof Error ? error.message : savedMessage);
-    }
+  function commitNote(note: string) {
+    return commitEntry(() => saveNote(walkthroughId, note), "Note saved on this phone.");
+  }
+
+  function commitMeasurement(value: string, unit: MeasurementUnit) {
+    return commitEntry(
+      () => saveMeasurement(walkthroughId, value, unit),
+      "Measurement saved on this phone.",
+    );
   }
 
   function chooseRoom(areaId: string, label: string) {
-    try {
+    return commitEntry(() => {
       saveRoom(walkthroughId, areaId, label);
-      setRoomLabel("");
-      setPanel(null);
-      setNotice("");
-      refresh();
-    } catch (error: unknown) {
-      setNotice(error instanceof Error ? error.message : savedMessage);
-    }
+      setWalkthrough((current) => current && { ...current, activeAreaName: label });
+    }, "Room updated on this phone.");
   }
 
-  function commitTypedRoom() {
-    if (!walkthrough) {
-      return;
-    }
+  function commitTypedRoom(label: string) {
+    if (!walkthrough || !canStart()) return false;
     try {
-      const area = addLocalArea(walkthrough.projectId, roomLabel);
-      chooseRoom(area.areaId, area.name);
-    } catch (error: unknown) {
-      setNotice(error instanceof Error ? error.message : savedMessage);
+      const name = label.trim();
+      const area =
+        pendingRoom.current?.name === name
+          ? pendingRoom.current
+          : { ...addLocalArea(walkthrough.projectId, name), parentAreaId: null };
+      pendingRoom.current = area;
+      setAreas((current) =>
+        current.some((item) => item.areaId === area.areaId)
+          ? current
+          : [...current, area],
+      );
+      if (!chooseRoom(area.areaId, area.name)) return false;
+      pendingRoom.current = null;
+      return true;
+    } catch {
+      return false;
     }
   }
 
-  async function openReview() {
-    if (modeRef.current === "video") {
-      stopVideo();
+  function navigate(action: () => void) {
+    if (phaseRef.current !== "idle" || leaving.current) return;
+    leaving.current = true;
+    action();
+  }
+
+  const openReview = () => navigate(() => router.push(`/review/${walkthroughId}`));
+
+  async function requestPermissions() {
+    if (permissionPending.current) return;
+    permissionPending.current = true;
+    setPermissionBusy(true);
+    show(null);
+    try {
+      if (cameraPermission?.canAskAgain && !cameraPermission.granted)
+        await requestCameraPermission();
+      if (
+        mounted.current &&
+        microphonePermission?.canAskAgain &&
+        !microphonePermission.granted
+      ) {
+        await requestMicrophonePermission();
+      }
+    } catch {
+      show({
+        title: "Couldn’t request access. Try again or check Settings.",
+        tone: "warning",
+      });
+    } finally {
+      permissionPending.current = false;
+      if (mounted.current) setPermissionBusy(false);
     }
-    if (modeRef.current === "voice") {
-      await finishVoice();
-    }
-    router.push(`/review/${walkthroughId}`);
   }
 
-  if (walkthrough === undefined) {
+  if (loadFailed)
+    return <RecorderGuard message="Couldn’t open this walkthrough on this phone." />;
+  if (walkthrough === undefined)
+    return <RecorderGuard message="Opening the walkthrough…" busy />;
+  if (!walkthrough)
+    return <RecorderGuard message="This walkthrough is not on this phone." />;
+  if (!walkthrough.canRecord || walkthrough.status !== "recording") {
     return (
-      <View className="flex-1 items-center justify-center bg-background px-5">
-        <Text className="font-sans text-base text-muted">Opening the walkthrough…</Text>
-      </View>
+      <RecorderGuard
+        title={walkthrough.projectName}
+        message={
+          walkthrough.canRecord
+            ? "This walkthrough is in review."
+            : "Your role can’t record this walkthrough."
+        }
+      >
+        <Button label="Open review" onPress={openReview} />
+      </RecorderGuard>
     );
   }
-
-  if (!walkthrough) {
-    return (
-      <View className="flex-1 justify-center bg-background px-5">
-        <Text className="font-sans text-base text-muted">This walkthrough is not on this phone.</Text>
-      </View>
-    );
-  }
-
-  if (!walkthrough.canRecord) {
-    return (
-      <View className="flex-1 justify-center gap-4 bg-background px-5">
-        <Text className="font-display text-3xl text-foreground">{walkthrough.projectName}</Text>
-        <Text className="font-sans text-base text-muted">Your role cannot record.</Text>
-        <Button label="Open review" onPress={() => router.push(`/review/${walkthroughId}`)} />
-      </View>
-    );
-  }
-
-  if (walkthrough.status !== "recording") {
-    return (
-      <View className="flex-1 justify-center gap-4 bg-background px-5">
-        <Text className="font-display text-3xl text-foreground">{walkthrough.projectName}</Text>
-        <Text className="font-sans text-base text-muted">This walkthrough is in review.</Text>
-        <Button label="Open review" onPress={() => router.push(`/review/${walkthroughId}`)} />
-      </View>
-    );
-  }
-
   if (!cameraPermission || !microphonePermission) {
-    return (
-      <View className="flex-1 justify-center bg-background px-5">
-        <Text className="font-sans text-base text-muted">Checking camera and microphone access…</Text>
-      </View>
-    );
+    return <RecorderGuard message="Checking camera and microphone access…" busy />;
   }
-
   if (!cameraPermission.granted || !microphonePermission.granted) {
+    const missing = [
+      !cameraPermission.granted && cameraPermission,
+      !microphonePermission.granted && microphonePermission,
+    ];
     return (
-      <View className="flex-1 justify-center gap-4 bg-background px-5" style={{ paddingTop: insets.top }}>
-        <Text className="font-sans text-base text-foreground">
-          Camera: {cameraPermission.status}. Microphone: {microphonePermission.status}.
-        </Text>
-        <Button
-          label="Allow camera and microphone"
-          onPress={() => {
-            void requestCameraPermission();
-            void requestMicrophonePermission();
-          }}
+      <RecorderGuard
+        title="Camera and microphone access"
+        message="Allow both to record this walkthrough."
+      >
+        <Banner
+          title="Permissions"
+          detail={`Camera: ${cameraPermission.granted ? "Allowed" : "Not allowed"}. Microphone: ${microphonePermission.granted ? "Allowed" : "Not allowed"}.`}
         />
-      </View>
+        {notice ? <Banner {...notice} /> : null}
+        {missing.some((item) => item && item.canAskAgain) ? (
+          <Button
+            label="Allow camera and microphone"
+            busy={permissionBusy}
+            onPress={() => void requestPermissions()}
+          />
+        ) : null}
+        {missing.some((item) => item && !item.canAskAgain) ? (
+          <Button
+            label="Open settings"
+            variant="secondary"
+            disabled={permissionBusy}
+            onPress={() => {
+              void Linking.openSettings().catch(() =>
+                show({ title: "Couldn’t open Settings.", tone: "warning" }),
+              );
+            }}
+          />
+        ) : null}
+      </RecorderGuard>
     );
   }
 
-  const recordingVideo = mode === "video";
+  const statusText =
+    cameraStatus === "unavailable"
+      ? "Camera preview unavailable"
+      : cameraStatus === "opening"
+        ? "Opening camera…"
+        : null;
 
   return (
-    <View className="flex-1 bg-background">
-      <CameraView ref={cameraRef} facing="back" mode="video" mute={false} style={{ flex: 1 }} />
-      <View className="absolute right-4 left-4 gap-2" style={{ top: insets.top + 12 }}>
-        <View className="rounded-md bg-surface px-4 py-3">
-          <Text className="font-sans text-base text-foreground">{walkthrough.projectName}</Text>
-          <Text className="mt-1 font-sans text-sm text-muted">
-            {walkthrough.activeAreaName ?? "No room selected"}
-          </Text>
-          {recordingVideo ? (
-            <Text className="mt-1 font-sans text-sm text-recording">Recording</Text>
-          ) : null}
-          {notice ? <Text className="mt-1 font-sans text-sm text-muted">{notice}</Text> : null}
+    <View className="flex-1 bg-slate-950">
+      {focused ? (
+        <>
+          <StatusBar style="light" />
+          <CameraView
+            key={cameraMode}
+            ref={cameraRef}
+            facing="back"
+            mode={cameraMode}
+            mute={false}
+            style={StyleSheet.absoluteFill}
+            onCameraReady={() => {
+              if (cameraMode === "picture" && phaseRef.current !== "armingVideo")
+                setCameraStatus("ready");
+              if (
+                cameraMode === "video" &&
+                phaseRef.current === "armingVideo" &&
+                cameraRef.current
+              ) {
+                setCameraStatus("ready");
+                void recordVideo(cameraRef.current);
+              }
+            }}
+            onMountError={() => {
+              if (cameraMode === "video" && phaseRef.current === "armingVideo") {
+                cancelArmingVideo();
+                show({ title: "Couldn’t open the video camera.", tone: "danger" });
+              } else if (cameraMode === "picture") {
+                setCameraStatus("unavailable");
+              }
+            }}
+            onRecordingProgress={({ duration }) => videoProgress(duration)}
+          />
+        </>
+      ) : null}
+      <CameraScrim edge="top" />
+      <CameraScrim edge="bottom" />
+      <View
+        className="flex-1 justify-between gap-2"
+        pointerEvents="box-none"
+        style={{
+          paddingTop: insets.top + 10,
+          paddingBottom: Math.max(insets.bottom, 8) + 10,
+          paddingLeft: insets.left + 16,
+          paddingRight: insets.right + 16,
+        }}
+      >
+        <View className="w-full max-w-[680px] self-center gap-2" pointerEvents="box-none">
+          <View className="flex-row items-start gap-3">
+            {phase === "idle" ? (
+              <IconButton
+                label="Go back"
+                onPress={() => navigate(leaveRecorder)}
+                variant="camera"
+                icon={<ArrowLeft color="#fff" size={23} />}
+              />
+            ) : null}
+            <View className="flex-1 gap-1 rounded-md bg-slate-950/80 px-3 py-2">
+              <Text
+                accessibilityRole="header"
+                className="font-display text-xl text-white"
+                numberOfLines={2}
+              >
+                {walkthrough.projectName}
+              </Text>
+              <Text className="font-sans text-sm text-slate-200" numberOfLines={2}>
+                {walkthrough.activeAreaName ?? "No room selected"}
+              </Text>
+              {presentation.kind === "controls" ? (
+                presentation.mode === "idle" && statusText ? (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    className="font-sans text-sm text-white"
+                  >
+                    {statusText}
+                  </Text>
+                ) : (
+                  <LiveIndicator
+                    mode={presentation.mode}
+                    elapsed={formatElapsed(elapsed)}
+                  />
+                )
+              ) : presentation.kind === "setup" ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  className="font-sans text-sm text-white"
+                >
+                  {presentation.label}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        </View>
+        <View className="w-full max-w-[500px] self-center gap-2" pointerEvents="box-none">
+          {notice ? <Banner {...notice} /> : null}
+          {presentation.kind === "setup" ? (
+            <Button
+              label={presentation.action}
+              variant="camera"
+              onPress={phase === "armingVideo" ? cancelArmingVideo : stopVideo}
+            />
+          ) : presentation.kind === "busy" ? (
+            <Button label={presentation.label} variant="recording" busy />
+          ) : (
+            <CaptureControls
+              mode={presentation.mode}
+              busy={false}
+              ready={cameraStatus === "ready"}
+              onRecord={armVideo}
+              onStop={
+                presentation.mode === "voice" ? () => void finishVoice() : stopVideo
+              }
+              onStill={
+                presentation.mode === "video" ? queueBookmark : () => void takePhoto()
+              }
+              onReview={openReview}
+              onTools={() => {
+                if (canStart()) setPanel("tools");
+              }}
+            />
+          )}
         </View>
       </View>
-      <View className="absolute right-4 left-4 flex-row flex-wrap gap-3" style={{ bottom: insets.bottom + 12 }}>
-        {recordingVideo ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={stopVideo}
-            className="min-h-12 items-center justify-center rounded-md bg-recording px-4"
-          >
-            <Text className="font-sans text-base text-primary-foreground">Stop</Text>
-          </Pressable>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            disabled={mode !== "idle"}
-            onPress={() => void startVideo()}
-            className="min-h-12 items-center justify-center rounded-md bg-recording px-4 disabled:opacity-50"
-          >
-            <Text className="font-sans text-base text-primary-foreground">Record</Text>
-          </Pressable>
-        )}
-        <Pressable
-          accessibilityRole="button"
-          disabled={!recordingVideo && mode !== "idle"}
-          onPress={onStill}
-          className="min-h-12 items-center justify-center rounded-md bg-surface px-4 disabled:opacity-50"
-        >
-          <Text className="font-sans text-base text-foreground">
-            {recordingVideo ? "Bookmark" : "Photo"}
-          </Text>
-        </Pressable>
-        {mode === "voice" ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void finishVoice()}
-            className="min-h-12 items-center justify-center rounded-md bg-surface px-4"
-          >
-            <Text className="font-sans text-base text-foreground">Stop voice note</Text>
-          </Pressable>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            disabled={mode !== "idle"}
-            onPress={() => void startVoice()}
-            className="min-h-12 items-center justify-center rounded-md bg-surface px-4 disabled:opacity-50"
-          >
-            <Text className="font-sans text-base text-foreground">Voice note</Text>
-          </Pressable>
-        )}
-        <Pressable
-          accessibilityRole="button"
-          disabled={mode !== "idle"}
-          onPress={() => setPanel("note")}
-          className="min-h-12 items-center justify-center rounded-md bg-surface px-4 disabled:opacity-50"
-        >
-          <Text className="font-sans text-base text-foreground">Note</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          disabled={mode !== "idle"}
-          onPress={() => setPanel("measurement")}
-          className="min-h-12 items-center justify-center rounded-md bg-surface px-4 disabled:opacity-50"
-        >
-          <Text className="font-sans text-base text-foreground">Measurement</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          disabled={mode !== "idle"}
-          onPress={() => setPanel("room")}
-          className="min-h-12 items-center justify-center rounded-md bg-surface px-4 disabled:opacity-50"
-        >
-          <Text className="font-sans text-base text-foreground">Room</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => void openReview()}
-          className="min-h-12 items-center justify-center rounded-md bg-surface px-4"
-        >
-          <Text className="font-sans text-base text-foreground">Review</Text>
-        </Pressable>
-      </View>
-      {panel ? (
-        <ScrollView
-          className="bg-background"
-          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
-          contentContainerStyle={{
-            paddingTop: insets.top + 24,
-            paddingBottom: insets.bottom + 24,
-            paddingHorizontal: 20,
-          }}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View className="gap-4">
-          {panel === "note" ? (
-            <>
-              <TextField label="Note" value={note} onChangeText={setNote} placeholder="What did you see?" />
-              <Button label="Save note" onPress={commitNote} />
-            </>
-          ) : null}
-          {panel === "measurement" ? (
-            <>
-              <TextField
-                label="Measurement"
-                value={measurement}
-                onChangeText={setMeasurement}
-                placeholder="12.5"
-              />
-              <View className="flex-row flex-wrap gap-3">
-                {measurementUnits.map((choice) => (
-                  <Pressable
-                    key={choice}
-                    accessibilityRole="button"
-                    onPress={() => setUnit(choice)}
-                    className={
-                      choice === unit
-                        ? "min-h-12 items-center justify-center rounded-md bg-primary px-4"
-                        : "min-h-12 items-center justify-center rounded-md bg-surface px-4"
-                    }
-                  >
-                    <Text
-                      className={
-                        choice === unit
-                          ? "font-sans text-base text-primary-foreground"
-                          : "font-sans text-base text-foreground"
-                      }
-                    >
-                      {choice}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-              <Button label="Save measurement" onPress={commitMeasurement} />
-            </>
-          ) : null}
-          {panel === "room" ? (
-            <>
-              {areas.map((area) => (
-                <Pressable
-                  key={area.areaId}
-                  accessibilityRole="button"
-                  onPress={() => chooseRoom(area.areaId, area.name)}
-                  className="min-h-12 justify-center rounded-md border border-border bg-surface px-4"
-                >
-                  <Text className="font-sans text-base text-foreground">{area.name}</Text>
-                </Pressable>
-              ))}
-              <TextField label="Or type a room" value={roomLabel} onChangeText={setRoomLabel} placeholder="Kitchen" />
-              <Button label="Use this room" onPress={commitTypedRoom} />
-            </>
-          ) : null}
-          <Button label="Close" onPress={() => setPanel(null)} />
-          </View>
-        </ScrollView>
-      ) : null}
+      <RecorderTools
+        panel={panel}
+        onPanel={setPanel}
+        onVoice={() => void startVoice()}
+        onNote={commitNote}
+        onMeasurement={commitMeasurement}
+        onRoom={chooseRoom}
+        onNewRoom={commitTypedRoom}
+        areas={areas}
+        activeRoom={walkthrough.activeAreaName}
+      />
     </View>
   );
 }

@@ -1,104 +1,139 @@
-import { useAuth } from "@clerk/expo";
-import { Button, Screen } from "@scopesnap/ui-native";
+import {
+  Banner,
+  Button,
+  Card,
+  EmptyState,
+  LoadingState,
+  Screen,
+  SectionHeader,
+  useFieldTheme,
+} from "@scopesnap/ui-native";
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
-import { Pressable, Text } from "react-native";
-import { errorMessage, isPrecondition } from "@/lib/trpc";
-import { useCompanyClient } from "@/lib/use-company-client";
+import { ChevronRight, FolderClosed, Plus } from "lucide-react-native";
+import { useCallback } from "react";
+import { Pressable, Text, View } from "react-native";
+import {
+  ProjectProblemBanner,
+  ProjectRoute,
+  type ProjectScope,
+  useProjectData,
+} from "@/components/project-screen";
 
-const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
-
-type ProjectRow = {
-  id: string;
-  name: string;
-  customerName: string;
-  propertyName: string;
-};
-
-function ProjectsBody() {
-  const { isLoaded, isSignedIn, orgId } = useAuth();
-  const client = useCompanyClient();
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const [canCreate, setCanCreate] = useState(false);
-  const [message, setMessage] = useState("Loading projects…");
-
-  useEffect(() => {
-    if (!isLoaded) {
-      return;
-    }
-    if (!isSignedIn) {
-      setMessage("Sign in to see this company’s projects.");
-      setProjects([]);
-      return;
-    }
-    if (!orgId) {
-      setMessage("Choose or create a company in Settings.");
-      setProjects([]);
-      setCanCreate(false);
-      return;
-    }
-
-    let cancelled = false;
-    Promise.all([client.projects.list.query(), client.workspace.current.query()])
-      .then(([rows, workspace]) => {
-        if (cancelled) {
-          return;
-        }
-        setProjects(rows);
-        setCanCreate(workspace.canCreateProject);
-        setMessage(rows.length === 0 ? "No projects yet." : "");
-      })
-      .catch((error: unknown) => {
-        if (cancelled) {
-          return;
-        }
-        setProjects([]);
-        setCanCreate(false);
-        setMessage(
-          isPrecondition(error)
-            ? "Signed in. Membership has not been mirrored yet."
-            : errorMessage(error),
-        );
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [client, isLoaded, isSignedIn, orgId]);
-
+export default function ProjectsScreen() {
   return (
-    <Screen title="Projects" subtitle="Customers, properties, and the jobs they belong to." scroll>
-      {message ? <Text className="font-sans text-base text-muted">{message}</Text> : null}
-      {projects.map((project) => (
-        <Pressable
-          key={project.id}
-          accessibilityRole="button"
-          onPress={() => router.push(`/projects/${project.id}`)}
-          className="min-h-12 justify-center rounded-md border border-border bg-surface px-4 py-3"
-        >
-          <Text className="font-sans text-base text-foreground">{project.name}</Text>
-          <Text className="mt-1 font-sans text-sm text-muted">
-            {project.customerName} · {project.propertyName}
-          </Text>
-        </Pressable>
-      ))}
-      {canCreate ? (
-        <Button label="New project" onPress={() => router.push("/projects/new")} />
-      ) : null}
-    </Screen>
+    <ProjectRoute title="Projects" eyebrow="Workspace">
+      {(scope) => <ProjectsBody scope={scope} />}
+    </ProjectRoute>
   );
 }
 
-export default function ProjectsScreen() {
-  if (!publishableKey) {
-    return (
-      <Screen title="Projects" subtitle="Customers, properties, and the jobs they belong to.">
-        <Text className="font-sans text-base text-muted">
-          Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before opening projects.
-        </Text>
-      </Screen>
-    );
-  }
+function ProjectsBody({ scope }: { scope: ProjectScope }) {
+  const { client, connection, isCurrent } = scope;
+  const theme = useFieldTheme();
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const [projects, workspace] = await Promise.all([
+        client.projects.list.query(undefined, { signal }),
+        client.workspace.current.query(undefined, { signal }),
+      ]);
+      return { projects, canCreate: workspace.canCreateProject };
+    },
+    [client],
+  );
+  const { data, problem, loading, reload } = useProjectData(
+    scope,
+    load,
+    "Couldn’t load projects",
+  );
+  const offline = connection === "offline";
 
-  return <ProjectsBody />;
+  return (
+    <Screen
+      title="Projects"
+      eyebrow="Workspace"
+      subtitle="Find jobs by customer and property."
+      scroll
+      action={
+        data?.canCreate ? (
+          <Button
+            label="New"
+            disabled={offline || !!problem || loading}
+            icon={<Plus size={18} color={theme.onAction} />}
+            onPress={() => {
+              if (isCurrent()) router.push("/projects/new");
+            }}
+          />
+        ) : undefined
+      }
+    >
+      {offline ? (
+        <Banner
+          title="You’re offline"
+          tone="offline"
+          detail={
+            data?.projects.length
+              ? "Showing projects already loaded on this screen. Reconnect to refresh the list or create a project."
+              : "Connect to the internet to load your company’s projects."
+          }
+        />
+      ) : problem ? (
+        <ProjectProblemBanner problem={problem} onRetry={loading ? undefined : reload} />
+      ) : null}
+      {!data && !offline && loading ? <LoadingState label="Loading projects" /> : null}
+      {data && !data.canCreate && !offline && !problem ? (
+        <Banner
+          title="Read-only access"
+          detail="You can view company projects, but your role can’t create them."
+        />
+      ) : null}
+      {data?.projects.length ? (
+        <View className="gap-3">
+          <SectionHeader
+            title="Active projects"
+            detail="Archived projects are not shown here."
+          />
+          {data.projects.map((project) => (
+            <Pressable
+              key={project.id}
+              accessibilityRole="button"
+              accessibilityLabel={`${project.name}. Customer: ${project.customerName}. Property: ${project.propertyName}.`}
+              onPress={() => {
+                if (isCurrent()) router.push(`/projects/${project.id}`);
+              }}
+              className="min-h-12 active:opacity-80"
+            >
+              <Card>
+                <View className="flex-row items-start gap-3">
+                  <View className="h-10 w-10 items-center justify-center rounded-md bg-accent">
+                    <FolderClosed size={20} color={theme.action} />
+                  </View>
+                  <View className="flex-1 gap-1">
+                    <Text className="font-display text-lg text-foreground">
+                      {project.name}
+                    </Text>
+                    <Text className="font-sans text-sm text-foreground">
+                      {project.customerName}
+                    </Text>
+                    <Text className="font-sans text-sm text-muted">
+                      {project.propertyName}
+                    </Text>
+                  </View>
+                  <ChevronRight color={theme.muted} size={20} />
+                </View>
+              </Card>
+            </Pressable>
+          ))}
+        </View>
+      ) : data && !offline && !problem && !loading ? (
+        <EmptyState
+          title="No active projects"
+          detail={
+            data.canCreate
+              ? "Tap New to set up a project for a customer and property."
+              : "Active projects will appear here when someone with access creates one."
+          }
+        />
+      ) : null}
+    </Screen>
+  );
 }

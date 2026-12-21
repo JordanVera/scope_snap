@@ -1,26 +1,23 @@
-import { palette } from "@scopesnap/design-tokens";
+import { Atmosphere, useFieldTheme } from "@scopesnap/ui-native";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import {
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   ScrollView,
+  StyleSheet,
   Text,
-  useColorScheme,
   useWindowDimensions,
   View,
 } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
-  FadeInDown,
-  FadeInUp,
+  FadeIn,
   ReduceMotion,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,7 +25,6 @@ import {
   Defs,
   LinearGradient,
   Path,
-  Pattern,
   RadialGradient,
   Rect,
   Stop,
@@ -36,12 +32,7 @@ import {
 } from "react-native-svg";
 import { BrandMark } from "@/components/brand-mark";
 
-const gridSpacing = 32;
-
-export function useCompactAuth() {
-  const { height } = useWindowDimensions();
-  return height < 760;
-}
+const fadeIn = FadeIn.duration(260).reduceMotion(ReduceMotion.System);
 
 export function BrandStage({
   children,
@@ -55,259 +46,222 @@ export function BrandStage({
   compactHero?: boolean;
 }) {
   const insets = useSafeAreaInsets();
-  const light = useColorScheme() === "light";
-  const tight = useCompactAuth();
+  const { height } = useWindowDimensions();
+  const theme = useFieldTheme();
   const keyboardOpen = useKeyboardOpen();
-  const collapsed = compactHero || keyboardOpen;
-  const frame = tight ? 104 : 148;
+  const usableHeight = height - insets.top - insets.bottom;
+  const tight = usableHeight < 700;
+  const collapsed = compactHero || keyboardOpen || usableHeight < 580;
 
   return (
     <View className="flex-1 bg-background">
-      <Backdrop light={light} />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      <Atmosphere grid />
+      <ScrollView
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+        contentInsetAdjustmentBehavior="never"
         className="flex-1"
-        style={{
-          paddingTop: insets.top + (tight ? 8 : 16),
-          paddingBottom: insets.bottom + (tight ? 12 : 20),
-          paddingLeft: Math.max(insets.left, 20),
-          paddingRight: Math.max(insets.right, 20),
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: keyboardOpen ? "flex-start" : "center",
+          paddingTop: insets.top + (collapsed ? 10 : 24),
+          paddingBottom: insets.bottom + 24,
+          paddingLeft: insets.left + 20,
+          paddingRight: insets.right + 20,
         }}
       >
-        <View className="flex-1 items-center justify-center" style={{ minHeight: 0 }}>
-          {collapsed ? (
-            <CompactHero />
-          ) : (
+        <View
+          className="w-full max-w-[480px] self-center"
+          style={{ gap: collapsed ? 10 : tight ? 18 : 28 }}
+        >
+          {collapsed ? <CompactHero /> : <ExpandedHero tight={tight} />}
+          {heading || children ? (
             <Animated.View
-              entering={FadeInUp.duration(700).reduceMotion(ReduceMotion.System)}
-              style={{ alignItems: "center" }}
+              entering={fadeIn}
+              className="rounded-lg border border-border bg-surface-2"
+              style={{
+                shadowColor: theme.light ? theme.ink : theme.background,
+                shadowOpacity: theme.light ? 0.15 : 0.55,
+                shadowRadius: 22,
+                shadowOffset: { width: 0, height: 8 },
+                elevation: 4,
+              }}
             >
-              <Viewfinder size={frame} />
-              <Text
-                accessibilityRole="header"
-                className={
-                  tight ? "mt-5 text-4xl tracking-tight" : "mt-7 text-5xl tracking-tight"
-                }
-                style={{ fontFamily: "Sora_700Bold" }}
-              >
-                <Text className="text-foreground">Scope</Text>
-                <Text className="text-primary">Snap</Text>
-              </Text>
-              <Text
-                className={
-                  tight
-                    ? "mt-1 font-sans text-sm uppercase tracking-widest text-muted"
-                    : "mt-2 font-sans text-sm uppercase tracking-widest text-muted"
-                }
-              >
-                Capture. Estimate. Propose. Win.
-              </Text>
-            </Animated.View>
-          )}
-        </View>
-        {children ? (
-          <Animated.View
-            entering={FadeInDown.duration(700)
-              .delay(120)
-              .reduceMotion(ReduceMotion.System)}
-            style={{ flexShrink: 1 }}
-          >
-            <ScrollView
-              alwaysBounceVertical={false}
-              bounces={false}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              style={{ flexGrow: 0 }}
-            >
-              <View
-                className={
-                  tight
-                    ? "gap-3 rounded-md border border-border bg-surface-2 p-5"
-                    : "gap-4 rounded-md border border-border bg-surface-2 p-6"
-                }
-                style={{
-                  shadowColor: "#000000",
-                  shadowOpacity: light ? 0.12 : 0.5,
-                  shadowRadius: 24,
-                  shadowOffset: { width: 0, height: 12 },
-                  elevation: 10,
-                }}
-              >
-                <View
-                  pointerEvents="none"
-                  className="absolute left-10 right-10 top-0 h-px bg-primary"
-                  style={{ opacity: 0.7 }}
-                />
+              <View className={collapsed || tight ? "gap-3 p-4" : "gap-4 p-5"}>
+                <PanelScrim />
                 {heading ? (
                   <View className="gap-1">
                     <Text
                       accessibilityRole="header"
-                      className="text-2xl tracking-tight text-foreground"
-                      style={{ fontFamily: "Sora_600SemiBold" }}
+                      className="font-display text-2xl tracking-tight text-foreground"
                     >
                       {heading}
                     </Text>
                     {subtitle ? (
-                      <Text className="font-sans text-sm text-muted">{subtitle}</Text>
+                      <Text className="font-sans text-sm leading-5 text-muted">
+                        {subtitle}
+                      </Text>
                     ) : null}
                   </View>
                 ) : null}
                 {children}
               </View>
-            </ScrollView>
-          </Animated.View>
-        ) : null}
-      </KeyboardAvoidingView>
+            </Animated.View>
+          ) : null}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+function ExpandedHero({ tight }: { tight: boolean }) {
+  return (
+    <View className="items-center gap-3">
+      <Viewfinder size={tight ? 102 : 138} />
+      <Wordmark size={tight ? "medium" : "large"} />
+      <Text className="text-center font-sans text-xs uppercase tracking-widest text-muted">
+        Capture. Estimate. Propose. Win.
+      </Text>
     </View>
   );
 }
 
 function CompactHero() {
   return (
-    <View className="flex-row items-center gap-3 py-2">
-      <BrandMark decorative size={32} />
-      <Text
-        accessibilityRole="header"
-        className="text-2xl tracking-tight"
-        style={{ fontFamily: "Sora_700Bold" }}
-      >
-        <Text className="text-foreground">Scope</Text>
-        <Text className="text-primary">Snap</Text>
-      </Text>
+    <View className="flex-row items-center justify-center gap-3 py-1">
+      <BrandMark decorative size={28} />
+      <Wordmark size="small" />
     </View>
+  );
+}
+
+function Wordmark({ size }: { size: "small" | "medium" | "large" }) {
+  return (
+    <Text
+      className={
+        size === "large"
+          ? "shrink text-center text-5xl tracking-tight text-foreground"
+          : size === "medium"
+            ? "shrink text-center text-4xl tracking-tight text-foreground"
+            : "shrink text-center text-2xl tracking-tight text-foreground"
+      }
+      style={{ fontFamily: "Sora_700Bold" }}
+    >
+      Scope<Text className="text-primary">Snap</Text>
+    </Text>
   );
 }
 
 function Viewfinder({ size }: { size: number }) {
-  const glow = size * 2.4;
-
+  const theme = useFieldTheme();
   return (
-    <View style={{ width: size, height: size }} className="items-center justify-center">
-      <Glow size={glow} />
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className="items-center justify-center"
+      style={{ width: size, height: size }}
+    >
+      <Glow size={size * 2.2} />
+      <View className="absolute inset-2 rounded-lg border border-border bg-surface/75" />
       <ScanLine size={size} />
-      <BrandMark decorative size={Math.round(size * 0.5)} />
-      <View
-        pointerEvents="none"
-        className="absolute left-0 top-0 h-7 w-7 rounded-tl-sm border-l-[3px] border-t-[3px] border-primary"
-      />
-      <View
-        pointerEvents="none"
-        className="absolute right-0 top-0 h-7 w-7 rounded-tr-sm border-r-[3px] border-t-[3px] border-primary"
-      />
-      <View
-        pointerEvents="none"
-        className="absolute bottom-0 left-0 h-7 w-7 rounded-bl-sm border-b-[3px] border-l-[3px] border-primary"
-      />
-      <View
-        pointerEvents="none"
-        className="absolute bottom-0 right-0 h-7 w-7 rounded-br-sm border-b-[3px] border-r-[3px] border-primary"
-      />
+      <BrandMark decorative size={Math.round(size * 0.52)} />
+      <View style={StyleSheet.absoluteFill}>
+        <Svg height={size} width={size} viewBox="0 0 120 120">
+          <Path
+            d="M4 28V12Q4 4 12 4H28 M92 4H108Q116 4 116 12V28 M116 92V108Q116 116 108 116H92 M28 116H12Q4 116 4 108V92"
+            fill="none"
+            stroke={theme.action}
+            strokeWidth={2}
+            strokeLinecap="round"
+          />
+        </Svg>
+      </View>
     </View>
   );
 }
 
-function Backdrop({ light }: { light: boolean }) {
-  const { width, height } = useWindowDimensions();
-  const line = light ? palette.light.border : palette.border;
-  const base = light ? palette.light.background : palette.background;
-
+function PanelScrim() {
+  const theme = useFieldTheme();
   return (
-    <Svg
-      height={height}
+    <View
       pointerEvents="none"
-      style={{ position: "absolute", top: 0, left: 0 }}
-      width={width}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className="absolute top-0 right-0 left-0 h-20 overflow-hidden rounded-t-lg"
     >
-      <Defs>
-        <Pattern
-          height={gridSpacing}
-          id="grid"
-          patternUnits="userSpaceOnUse"
-          width={gridSpacing}
-        >
-          <Path
-            d={`M ${gridSpacing} 0 L 0 0 0 ${gridSpacing}`}
-            fill="none"
-            stroke={line}
-            strokeWidth={1}
-          />
-        </Pattern>
-        <LinearGradient id="fade" x1="0" x2="0" y1="0" y2="1">
-          <Stop offset="0" stopColor={base} stopOpacity={0.35} />
-          <Stop offset="0.45" stopColor={base} stopOpacity={0.75} />
-          <Stop offset="0.7" stopColor={base} stopOpacity={1} />
-        </LinearGradient>
-        <RadialGradient cx="50%" cy="0%" id="wash" r="75%">
-          <Stop offset="0" stopColor={palette.primary} stopOpacity={light ? 0.14 : 0.2} />
-          <Stop offset="1" stopColor={palette.primary} stopOpacity={0} />
-        </RadialGradient>
-      </Defs>
-      <Rect fill="url(#grid)" height={height} width={width} x={0} y={0} />
-      <Rect fill="url(#fade)" height={height} width={width} x={0} y={0} />
-      <Rect fill="url(#wash)" height={height} width={width} x={0} y={0} />
-    </Svg>
+      <Svg height="100%" width="100%">
+        <Defs>
+          <LinearGradient id="auth-panel-wash" x1="0%" y1="0%" x2="0%" y2="100%">
+            <Stop
+              offset="0"
+              stopColor={theme.indigo}
+              stopOpacity={theme.light ? 0.12 : 0.16}
+            />
+            <Stop offset="1" stopColor={theme.indigo} stopOpacity={0} />
+          </LinearGradient>
+          <LinearGradient id="auth-panel-edge" x1="0%" y1="0%" x2="100%" y2="0%">
+            <Stop offset="0" stopColor={theme.action} stopOpacity={0} />
+            <Stop offset="0.33" stopColor={theme.action} stopOpacity={0.7} />
+            <Stop offset="0.72" stopColor={theme.indigo} stopOpacity={0.56} />
+            <Stop offset="1" stopColor={theme.indigo} stopOpacity={0} />
+          </LinearGradient>
+        </Defs>
+        <Rect fill="url(#auth-panel-wash)" height="100%" width="100%" />
+        <Rect fill="url(#auth-panel-edge)" height={2} width="100%" />
+      </Svg>
+    </View>
   );
 }
 
 function Glow({ size }: { size: number }) {
-  const reduceMotion = useReducedMotion();
-  const pulse = useSharedValue(0.75);
-
-  useEffect(() => {
-    if (reduceMotion) {
-      cancelAnimation(pulse);
-      pulse.value = 0.85;
-      return;
-    }
-    pulse.value = withRepeat(
-      withTiming(1, { duration: 2600, easing: Easing.inOut(Easing.sin) }),
-      -1,
-      true,
-    );
-  }, [pulse, reduceMotion]);
-
-  const style = useAnimatedStyle(() => ({
-    opacity: pulse.value,
-    transform: [{ scale: 0.92 + pulse.value * 0.08 }],
-  }));
-
+  const theme = useFieldTheme();
   return (
-    <Animated.View
-      pointerEvents="none"
-      style={[{ position: "absolute", width: size, height: size }, style]}
-    >
+    <View className="absolute" style={{ width: size, height: size }}>
       <Svg height={size} width={size}>
         <Defs>
-          <RadialGradient cx="50%" cy="50%" id="glow" r="50%">
-            <Stop offset="0" stopColor={palette.primary} stopOpacity={0.38} />
-            <Stop offset="0.45" stopColor={palette.primary} stopOpacity={0.12} />
-            <Stop offset="1" stopColor={palette.primary} stopOpacity={0} />
+          <RadialGradient cx="50%" cy="50%" id="auth-mark-glow" r="50%">
+            <Stop
+              offset="0"
+              stopColor={theme.action}
+              stopOpacity={theme.light ? 0.24 : 0.42}
+            />
+            <Stop
+              offset="0.52"
+              stopColor={theme.action}
+              stopOpacity={theme.light ? 0.12 : 0.22}
+            />
+            <Stop
+              offset="0.76"
+              stopColor={theme.indigo}
+              stopOpacity={theme.light ? 0.09 : 0.16}
+            />
+            <Stop offset="1" stopColor={theme.indigo} stopOpacity={0} />
           </RadialGradient>
         </Defs>
-        <Rect fill="url(#glow)" height={size} width={size} x={0} y={0} />
+        <Rect fill="url(#auth-mark-glow)" height={size} width={size} />
       </Svg>
-    </Animated.View>
+    </View>
   );
 }
 
 function ScanLine({ size }: { size: number }) {
+  const theme = useFieldTheme();
   const reduceMotion = useReducedMotion();
-  const progress = useSharedValue(0);
-  const trail = 28;
-  const inset = 10;
+  const progress = useSharedValue(reduceMotion ? 0.68 : 0);
+  const trail = 20;
+  const inset = 14;
   const width = size - inset * 2;
 
   useEffect(() => {
-    if (reduceMotion) {
-      cancelAnimation(progress);
-      progress.value = 0.5;
-      return;
+    if (!reduceMotion) {
+      progress.value = withTiming(0.68, {
+        duration: 650,
+        easing: Easing.out(Easing.cubic),
+        reduceMotion: ReduceMotion.System,
+      });
     }
-    progress.value = withRepeat(
-      withTiming(1, { duration: 3200, easing: Easing.inOut(Easing.cubic) }),
-      -1,
-      true,
-    );
+    return () => cancelAnimation(progress);
   }, [progress, reduceMotion]);
 
   const style = useAnimatedStyle(() => ({
@@ -316,30 +270,29 @@ function ScanLine({ size }: { size: number }) {
 
   return (
     <Animated.View
-      pointerEvents="none"
       style={[{ position: "absolute", top: 0, left: inset, width, height: trail }, style]}
     >
       <Svg height={trail} width={width}>
         <Defs>
-          <LinearGradient id="trail" x1="0" x2="0" y1="0" y2="1">
-            <Stop offset="0" stopColor={palette.primary} stopOpacity={0} />
-            <Stop offset="1" stopColor={palette.primary} stopOpacity={0.22} />
+          <LinearGradient id="auth-scan-trail" x1="0%" x2="0%" y1="0%" y2="100%">
+            <Stop offset="0" stopColor={theme.action} stopOpacity={0} />
+            <Stop offset="1" stopColor={theme.action} stopOpacity={0.13} />
           </LinearGradient>
-          <LinearGradient id="beam" x1="0" x2="1" y1="0" y2="0">
-            <Stop offset="0" stopColor={palette.primary} stopOpacity={0} />
-            <Stop offset="0.5" stopColor={palette.primary} stopOpacity={1} />
-            <Stop offset="1" stopColor={palette.primary} stopOpacity={0} />
+          <LinearGradient id="auth-scan-beam" x1="0%" x2="100%" y1="0%" y2="0%">
+            <Stop offset="0" stopColor={theme.action} stopOpacity={0} />
+            <Stop offset="0.5" stopColor={theme.action} stopOpacity={0.72} />
+            <Stop offset="1" stopColor={theme.action} stopOpacity={0} />
           </LinearGradient>
         </Defs>
-        <Rect fill="url(#trail)" height={trail - 2} width={width} x={0} y={0} />
-        <Rect fill="url(#beam)" height={2} width={width} x={0} y={trail - 2} />
+        <Rect fill="url(#auth-scan-trail)" height={trail - 1} width={width} />
+        <Rect fill="url(#auth-scan-beam)" height={1} width={width} y={trail - 1} />
       </Svg>
     </Animated.View>
   );
 }
 
 function useKeyboardOpen() {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => Keyboard.isVisible());
 
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";

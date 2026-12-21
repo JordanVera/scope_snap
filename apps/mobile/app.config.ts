@@ -29,7 +29,7 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   ios: {
     supportsTablet: true,
-    bundleIdentifier: "com.scopesnap.app",
+    bundleIdentifier: process.env.IOS_BUNDLE_IDENTIFIER ?? "com.scopesnap.app",
   },
   android: {
     package: "com.scopesnap.app",

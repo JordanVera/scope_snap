@@ -7,8 +7,9 @@ alwaysApply: false
 # Mobile and Uniwind
 
 - Use Uniwind `className` on React Native components. Do not use NativeWind `cssInterop`.
-- Class names are complete string literals. Do not build them with interpolation.
-- Shared colors come from `@scopesnap/design-tokens/theme.css`.
+- Class names use complete string literals, including in variant maps. Do not interpolate utility names.
+- Mobile colors come from `@scopesnap/design-tokens/mobile.css`; use the kit theme hook for native-only color props.
+- Import ScopeSnap components from `@scopesnap/ui-native`. Reusables sources are owned there; keep that package in `global.css` scanner sources.
 - Touch targets stay at least 48 points. Respect safe areas, including horizontal insets.
 - Import `global.css` from the root layout, not from the Expo entry file.
 - `withUniwindConfig` stays the outermost Metro wrapper. Do not add manual `watchFolders`.

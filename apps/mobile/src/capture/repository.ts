@@ -152,8 +152,11 @@ function enqueue(
   );
 }
 
-export function readActiveOrganizationId(): string | null {
-  return readSession(getDatabase())?.organization_id ?? null;
+export function readActiveOrganizationId(clerkOrganizationId: string): string | null {
+  const session = readSession(getDatabase());
+  return session?.clerk_organization_id === clerkOrganizationId
+    ? session.organization_id
+    : null;
 }
 
 export function countOutbox(organizationId: string): { waiting: number; attention: number } {
@@ -366,6 +369,48 @@ export function loadCaptureHome(clerkOrganizationId: string | null): CaptureHome
     projects,
     openWalkthroughs,
   };
+}
+
+export function latestLocalReview(clerkOrganizationId: string): OpenWalkthrough | null {
+  const organizationId = readActiveOrganizationId(clerkOrganizationId);
+  if (!organizationId) return null;
+  const row = getDatabase().getFirstSync<WalkthroughRow>(
+    `SELECT id, project_id, project_name, status, interrupted
+       FROM walkthroughs WHERE organization_id = ? AND status = 'review'
+       ORDER BY ended_at DESC, started_at DESC LIMIT 1`,
+    [organizationId],
+  );
+  return row
+    ? {
+        id: row.id,
+        projectId: row.project_id,
+        projectName: row.project_name,
+        status: statusOf(row.status),
+        interrupted: row.interrupted === 1,
+      }
+    : null;
+}
+
+export function getCompanyWalkthrough(
+  clerkOrganizationId: string,
+  walkthroughId: string,
+): WalkthroughView | null {
+  const organizationId = readActiveOrganizationId(clerkOrganizationId);
+  if (!organizationId) return null;
+  const row = getDatabase().getFirstSync<{ id: string }>(
+    "SELECT id FROM walkthroughs WHERE id = ? AND organization_id = ?",
+    [walkthroughId, organizationId],
+  );
+  return row ? getWalkthrough(row.id) : null;
+}
+
+export function walkthroughSyncStatus(walkthroughId: string): string | null {
+  return (
+    getDatabase().getFirstSync<{ status: string }>(
+      "SELECT status FROM outbox WHERE entity_id = ? AND operation_type = 'walkthrough.start'",
+      [walkthroughId],
+    )?.status ?? null
+  );
 }
 
 export function listAreas(projectId: string): AreaChoice[] {

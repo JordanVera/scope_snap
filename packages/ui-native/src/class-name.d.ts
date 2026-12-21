@@ -15,5 +15,6 @@ declare module "react-native" {
 
   interface TextInputProps {
     className?: string;
+    placeholderClassName?: string;
   }
 }

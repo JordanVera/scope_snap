@@ -1,3 +1,4 @@
+import "@/polyfills/crypto";
 import "../global.css";
 import {
   Inter_400Regular,
@@ -13,17 +14,18 @@ import {
 } from "@expo-google-fonts/sora";
 import { ClerkProvider, useAuth } from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
-import { palette } from "@scopesnap/design-tokens";
+import { Banner, FieldThemeProvider, useFieldTheme } from "@scopesnap/ui-native";
 import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect } from "react";
-import { AppState, Text, useColorScheme } from "react-native";
-import { runSync } from "@/capture/sync-engine";
+import { AppState } from "react-native";
+import { isExpoGo } from "@/capture/runtime";
+import { observeSync } from "@/capture/sync-feedback";
 import { BrandStage } from "@/components/brand-stage";
-import { useCompanyClient } from "@/lib/use-company-client";
+import { useCompanySession } from "@/lib/use-company-client";
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
@@ -40,7 +42,7 @@ export default function RootLayout() {
     Sora_500Medium,
     Sora_700Bold,
   });
-  const scheme = useColorScheme();
+  const theme = useFieldTheme();
 
   useEffect(() => {
     if (fontsLoaded || fontError) {
@@ -52,41 +54,48 @@ export default function RootLayout() {
     return null;
   }
 
-  const backgroundColor =
-    scheme === "light" ? palette.light.background : palette.background;
+  const backgroundColor = theme.background;
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor }}>
-      <StatusBar style={scheme === "light" ? "dark" : "light"} />
-      {publishableKey ? (
-        <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
-          <AuthenticatedStack backgroundColor={backgroundColor} />
-        </ClerkProvider>
-      ) : (
-        <BrandStage heading="Sign-in unavailable">
-          <Text className="font-sans text-base text-muted">
-            Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before signing
-            in. Protected API calls stay rejected.
-          </Text>
-        </BrandStage>
-      )}
+      <FieldThemeProvider>
+        <StatusBar style={theme.light ? "dark" : "light"} />
+        {publishableKey ? (
+          <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
+            <AuthenticatedStack backgroundColor={backgroundColor} />
+          </ClerkProvider>
+        ) : (
+          <BrandStage heading="Sign-in unavailable">
+            <Banner
+              tone="warning"
+              title="This install is not configured"
+              detail="Sign-in needs a Clerk publishable key. Contact the person who set up this build."
+            />
+          </BrandStage>
+        )}
+      </FieldThemeProvider>
     </GestureHandlerRootView>
   );
 }
 
 function AuthenticatedStack({ backgroundColor }: { backgroundColor: string }) {
-  const { isLoaded, isSignedIn, orgId, getToken } = useAuth();
-  const client = useCompanyClient();
+  const { isLoaded, isSignedIn, orgId, sessionId } = useAuth();
+  const { client, getToken, isCurrentCompany } = useCompanySession();
 
   useEffect(() => {
-    if (!isSignedIn || !orgId) {
+    if (!isSignedIn || !orgId || !sessionId || isExpoGo()) {
       return;
     }
     const sync = () => {
-      void runSync({
-        client,
-        getToken: () => getToken({ skipCache: true }),
-        manual: false,
+      void observeSync(`${sessionId}:${orgId}`, async () => {
+        const { runSync } = await import("@/capture/sync-engine");
+        return runSync({
+          client,
+          getToken,
+          clerkOrganizationId: orgId,
+          isCurrentCompany,
+          manual: false,
+        });
       });
     };
     sync();
@@ -96,7 +105,7 @@ function AuthenticatedStack({ backgroundColor }: { backgroundColor: string }) {
       }
     });
     return () => subscription.remove();
-  }, [client, getToken, isSignedIn, orgId]);
+  }, [client, getToken, isCurrentCompany, isSignedIn, orgId, sessionId]);
 
   if (!isLoaded) {
     return <BrandStage />;
@@ -113,7 +122,10 @@ function AuthenticatedStack({ backgroundColor }: { backgroundColor: string }) {
     >
       <Stack.Protected guard={signedIn} redirectTo="/sign-in">
         <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="walkthrough/[walkthroughId]" />
+        <Stack.Screen
+          name="walkthrough/[walkthroughId]"
+          options={{ gestureEnabled: false }}
+        />
         <Stack.Screen name="review/[walkthroughId]" />
         <Stack.Screen name="projects/new" />
         <Stack.Screen name="projects/[projectId]" />

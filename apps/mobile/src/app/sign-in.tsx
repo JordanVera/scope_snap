@@ -1,20 +1,13 @@
 import { useClerk, useSignIn, useSignUp } from "@clerk/expo";
 import { useSSO } from "@clerk/expo/experimental";
-import { palette } from "@scopesnap/design-tokens";
+import { Banner, Button, TextField, useFieldTheme } from "@scopesnap/ui-native";
 import { router, type Href } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
+import { Check } from "lucide-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  ActivityIndicator,
-  Image,
-  Pressable,
-  Text,
-  TextInput,
-  useColorScheme,
-  View,
-  type TextInputProps,
-} from "react-native";
-import { BrandStage, useCompactAuth } from "@/components/brand-stage";
+import { Image, Pressable, Text, View } from "react-native";
+import googleLogo from "../../assets/google-logo.png";
+import { BrandStage } from "@/components/brand-stage";
 import {
   emptyCollectValues,
   fieldFilled,
@@ -48,6 +41,8 @@ type Phase =
     }
   | { name: "collect"; fields: CollectField[] };
 
+type AuthControl = "google" | "submit" | "resend" | "reset" | CodeMethod;
+
 export default function SignInScreen() {
   const { signIn } = useSignIn();
   const { signUp } = useSignUp();
@@ -63,7 +58,11 @@ export default function SignInScreen() {
   const [details, setDetails] = useState<CollectValues>(emptyCollectValues);
   const [message, setMessage] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const tight = useCompactAuth();
+  const [activeControl, setActiveControl] = useState<{
+    phase: Phase["name"];
+    control: AuthControl;
+  } | null>(null);
+  const { onAction } = useFieldTheme();
 
   useEffect(() => {
     void WebBrowser.warmUpAsync().catch(() => undefined);
@@ -429,152 +428,151 @@ export default function SignInScreen() {
     phase.name === "collect" &&
     phase.fields.every((field) => fieldFilled(field, details));
 
+  function buttonState(control: AuthControl, onPress: () => void, disabled = false) {
+    return {
+      busy:
+        pending &&
+        activeControl?.phase === phase.name &&
+        activeControl.control === control,
+      disabled: pending || disabled,
+      onPress: () => {
+        setActiveControl({ phase: phase.name, control });
+        onPress();
+      },
+    };
+  }
+
   return (
     <SignInChrome phase={phase} subtitle={subtitle}>
       {phase.name === "credentials" ? (
         <>
-          <Pressable
-            accessibilityLabel="Continue with Google"
-            accessibilityRole="button"
-            accessibilityState={{ disabled: pending }}
-            disabled={pending}
-            onPress={() => void continueWithGoogle()}
-            className={
-              tight
-                ? "h-12 flex-row items-center justify-center gap-3 rounded-md border border-border bg-surface px-5 active:border-primary disabled:opacity-50"
-                : "h-14 flex-row items-center justify-center gap-3 rounded-md border border-border bg-surface px-5 active:border-primary disabled:opacity-50"
+          <Button
+            label="Continue with Google"
+            variant="secondary"
+            {...buttonState("google", () => void continueWithGoogle())}
+            icon={
+              <Image
+                accessible={false}
+                accessibilityIgnoresInvertColors
+                source={googleLogo}
+                className="h-5 w-5 shrink-0"
+                resizeMode="contain"
+              />
             }
-          >
-            <Image
-              accessibilityIgnoresInvertColors
-              source={require("../../assets/google-logo.png")}
-              className="h-5 w-5"
-              resizeMode="contain"
-            />
-            <Text
-              className="text-base text-foreground"
-              style={{ fontFamily: "Inter_600SemiBold" }}
-            >
-              Continue with Google
-            </Text>
-          </Pressable>
+          />
           <View className="flex-row items-center gap-3">
             <View className="h-px flex-1 bg-border" />
-            <Text className="font-sans text-xs uppercase tracking-widest text-muted">
+            <Text className="shrink text-center font-sans text-xs uppercase tracking-widest text-muted">
               or with email
             </Text>
             <View className="h-px flex-1 bg-border" />
           </View>
-          <AuthField
+          <TextField
             autoCapitalize="none"
             autoComplete="email"
             editable={!pending}
             keyboardType="email-address"
+            label="Email"
             onChangeText={setEmail}
-            placeholder="Email"
             value={email}
           />
-          <AuthField
+          <TextField
             editable={!pending}
+            label="Password"
             onChangeText={setPassword}
-            placeholder="Password"
             secureTextEntry
             value={password}
           />
-          <PrimaryAction
-            busy={pending}
-            disabled={pending}
+          <Button
             label="Continue"
-            onPress={() => void submitPassword()}
+            {...buttonState("submit", () => void submitPassword())}
           />
         </>
       ) : null}
 
       {phase.name === "verify" ? (
         <>
-          <Text className="font-sans text-base text-muted">
+          <Text
+            accessibilityLiveRegion="polite"
+            className="font-sans text-base text-muted"
+          >
             {verificationPrompt(
               phase.plan.method,
               phase.plan.safeIdentifier,
               phase.delivery,
             )}
           </Text>
-          <AuthField
+          <TextField
             autoCapitalize="none"
             autoComplete={phase.plan.method === "backup_code" ? "off" : "one-time-code"}
             autoCorrect={false}
             editable={!pending}
             keyboardType={phase.plan.method === "backup_code" ? "default" : "number-pad"}
+            label="Code"
             onChangeText={setCode}
-            placeholder="Code"
             textContentType={phase.plan.method === "backup_code" ? "none" : "oneTimeCode"}
             value={code}
           />
-          <PrimaryAction
-            busy={pending}
-            disabled={pending || code.trim().length === 0}
+          <Button
             label="Continue"
-            onPress={() => void submitCode()}
+            {...buttonState("submit", () => void submitCode(), code.trim().length === 0)}
           />
           {phase.plan.sendsCode ? (
-            <Pressable
-              accessibilityRole="button"
-              disabled={pending}
-              onPress={() => {
+            <Button
+              label="Resend code"
+              variant="ghost"
+              {...buttonState("resend", () => {
                 setPending(true);
                 void presentSignIn(attemptRef.current, phase.plan.method).finally(() =>
                   setPending(false),
                 );
-              }}
-              className="min-h-12 items-center justify-center disabled:opacity-50"
-            >
-              <Text className="font-sans text-base text-primary">Resend code</Text>
-            </Pressable>
+              })}
+            />
           ) : null}
           {phase.plan.alternatives.map((alternative) => (
-            <Pressable
+            <Button
               key={alternative.method}
-              accessibilityRole="button"
-              disabled={pending}
-              onPress={() => {
+              label={`Use ${methodLabel(alternative.method)}`}
+              variant="ghost"
+              {...buttonState(alternative.method, () => {
                 setPending(true);
                 void presentSignIn(attemptRef.current, alternative.method).finally(() =>
                   setPending(false),
                 );
-              }}
-              className="min-h-12 items-center justify-center disabled:opacity-50"
-            >
-              <Text className="font-sans text-base text-primary">
-                Use {methodLabel(alternative.method)}
-              </Text>
-            </Pressable>
+              })}
+            />
           ))}
         </>
       ) : null}
 
       {phase.name === "new_password" ? (
         <>
-          <AuthField
+          <TextField
             autoComplete="new-password"
             editable={!pending}
+            label="New password"
             onChangeText={setNextPassword}
-            placeholder="New password"
             secureTextEntry
             textContentType="newPassword"
             value={nextPassword}
           />
-          <PrimaryAction
-            busy={pending}
-            disabled={pending || nextPassword.length === 0}
+          <Button
             label="Save password"
-            onPress={() => void submitNewPassword()}
+            {...buttonState(
+              "submit",
+              () => void submitNewPassword(),
+              nextPassword.length === 0,
+            )}
           />
         </>
       ) : null}
 
       {phase.name === "sign_up_code" ? (
         <>
-          <Text className="font-sans text-base text-muted">
+          <Text
+            accessibilityLiveRegion="polite"
+            className="font-sans text-base text-muted"
+          >
             {phase.delivery === "failed"
               ? "The code could not be sent."
               : phase.delivery === "sent"
@@ -585,29 +583,28 @@ export default function SignInScreen() {
                   ? "Sending a code to your phone."
                   : "Sending a code to your email."}
           </Text>
-          <AuthField
+          <TextField
             autoComplete="one-time-code"
             editable={!pending}
             keyboardType="number-pad"
+            label="Code"
             onChangeText={setCode}
-            placeholder="Code"
             textContentType="oneTimeCode"
             value={code}
           />
-          <PrimaryAction
-            busy={pending}
-            disabled={pending || code.trim().length === 0}
+          <Button
             label="Continue"
-            onPress={() => void submitSignUpCode()}
+            {...buttonState(
+              "submit",
+              () => void submitSignUpCode(),
+              code.trim().length === 0,
+            )}
           />
-          <Pressable
-            accessibilityRole="button"
-            disabled={pending}
-            onPress={() => void resendSignUpCode()}
-            className="min-h-12 items-center justify-center disabled:opacity-50"
-          >
-            <Text className="font-sans text-base text-primary">Resend code</Text>
-          </Pressable>
+          <Button
+            label="Resend code"
+            variant="ghost"
+            {...buttonState("resend", () => void resendSignUpCode())}
+          />
         </>
       ) : null}
 
@@ -618,7 +615,10 @@ export default function SignInScreen() {
               <Pressable
                 key={field}
                 accessibilityRole="checkbox"
-                accessibilityState={{ checked: details.legal_accepted }}
+                accessibilityState={{
+                  checked: details.legal_accepted,
+                  disabled: pending,
+                }}
                 disabled={pending}
                 onPress={() =>
                   setDetails((current) => ({
@@ -626,21 +626,25 @@ export default function SignInScreen() {
                     legal_accepted: !current.legal_accepted,
                   }))
                 }
-                className="min-h-12 flex-row items-center gap-3"
+                className="min-h-12 flex-row items-center gap-3 rounded-md p-2 active:bg-accent disabled:opacity-50"
               >
                 <View
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
                   className={
                     details.legal_accepted
-                      ? "h-6 w-6 rounded-md border border-primary bg-primary"
-                      : "h-6 w-6 rounded-md border border-border bg-surface"
+                      ? "h-6 w-6 shrink-0 items-center justify-center rounded-sm border border-primary bg-primary"
+                      : "h-6 w-6 shrink-0 rounded-sm border border-muted bg-surface"
                   }
-                />
-                <Text className="font-sans text-base text-foreground">
+                >
+                  {details.legal_accepted ? <Check color={onAction} size={16} /> : null}
+                </View>
+                <Text className="flex-1 font-sans text-base text-foreground">
                   I accept the account terms
                 </Text>
               </Pressable>
             ) : (
-              <AuthField
+              <TextField
                 key={field}
                 autoCapitalize={
                   field === "email_address" || field === "username" ? "none" : "words"
@@ -660,36 +664,31 @@ export default function SignInScreen() {
                       ? "phone-pad"
                       : "default"
                 }
+                label={collectLabel(field)}
                 onChangeText={(value) =>
                   setDetails((current) => ({ ...current, [field]: value }))
                 }
-                placeholder={collectLabel(field)}
                 secureTextEntry={field === "password"}
                 value={details[field]}
               />
             ),
           )}
-          <PrimaryAction
-            busy={pending}
-            disabled={pending || !detailsReady}
+          <Button
             label="Continue"
-            onPress={() => void submitDetails()}
+            {...buttonState("submit", () => void submitDetails(), !detailsReady)}
           />
         </>
       ) : null}
 
       {phase.name !== "credentials" ? (
-        <Pressable
-          accessibilityRole="button"
-          disabled={pending}
-          onPress={() => void startOver()}
-          className="min-h-12 items-center justify-center disabled:opacity-50"
-        >
-          <Text className="font-sans text-base text-muted">Start over</Text>
-        </Pressable>
+        <Button
+          label="Start over"
+          variant="ghost"
+          {...buttonState("reset", () => void startOver())}
+        />
       ) : null}
 
-      {message ? <Text className="font-sans text-sm text-danger">{message}</Text> : null}
+      {message ? <Banner title={message} tone="danger" /> : null}
       <View nativeID="clerk-captcha" />
     </SignInChrome>
   );
@@ -723,81 +722,6 @@ function SignInChrome({
     >
       {children}
     </BrandStage>
-  );
-}
-
-function AuthField({ onFocus, onBlur, ...props }: TextInputProps) {
-  const tight = useCompactAuth();
-  const light = useColorScheme() === "light";
-  const [focused, setFocused] = useState(false);
-
-  return (
-    <TextInput
-      {...props}
-      onBlur={(event) => {
-        setFocused(false);
-        onBlur?.(event);
-      }}
-      onFocus={(event) => {
-        setFocused(true);
-        onFocus?.(event);
-      }}
-      placeholderTextColor={light ? palette.light.muted : palette.muted}
-      selectionColor={palette.primary}
-      className={
-        focused
-          ? tight
-            ? "h-12 rounded-md border border-primary bg-background px-4 font-sans text-base text-foreground"
-            : "h-14 rounded-md border border-primary bg-background px-4 font-sans text-base text-foreground"
-          : tight
-            ? "h-12 rounded-md border border-border bg-surface px-4 font-sans text-base text-foreground"
-            : "h-14 rounded-md border border-border bg-surface px-4 font-sans text-base text-foreground"
-      }
-    />
-  );
-}
-
-function PrimaryAction({
-  label,
-  onPress,
-  disabled = false,
-  busy = false,
-}: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  busy?: boolean;
-}) {
-  const tight = useCompactAuth();
-
-  return (
-    <Pressable
-      accessibilityLabel={label}
-      accessibilityRole="button"
-      accessibilityState={{ disabled, busy }}
-      disabled={disabled}
-      onPress={onPress}
-      className={
-        tight
-          ? "h-12 flex-row items-center justify-center gap-2 rounded-md bg-primary px-5 active:bg-primary-hover disabled:opacity-50"
-          : "h-14 flex-row items-center justify-center gap-2 rounded-md bg-primary px-5 active:bg-primary-hover disabled:opacity-50"
-      }
-      style={{
-        shadowColor: palette.primary,
-        shadowOpacity: disabled ? 0 : 0.45,
-        shadowRadius: 18,
-        shadowOffset: { width: 0, height: 8 },
-        elevation: disabled ? 0 : 8,
-      }}
-    >
-      {busy ? <ActivityIndicator color={palette.primaryForeground} size="small" /> : null}
-      <Text
-        className="text-base text-primary-foreground"
-        style={{ fontFamily: "Inter_600SemiBold" }}
-      >
-        {label}
-      </Text>
-    </Pressable>
   );
 }
 

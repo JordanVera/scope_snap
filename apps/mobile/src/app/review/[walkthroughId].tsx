@@ -1,13 +1,20 @@
-import { Screen } from "@scopesnap/ui-native";
-import { useLocalSearchParams } from "expo-router";
+import { Banner, EmptyState, LoadingState, Screen } from "@scopesnap/ui-native";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState, type ComponentType } from "react";
-import { Text } from "react-native";
 import { isExpoGo } from "@/capture/runtime";
 
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
+function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.replace("/(tabs)/capture");
+}
+
 function ReviewLoader({ walkthroughId }: { walkthroughId: string }) {
-  const [Review, setReview] = useState<ComponentType<{ walkthroughId: string }> | null>(null);
+  const [Review, setReview] = useState<ComponentType<{
+    walkthroughId: string;
+    onBack: () => void;
+  }> | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -30,45 +37,52 @@ function ReviewLoader({ walkthroughId }: { walkthroughId: string }) {
 
   if (failed || !Review) {
     return (
-      <Screen title="Review">
-        <Text className="font-sans text-base text-muted">
-          {failed ? "This install cannot open the saved walkthrough." : "Opening the review…"}
-        </Text>
+      <Screen title="Review" eyebrow="Walkthrough" onBack={goBack} safeBottom scroll>
+        {failed ? (
+          <Banner title="This install cannot open saved walkthroughs" tone="danger" />
+        ) : (
+          <LoadingState label="Opening saved walkthrough" />
+        )}
       </Screen>
     );
   }
 
-  return <Review walkthroughId={walkthroughId} />;
+  return <Review walkthroughId={walkthroughId} onBack={goBack} />;
 }
 
 export default function ReviewRoute() {
-  const { walkthroughId } = useLocalSearchParams<{ walkthroughId: string }>();
+  const { walkthroughId } = useLocalSearchParams<{ walkthroughId?: string | string[] }>();
 
   if (isExpoGo()) {
     return (
-      <Screen title="Review">
-        <Text className="font-sans text-base text-muted">
-          Saved walkthroughs need a development build. Expo Go cannot open them.
-        </Text>
+      <Screen title="Review" onBack={goBack} safeBottom scroll>
+        <EmptyState
+          title="Development build required"
+          detail="Expo Go cannot open saved walkthroughs. Use a ScopeSnap development build."
+        />
       </Screen>
     );
   }
 
   if (!publishableKey) {
     return (
-      <Screen title="Review">
-        <Text className="font-sans text-base text-muted">
-          Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before opening a
-          walkthrough.
-        </Text>
+      <Screen title="Review" onBack={goBack} safeBottom scroll>
+        <Banner
+          title="Sign-in is not configured"
+          detail="This install needs a Clerk publishable key to open company walkthroughs."
+          tone="warning"
+        />
       </Screen>
     );
   }
 
-  if (!walkthroughId) {
+  if (typeof walkthroughId !== "string" || !walkthroughId) {
     return (
-      <Screen title="Review">
-        <Text className="font-sans text-base text-muted">This walkthrough is not on this phone.</Text>
+      <Screen title="Review" onBack={goBack} safeBottom scroll>
+        <EmptyState
+          title="No walkthrough selected"
+          detail="Open a saved walkthrough from Capture."
+        />
       </Screen>
     );
   }

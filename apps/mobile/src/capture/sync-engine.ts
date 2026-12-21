@@ -7,7 +7,7 @@ import { createId } from "@scopesnap/domain";
 import { isMeasurementUnit } from "./decisions";
 import { captureFile } from "./files";
 import { getDatabase } from "./database";
-import { countOutbox, readActiveOrganizationId, saveSession } from "./repository";
+import { countOutbox, saveSession } from "./repository";
 import {
   maxSyncAttempts,
   nextAttemptDelayMs,
@@ -601,6 +601,8 @@ async function processRow(
 export async function runSync(input: {
   client: Client;
   getToken: () => Promise<string | null>;
+  clerkOrganizationId: string;
+  isCurrentCompany: () => boolean;
   manual: boolean;
 }): Promise<string> {
   if (running) {
@@ -619,17 +621,16 @@ export async function runSync(input: {
     }
 
     const workspace = await input.client.workspace.current.query();
-    const session = getDatabase().getFirstSync<{ clerk_organization_id: string }>(
-      "SELECT clerk_organization_id FROM session_cache WHERE id = 1",
-    );
+    if (!input.isCurrentCompany()) return "Company changed. Files stay on this phone.";
     saveSession({
       organizationId: workspace.organizationId,
-      clerkOrganizationId: session?.clerk_organization_id ?? workspace.organizationId,
+      clerkOrganizationId: input.clerkOrganizationId,
       role: workspace.role,
     });
 
     const seen = new Set<string>();
     for (let step = 0; step < 100; step += 1) {
+      if (!input.isCurrentCompany()) return "Company changed. Files stay on this phone.";
       const ready = selectReadyOperations(
         candidates(workspace.organizationId),
         workspace.organizationId,
@@ -667,7 +668,7 @@ export async function runSync(input: {
       }
     }
 
-    const counts = countOutbox(readActiveOrganizationId() ?? workspace.organizationId);
+    const counts = countOutbox(workspace.organizationId);
     if (counts.attention > 0) {
       return `${counts.attention} items need attention. Files stay on this phone.`;
     }

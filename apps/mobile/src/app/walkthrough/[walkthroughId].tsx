@@ -1,14 +1,21 @@
-import { Screen } from "@scopesnap/ui-native";
+import { useAuth } from "@clerk/expo";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState, type ComponentType } from "react";
-import { Text } from "react-native";
+import { RecorderGuard } from "@/capture/recorder-presenter";
 import { isExpoGo } from "@/capture/runtime";
 
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
-function RecorderLoader({ walkthroughId }: { walkthroughId: string }) {
+function RecorderLoader({
+  walkthroughId,
+  orgId,
+}: {
+  walkthroughId: string;
+  orgId: string;
+}) {
   const [RecorderScreen, setRecorderScreen] = useState<ComponentType<{
     walkthroughId: string;
+    orgId: string;
   }> | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -32,50 +39,46 @@ function RecorderLoader({ walkthroughId }: { walkthroughId: string }) {
 
   if (failed || !RecorderScreen) {
     return (
-      <Screen title="Capture">
-        <Text className="font-sans text-base text-muted">
-          {failed
-            ? "Camera preview is not active. This install cannot load the camera."
-            : "Opening the camera…"}
-        </Text>
-      </Screen>
+      <RecorderGuard
+        busy={!failed}
+        message={failed ? "This install couldn’t load capture." : "Opening capture…"}
+      />
     );
   }
 
-  return <RecorderScreen walkthroughId={walkthroughId} />;
+  return <RecorderScreen walkthroughId={walkthroughId} orgId={orgId} />;
 }
 
 export default function WalkthroughRoute() {
   const { walkthroughId } = useLocalSearchParams<{ walkthroughId: string }>();
+  const { isLoaded, orgId } = useAuth();
 
   if (isExpoGo()) {
     return (
-      <Screen title="Capture">
-        <Text className="font-sans text-base text-muted">
-          Camera preview is not active. Expo Go cannot load the camera.
-        </Text>
-      </Screen>
+      <RecorderGuard message="ScopeSnap capture needs a development build. It isn’t available in Expo Go." />
     );
   }
 
   if (!publishableKey) {
     return (
-      <Screen title="Capture">
-        <Text className="font-sans text-base text-muted">
-          Clerk is not configured. Set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY before recording a
-          walkthrough.
-        </Text>
-      </Screen>
+      <RecorderGuard message="Sign-in isn’t configured for this install. Contact the person who set up this build." />
     );
   }
 
   if (!walkthroughId) {
-    return (
-      <Screen title="Capture">
-        <Text className="font-sans text-base text-muted">This walkthrough is not on this phone.</Text>
-      </Screen>
-    );
+    return <RecorderGuard message="This walkthrough is not on this phone." />;
   }
 
-  return <RecorderLoader walkthroughId={walkthroughId} />;
+  if (!isLoaded) return <RecorderGuard busy message="Checking company access…" />;
+  if (!orgId)
+    return (
+      <RecorderGuard message="Select the company that owns this walkthrough before recording." />
+    );
+  return (
+    <RecorderLoader
+      key={`${orgId}:${walkthroughId}`}
+      walkthroughId={walkthroughId}
+      orgId={orgId}
+    />
+  );
 }
