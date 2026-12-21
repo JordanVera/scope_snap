@@ -12,6 +12,16 @@ const labels = {
   checks: "Ready for review",
 } satisfies Record<Stage["stage"], string>;
 
+const captions = {
+  transcribe: "Turning what was said into text.",
+  rooms: "Spotting the rooms and areas in your evidence.",
+  observe: "Picking out the work that needs doing.",
+  scope: "Grouping that work into a scope.",
+  clarify: "Drafting questions about anything unclear.",
+  gaps: "Checking for anything missing.",
+  checks: "Running the final checks.",
+} satisfies Record<Stage["stage"], string>;
+
 type Progress = {
   remaining: number;
   phase: PipelinePhase;
@@ -66,6 +76,9 @@ export function pipelineSteps({
       ...(!uploading && phase === "not_started"
         ? { detail: "Waiting for the server to start processing." }
         : {}),
+      ...(!uploading && phase === "preparing_media"
+        ? { detail: "Making thumbnails, audio and frames." }
+        : {}),
     },
   ];
   for (const name of order) {
@@ -83,10 +96,41 @@ export function pipelineSteps({
         state = "done";
       }
     }
-    steps.push({ id: name, label: labels[name], state });
+    steps.push({
+      id: name,
+      label: labels[name],
+      state,
+      ...(state === "active" ? { detail: captions[name] } : {}),
+    });
     if (!uploading && name === "rooms" && phase === "awaiting_rooms") {
       steps.push({ id: "confirm", label: "Confirm rooms", state: "waiting" });
     }
   }
   return steps;
+}
+
+export type VisibleStep = {
+  step: RailStep;
+  index: number;
+  total: number;
+  completed: number;
+};
+
+/** The one step the full-screen loader shows: failed, then active, then waiting. */
+export function visibleStep(steps: readonly RailStep[]): VisibleStep | null {
+  let index = steps.findIndex((step) => step.state === "failed");
+  if (index < 0) index = steps.findIndex((step) => step.state === "active");
+  if (index < 0) index = steps.findIndex((step) => step.state === "waiting");
+  if (index < 0) {
+    const lastDone = steps.map((step) => step.state).lastIndexOf("done");
+    index = lastDone < 0 ? 0 : lastDone;
+  }
+  const step = steps[index];
+  if (!step) return null;
+  return {
+    step,
+    index,
+    total: steps.length,
+    completed: steps.filter((item) => item.state === "done").length,
+  };
 }

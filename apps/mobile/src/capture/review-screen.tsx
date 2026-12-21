@@ -27,6 +27,7 @@ import {
   readActiveOrganizationId,
   recoverInterruptedWalkthroughs,
   visitUploadsRemaining,
+  walkthroughHasMedia,
   walkthroughSyncStatus,
   type TimelineRow,
   type WalkthroughView,
@@ -35,10 +36,11 @@ import {
   processingNotConfiguredMessage,
   storageNotConfiguredMessage,
 } from "./sync-engine";
-import { useEvidence } from "./use-evidence";
-import { PipelineStatus } from "./pipeline-status";
+import { PipelineLoaderModal, PipelineStatus } from "./pipeline-status";
 import { RoomConfirmation } from "./room-confirmation";
 import { ScopeApprovalList } from "./scope-approval";
+import { useEvidence } from "./use-evidence";
+import { usePipelineProgress } from "./use-pipeline-progress";
 
 const labels: Record<TimelineRow["kind"], string> = {
   video: "Video",
@@ -219,6 +221,54 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
     return () => subscription.remove();
   }, [refreshLocal, reload]);
 
+  const projectId = local.kind === "ready" ? local.walkthrough.projectId : null;
+  useEffect(() => {
+    if (!projectId || connection !== "available" || !isCurrentCompany()) return;
+    let live = true;
+    void import("./hydrate-gallery")
+      .then(({ hydrateProjectEvidence }) => hydrateProjectEvidence(client, projectId))
+      .then((nextId) => {
+        if (!live) return;
+        if (
+          nextId &&
+          nextId !== walkthroughId &&
+          !walkthroughHasMedia(walkthroughId) &&
+          walkthroughHasMedia(nextId)
+        ) {
+          router.replace(`/review/${nextId}`);
+          return;
+        }
+        refreshLocal();
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [client, connection, isCurrentCompany, projectId, refreshLocal, walkthroughId]);
+
+  const readyReview = local.kind === "ready" ? local : null;
+  const configurationError =
+    readyReview?.rows.find(
+      ({ syncError }) =>
+        syncError === storageNotConfiguredMessage ||
+        syncError === processingNotConfiguredMessage,
+    )?.syncError ?? null;
+  const pipeline = usePipelineProgress({
+    client,
+    walkthroughId,
+    pollKey,
+    enabled: readyReview
+      ? evidence.saving || readyReview.walkthrough.status !== "recording"
+      : false,
+    onPhase,
+    remaining: readyReview?.remaining ?? 0,
+    saving: evidence.saving,
+    online: connection === "available",
+    syncing: evidence.syncing,
+    submitted,
+    configurationError,
+  });
+
   if (local.kind !== "ready") {
     return (
       <Screen title="Review" eyebrow="Walkthrough" onBack={onBack} safeBottom scroll>
@@ -267,12 +317,6 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
     section === "evidence" &&
     canAdd &&
     (selected || (unsynced && (recording || !evidence.syncing)));
-  const configurationError =
-    rows.find(
-      ({ syncError }) =>
-        syncError === storageNotConfiguredMessage ||
-        syncError === processingNotConfiguredMessage,
-    )?.syncError ?? null;
   const showProgress = evidence.saving || !recording;
   const waitingForRooms = phase === "awaiting_rooms" && !remaining && !evidence.saving;
   const returnToCamera = () => {
@@ -318,191 +362,187 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
   };
 
   return (
-    <Screen
-      key={evidence.saving ? "saving" : "review"}
-      title={walkthrough.projectName}
-      subtitle={[walkthrough.customerName, walkthrough.propertyName]
-        .filter(Boolean)
-        .join(" · ")}
-      eyebrow="Walkthrough review"
-      onBack={evidence.saving ? undefined : onBack}
-      safeBottom
-      scroll
-      footer={
-        <>
-          {actionError ? <Banner title={actionError} tone="danger" /> : null}
-          {submit || evidence.saving ? (
-            <Button
-              label={evidence.saving ? "Saving evidence" : "Submit evidence"}
-              busy={evidence.saving}
-              disabled={evidence.picking}
-              onPress={evidence.submit}
-            />
-          ) : !selected ? (
-            <Button
-              label={recording ? "End walkthrough" : "Leave review"}
-              variant="secondary"
-              disabled={evidence.picking}
-              onPress={finishOrLeave}
-            />
-          ) : (
-            <Button
-              label="Return to selected files"
-              onPress={() => setSection("evidence")}
-            />
-          )}
-          {recording && walkthrough.canRecord && !selected && !evidence.saving ? (
-            <Button label="Open camera" variant="ghost" onPress={returnToCamera} />
-          ) : null}
-        </>
-      }
-    >
-      <View className="flex-row flex-wrap gap-2">
-        <Chip label={recording ? "Walkthrough open" : "Walkthrough ended"} />
-        {connection === "offline" ? <Chip label="Offline" tone="offline" /> : null}
-      </View>
-      {walkthrough.interrupted ? (
-        <Banner
-          title="Recording interrupted"
-          tone="warning"
-          detail="The OS stopped the recording. Evidence saved before the interruption is still listed here."
-        />
-      ) : null}
-      {showProgress ? (
-        <View className="gap-3">
-          <PipelineStatus
-            key={pollKey}
-            client={client}
-            walkthroughId={walkthroughId}
-            pollKey={pollKey}
-            onPhase={onPhase}
-            showingScope={section === "scope"}
-            remaining={remaining}
-            saving={evidence.saving}
-            online={connection === "available"}
-            syncing={evidence.syncing}
-            configurationError={configurationError}
-          />
-          {needsSync &&
-          !evidence.syncing &&
-          !configurationError &&
-          evidence.message &&
-          !selected &&
-          connection === "available" ? (
-            <Banner title={evidence.message} tone="warning" />
-          ) : null}
-          {waitingForRooms && connection === "available" ? (
-            <RoomConfirmation
-              client={client}
-              walkthroughId={walkthroughId}
-              isCurrentCompany={isCurrentCompany}
-              onConfirmed={roomsConfirmed}
-            />
-          ) : null}
-        </View>
-      ) : null}
-      <Segmented
-        value={section}
-        onChange={(next) => {
-          setActiveMedia(null);
-          setSection(next);
-        }}
-        options={[
-          { value: "evidence", label: `Evidence (${rows.length})` },
-          { value: "scope", label: "Scope" },
-        ]}
-      />
-      {section === "evidence" ? (
-        <>
-          {evidence.error ? <Banner title={evidence.error} tone="warning" /> : null}
-          {canAdd && !evidence.saving ? (
-            <Card>
-              <SectionHeader
-                title={
-                  selected
-                    ? `${evidence.files.length} selected`
-                    : "Add walkthrough evidence"
-                }
-                detail="JPEG photos up to 30 MiB and MP4 videos up to 1 GiB each. Submit to save on this phone and sync."
+    <>
+      <PipelineLoaderModal progress={pipeline} />
+      <Screen
+        key={evidence.saving ? "saving" : "review"}
+        title={walkthrough.projectName}
+        subtitle={[walkthrough.customerName, walkthrough.propertyName]
+          .filter(Boolean)
+          .join(" · ")}
+        eyebrow="Walkthrough review"
+        onBack={evidence.saving ? undefined : onBack}
+        safeBottom
+        scroll
+        footer={
+          <>
+            {actionError ? <Banner title={actionError} tone="danger" /> : null}
+            {submit || evidence.saving ? (
+              <Button
+                label={evidence.saving ? "Saving evidence" : "Submit evidence"}
+                busy={evidence.saving}
+                disabled={evidence.picking}
+                onPress={evidence.submit}
               />
-              {evidence.files.map((file, index) => (
-                <ListRow
-                  key={file.uri}
+            ) : !selected ? (
+              <Button
+                label={recording ? "End walkthrough" : "Leave review"}
+                variant="secondary"
+                disabled={evidence.picking}
+                onPress={finishOrLeave}
+              />
+            ) : (
+              <Button
+                label="Return to selected files"
+                onPress={() => setSection("evidence")}
+              />
+            )}
+            {recording && walkthrough.canRecord && !selected && !evidence.saving ? (
+              <Button label="Open camera" variant="ghost" onPress={returnToCamera} />
+            ) : null}
+          </>
+        }
+      >
+        <View className="flex-row flex-wrap gap-2">
+          <Chip label={recording ? "Walkthrough open" : "Walkthrough ended"} />
+          {connection === "offline" ? <Chip label="Offline" tone="offline" /> : null}
+        </View>
+        {walkthrough.interrupted ? (
+          <Banner
+            title="Recording interrupted"
+            tone="warning"
+            detail="The OS stopped the recording. Evidence saved before the interruption is still listed here."
+          />
+        ) : null}
+        {showProgress ? (
+          <View className="gap-3">
+            <PipelineStatus
+              progress={pipeline}
+              showingScope={section === "scope"}
+              remaining={remaining}
+              configurationError={configurationError}
+            />
+            {needsSync &&
+            !evidence.syncing &&
+            !configurationError &&
+            evidence.message &&
+            !selected &&
+            connection === "available" ? (
+              <Banner title={evidence.message} tone="warning" />
+            ) : null}
+            {waitingForRooms && connection === "available" ? (
+              <RoomConfirmation
+                client={client}
+                walkthroughId={walkthroughId}
+                isCurrentCompany={isCurrentCompany}
+                onConfirmed={roomsConfirmed}
+              />
+            ) : null}
+          </View>
+        ) : null}
+        <Segmented
+          value={section}
+          onChange={(next) => {
+            setActiveMedia(null);
+            setSection(next);
+          }}
+          options={[
+            { value: "evidence", label: `Evidence (${rows.length})` },
+            { value: "scope", label: "Scope" },
+          ]}
+        />
+        {section === "evidence" ? (
+          <>
+            {evidence.error ? <Banner title={evidence.error} tone="warning" /> : null}
+            {canAdd && !evidence.saving ? (
+              <Card>
+                <SectionHeader
                   title={
-                    file.kind === "photo" ? `Photo ${index + 1}` : `Video ${index + 1}`
+                    selected
+                      ? `${evidence.files.length} selected`
+                      : "Add walkthrough evidence"
                   }
-                  detail={`${(file.size / 1024 ** 2).toFixed(1)} MiB`}
-                  trailing={
-                    <Button
-                      label="Remove"
-                      variant="ghost"
-                      disabled={evidence.picking}
-                      onPress={() => evidence.remove(index)}
-                    />
+                  detail="JPEG photos up to 30 MiB and MP4 videos up to 1 GiB each. Submit to save on this phone and sync."
+                />
+                {evidence.files.map((file, index) => (
+                  <ListRow
+                    key={file.uri}
+                    title={
+                      file.kind === "photo" ? `Photo ${index + 1}` : `Video ${index + 1}`
+                    }
+                    detail={`${(file.size / 1024 ** 2).toFixed(1)} MiB`}
+                    trailing={
+                      <Button
+                        label="Remove"
+                        variant="ghost"
+                        disabled={evidence.picking}
+                        onPress={() => evidence.remove(index)}
+                      />
+                    }
+                  />
+                ))}
+                <Button
+                  label={selected ? "Add more files" : "Add photos and videos"}
+                  variant={submit ? "secondary" : "primary"}
+                  busy={evidence.picking}
+                  onPress={evidence.add}
+                />
+              </Card>
+            ) : null}
+            {rows.length ? <SectionHeader title="Saved on this phone" /> : null}
+            {!rows.length && !canAdd && !evidence.saving ? (
+              <EmptyState
+                title="No evidence saved yet"
+                detail="Photos, recordings, notes, and measurements appear here after they are saved."
+              />
+            ) : (
+              rows.map((row) => (
+                <ReviewTimelineRow
+                  key={row.id}
+                  walkthroughId={walkthroughId}
+                  row={row}
+                  open={activeMedia === row.id}
+                  onToggle={() =>
+                    setActiveMedia((current) => (current === row.id ? null : row.id))
                   }
                 />
-              ))}
-              <Button
-                label={selected ? "Add more files" : "Add photos and videos"}
-                variant={submit ? "secondary" : "primary"}
-                busy={evidence.picking}
-                onPress={evidence.add}
-              />
-            </Card>
-          ) : null}
-          {rows.length ? <SectionHeader title="Saved on this phone" /> : null}
-          {!rows.length && !canAdd && !evidence.saving ? (
-            <EmptyState
-              title="No evidence saved yet"
-              detail="Photos, recordings, notes, and measurements appear here after they are saved."
+              ))
+            )}
+          </>
+        ) : null}
+        {section === "scope" && !evidence.saving ? (
+          <View className="gap-3">
+            <SectionHeader
+              title={phase === "ready_for_review" ? "Ready for review" : "Scope review"}
+              detail="Suggestions need approval before they enter the draft estimate."
             />
-          ) : (
-            rows.map((row) => (
-              <ReviewTimelineRow
-                key={row.id}
+            {connection === "checking" ? (
+              <LoadingState label="Checking connection for scope review" />
+            ) : connection === "offline" ? (
+              <Banner
+                title="Offline"
+                tone="offline"
+                detail="Local capture is available in Evidence. Reconnect to load scope suggestions and check pricing."
+              />
+            ) : !recording &&
+              !remaining &&
+              (phase === "ready_for_review" || phase === "failed") ? (
+              <ScopeApprovalList
+                key={generation}
+                client={client}
                 walkthroughId={walkthroughId}
-                row={row}
-                open={activeMedia === row.id}
-                onToggle={() =>
-                  setActiveMedia((current) => (current === row.id ? null : row.id))
-                }
+                projectId={walkthrough.projectId}
+                syncStatus={syncStatus}
+                isCurrentCompany={isCurrentCompany}
+                onRefresh={reload}
               />
-            ))
-          )}
-        </>
-      ) : null}
-      {section === "scope" && !evidence.saving ? (
-        <View className="gap-3">
-          <SectionHeader
-            title={phase === "ready_for_review" ? "Ready for review" : "Scope review"}
-            detail="Suggestions need approval before they enter the draft estimate."
-          />
-          {connection === "checking" ? (
-            <LoadingState label="Checking connection for scope review" />
-          ) : connection === "offline" ? (
-            <Banner
-              title="Offline"
-              tone="offline"
-              detail="Local capture is available in Evidence. Reconnect to load scope suggestions and check pricing."
-            />
-          ) : !recording &&
-            !remaining &&
-            (phase === "ready_for_review" || phase === "failed") ? (
-            <ScopeApprovalList
-              key={generation}
-              client={client}
-              walkthroughId={walkthroughId}
-              projectId={walkthrough.projectId}
-              syncStatus={syncStatus}
-              isCurrentCompany={isCurrentCompany}
-              onRefresh={reload}
-            />
-          ) : recording ? (
-            <Banner title="Finish the walkthrough to start scope review." />
-          ) : null}
-        </View>
-      ) : null}
-    </Screen>
+            ) : recording ? (
+              <Banner title="Finish the walkthrough to start scope review." />
+            ) : null}
+          </View>
+        ) : null}
+      </Screen>
+    </>
   );
 }
 

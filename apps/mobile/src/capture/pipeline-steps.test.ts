@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { pipelineSteps } from "./pipeline-steps";
+import { pipelineSteps, visibleStep } from "./pipeline-steps";
 
 it("puts phone uploads ahead of even a completed server run", () => {
   const steps = pipelineSteps({ remaining: 3, phase: "ready_for_review", stages: [] });
@@ -72,4 +72,53 @@ it("does not show server progress when waiting for sync", () => {
   });
   expect(steps[0]?.state).toBe("waiting");
   expect(steps[1]?.state).toBe("upcoming");
+});
+
+it("shows one step at a time, with uploads ahead of server stages", () => {
+  const uploading = visibleStep(
+    pipelineSteps({ remaining: 2, phase: "ready_for_review", stages: [] }),
+  );
+  expect(uploading).toMatchObject({
+    index: 0,
+    completed: 0,
+    step: { label: "Uploading" },
+  });
+
+  const drafting = visibleStep(
+    pipelineSteps({
+      remaining: 0,
+      phase: "drafting_scope",
+      stages: [
+        { stage: "transcribe", status: "succeeded" },
+        { stage: "rooms", status: "succeeded" },
+        { stage: "observe", status: "pending" },
+      ],
+    }),
+  );
+  expect(drafting).toMatchObject({
+    index: 4,
+    total: 9,
+    completed: 4,
+    step: { label: "Identifying work", state: "active" },
+  });
+});
+
+it("keeps a failed step in view and falls back to the last finished step", () => {
+  const failed = visibleStep(
+    pipelineSteps({
+      remaining: 0,
+      phase: "failed",
+      stages: [
+        { stage: "transcribe", status: "succeeded" },
+        { stage: "rooms", status: "failed" },
+      ],
+    }),
+  );
+  expect(failed?.step).toMatchObject({ label: "Finding rooms", state: "failed" });
+
+  const finished = visibleStep(
+    pipelineSteps({ remaining: 0, phase: "ready_for_review", stages: [] }),
+  );
+  expect(finished?.step.label).toBe("Ready for review");
+  expect(visibleStep([])).toBeNull();
 });

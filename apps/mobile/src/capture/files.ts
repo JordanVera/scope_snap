@@ -66,3 +66,35 @@ export function deleteCommittedFile(relativePath: string): void {
     file.delete();
   }
 }
+
+/** Download a gallery file into the walkthrough folder so Evidence can play it offline. */
+export async function downloadCaptureFile(
+  walkthroughId: string,
+  itemId: string,
+  url: string,
+  extension: string,
+): Promise<string> {
+  const filename = `${itemId}.${extension}`;
+  const relativePath = `walkthroughs/${walkthroughId}/${filename}`;
+  if (!isDocumentRelativePath(relativePath)) {
+    throw new Error(savedMessage);
+  }
+  const directory = new Directory(Paths.document, "walkthroughs", walkthroughId);
+  const destination = new File(directory, filename);
+  if (destination.exists && destination.size > 0) {
+    return relativePath;
+  }
+  try {
+    directory.create({ intermediates: true, idempotent: true });
+    await File.downloadFileAsync(url, destination);
+  } catch {
+    if (destination.exists) {
+      destination.delete();
+    }
+    throw new Error(savedMessage);
+  }
+  if (!destination.exists || destination.size < 1) {
+    throw new Error(savedMessage);
+  }
+  return relativePath;
+}

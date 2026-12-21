@@ -522,6 +522,225 @@ function insertWalkthrough(
   return id;
 }
 
+function mediaCount(db: SQLiteDatabase, walkthroughId: string): number {
+  const segments = db.getFirstSync<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM segments WHERE walkthrough_id = ?",
+    [walkthroughId],
+  );
+  const photos = db.getFirstSync<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM entries WHERE walkthrough_id = ? AND type = 'photo'",
+    [walkthroughId],
+  );
+  return (segments?.count ?? 0) + (photos?.count ?? 0);
+}
+
+export function walkthroughHasMedia(walkthroughId: string): boolean {
+  return mediaCount(getDatabase(), walkthroughId) > 0;
+}
+
+/** Prefer a visit that already has evidence, then an open recording, then the latest review. */
+export function walkthroughForProject(projectId: string): string | null {
+  const db = getDatabase();
+  const session = readSession(db);
+  if (!session) {
+    return null;
+  }
+  const rows = db.getAllSync<{ id: string; status: string; started_at: string }>(
+    `SELECT id, status, started_at FROM walkthroughs
+     WHERE project_id = ? AND organization_id = ?
+     ORDER BY started_at DESC`,
+    [projectId, session.organization_id],
+  );
+  const recordingWithMedia = rows.find(
+    (row) => row.status === "recording" && mediaCount(db, row.id) > 0,
+  );
+  if (recordingWithMedia) {
+    return recordingWithMedia.id;
+  }
+  const withMedia = rows.find((row) => mediaCount(db, row.id) > 0);
+  if (withMedia) {
+    return withMedia.id;
+  }
+  const recording = rows.find((row) => row.status === "recording");
+  return recording?.id ?? rows[0]?.id ?? null;
+}
+
+function rememberSynced(
+  db: SQLiteDatabase,
+  input: {
+    organizationId: string;
+    entityId: string;
+    operationType: string;
+    payload: Record<string, unknown>;
+  },
+): void {
+  const idempotencyKey = `${input.operationType}:${input.entityId}`;
+  const existing = db.getFirstSync<{ id: string }>(
+    "SELECT id FROM outbox WHERE idempotency_key = ?",
+    [idempotencyKey],
+  );
+  if (existing) {
+    return;
+  }
+  db.runSync(
+    `INSERT INTO outbox (
+      id, organization_id, entity_id, operation_type, payload, dependency_ids,
+      idempotency_key, created_at, attempt_count, status, last_error, next_attempt_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'synchronized', NULL, NULL)`,
+    [
+      createId(),
+      input.organizationId,
+      input.entityId,
+      input.operationType,
+      JSON.stringify(input.payload),
+      JSON.stringify([]),
+      idempotencyKey,
+      now(),
+    ],
+  );
+}
+
+export function rememberServerWalkthrough(input: {
+  id: string;
+  projectId: string;
+  status: "recording" | "review";
+  startedAt: string;
+  endedAt: string | null;
+  interrupted: boolean;
+  uploadsMarked: boolean;
+}): void {
+  const db = getDatabase();
+  const session = readSession(db);
+  if (!session) {
+    throw new Error("This project is not on this phone.");
+  }
+  const project = db.getFirstSync<ProjectRow>(
+    `SELECT project_id, organization_id, name, customer_name, property_name, role
+     FROM project_cache WHERE project_id = ? AND organization_id = ?`,
+    [input.projectId, session.organization_id],
+  );
+  if (!project) {
+    throw new Error("This project is not on this phone.");
+  }
+  const existing = db.getFirstSync<{ id: string; status: string }>(
+    "SELECT id, status FROM walkthroughs WHERE id = ?",
+    [input.id],
+  );
+  if (!existing) {
+    db.runSync(
+      `INSERT INTO walkthroughs (
+        id, organization_id, project_id, project_name, customer_name, property_name,
+        status, started_at, ended_at, left_at, interrupted, active_area_id, active_area_name,
+        uploads_marked
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, ?)`,
+      [
+        input.id,
+        session.organization_id,
+        project.project_id,
+        project.name,
+        project.customer_name,
+        project.property_name,
+        input.status,
+        input.startedAt,
+        input.endedAt,
+        input.interrupted ? 1 : 0,
+        input.uploadsMarked ? 1 : 0,
+      ],
+    );
+  } else if (existing.status !== "recording") {
+    db.runSync(
+      `UPDATE walkthroughs
+       SET status = ?, ended_at = COALESCE(ended_at, ?), interrupted = ?, uploads_marked = ?
+       WHERE id = ?`,
+      [
+        input.status,
+        input.endedAt,
+        input.interrupted ? 1 : 0,
+        input.uploadsMarked ? 1 : 0,
+        input.id,
+      ],
+    );
+  }
+  rememberSynced(db, {
+    organizationId: session.organization_id,
+    entityId: input.id,
+    operationType: "walkthrough.start",
+    payload: { projectId: input.projectId, status: input.status },
+  });
+}
+
+export function rememberServerSegment(input: {
+  id: string;
+  walkthroughId: string;
+  kind: "video" | "voice";
+  relativePath: string;
+  durationMs: number | null;
+  startedAt: string;
+}): void {
+  const db = getDatabase();
+  const walkthrough = requireWalkthrough(db, input.walkthroughId);
+  const existing = db.getFirstSync<{ id: string }>(
+    "SELECT id FROM segments WHERE id = ?",
+    [input.id],
+  );
+  if (!existing) {
+    db.runSync(
+      `INSERT INTO segments (
+        id, walkthrough_id, kind, relative_path, duration_ms, started_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.id,
+        input.walkthroughId,
+        input.kind,
+        input.relativePath,
+        input.durationMs,
+        input.startedAt,
+        input.startedAt,
+      ],
+    );
+  }
+  rememberSynced(db, {
+    organizationId: walkthrough.organization_id,
+    entityId: input.id,
+    operationType: input.kind === "video" ? "segment.video" : "segment.voice",
+    payload: {
+      walkthroughId: input.walkthroughId,
+      kind: input.kind,
+      relativePath: input.relativePath,
+      durationMs: input.durationMs,
+    },
+  });
+}
+
+export function rememberServerPhoto(input: {
+  id: string;
+  walkthroughId: string;
+  relativePath: string;
+  createdAt: string;
+}): void {
+  const db = getDatabase();
+  const walkthrough = requireWalkthrough(db, input.walkthroughId);
+  const existing = db.getFirstSync<{ id: string }>(
+    "SELECT id FROM entries WHERE id = ?",
+    [input.id],
+  );
+  if (!existing) {
+    db.runSync(
+      `INSERT INTO entries (
+        id, walkthrough_id, type, segment_id, offset_ms, area_id, text, measurement, unit,
+        relative_path, created_at, version
+      ) VALUES (?, ?, 'photo', NULL, NULL, NULL, NULL, NULL, NULL, ?, ?, 1)`,
+      [input.id, input.walkthroughId, input.relativePath, input.createdAt],
+    );
+  }
+  rememberSynced(db, {
+    organizationId: walkthrough.organization_id,
+    entityId: input.id,
+    operationType: "entry.photo",
+    payload: { walkthroughId: input.walkthroughId, type: "photo" },
+  });
+}
+
 export function startWalkthrough(projectId: string): string {
   const db = getDatabase();
   const session = readSession(db);

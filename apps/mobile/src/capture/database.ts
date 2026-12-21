@@ -23,22 +23,26 @@ function migrate(db: SQLiteDatabase): void {
     db.runSync("INSERT INTO schema_meta (id, version) VALUES (1, 1)");
   }
   const version = current?.version ?? 1;
+  // Columns stay additive. A phone can already be marked version 3 from an
+  // earlier migrate that ran before uploads_marked was added to this list.
+  addColumn(db, "entries", "version", "INTEGER NOT NULL DEFAULT 1");
+  addColumn(db, "segments", "byte_size", "INTEGER");
+  addColumn(db, "segments", "content_type", "TEXT");
+  addColumn(db, "entries", "byte_size", "INTEGER");
+  addColumn(db, "entries", "content_type", "TEXT");
+  addColumn(db, "outbox", "metadata_ready", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "outbox", "upload_id", "TEXT");
+  addColumn(db, "outbox", "asset_id", "TEXT");
+  addColumn(db, "walkthroughs", "uploads_marked", "INTEGER NOT NULL DEFAULT 0");
   if (version < schemaVersion) {
-    addColumn(db, "entries", "version", "INTEGER NOT NULL DEFAULT 1");
-    addColumn(db, "segments", "byte_size", "INTEGER");
-    addColumn(db, "segments", "content_type", "TEXT");
-    addColumn(db, "entries", "byte_size", "INTEGER");
-    addColumn(db, "entries", "content_type", "TEXT");
-    addColumn(db, "outbox", "metadata_ready", "INTEGER NOT NULL DEFAULT 0");
-    addColumn(db, "outbox", "upload_id", "TEXT");
-    addColumn(db, "outbox", "asset_id", "TEXT");
-    addColumn(db, "walkthroughs", "uploads_marked", "INTEGER NOT NULL DEFAULT 0");
     db.execSync(
       `UPDATE outbox
        SET idempotency_key = operation_type || ':' || entity_id
        WHERE idempotency_key = entity_id`,
     );
-    db.execSync("CREATE UNIQUE INDEX IF NOT EXISTS outbox_idempotency_key ON outbox(idempotency_key)");
+    db.execSync(
+      "CREATE UNIQUE INDEX IF NOT EXISTS outbox_idempotency_key ON outbox(idempotency_key)",
+    );
     db.runSync("UPDATE schema_meta SET version = ? WHERE id = 1", [schemaVersion]);
   }
 }

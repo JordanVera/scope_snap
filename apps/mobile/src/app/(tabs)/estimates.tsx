@@ -15,21 +15,25 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { useLocalWorkspace } from "@/capture/use-local-workspace";
 import { useCompanySession } from "@/lib/use-company-client";
+import { useFieldConnection } from "@/lib/use-field-connection";
 
 export default function EstimatesScreen() {
   const { orgId } = useAuth();
-  const { isCurrentCompany } = useCompanySession();
+  const { client, isCurrentCompany } = useCompanySession();
+  const connection = useFieldConnection();
   const { current } = useLocalWorkspace(orgId);
   const target = current.kind === "ready" ? current.latestReview : null;
   const projects = current.kind === "ready" && current.canRecord ? current.projects : [];
   const [consent, setConsent] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const [opening, setOpening] = useState<string | null>(null);
   const starting = useRef(false);
   useFocusEffect(
     useCallback(() => {
       starting.current = false;
       setConsent(null);
       setError(false);
+      setOpening(null);
     }, [orgId]),
   );
 
@@ -38,6 +42,7 @@ export default function EstimatesScreen() {
     starting.current = true;
     setError(false);
     setConsent(null);
+    setOpening(projectId);
     try {
       const repo = await import("@/capture/repository");
       if (!orgId || !isCurrentCompany() || !repo.readActiveOrganizationId(orgId)) {
@@ -50,14 +55,21 @@ export default function EstimatesScreen() {
         setConsent(projectId);
         return;
       }
-      const open = current.open.find(
-        (item) => item.projectId === projectId && item.status === "recording",
-      );
-      const id = open?.id ?? repo.startWalkthrough(projectId);
+      if (connection === "available") {
+        try {
+          const { hydrateProjectEvidence } = await import("@/capture/hydrate-gallery");
+          await hydrateProjectEvidence(client, projectId);
+        } catch {
+          // Local capture still opens if the gallery cannot be copied yet.
+        }
+      }
+      const id = repo.walkthroughForProject(projectId) ?? repo.startWalkthrough(projectId);
       router.push(`/review/${id}`);
     } catch {
       starting.current = false;
       setError(true);
+    } finally {
+      setOpening(null);
     }
   }
   return (
@@ -88,6 +100,7 @@ export default function EstimatesScreen() {
           tone="danger"
         />
       ) : null}
+      {opening ? <LoadingState label="Loading project evidence" /> : null}
       {projects.length ? (
         <Card>
           <SectionHeader
@@ -102,6 +115,7 @@ export default function EstimatesScreen() {
                 .filter(Boolean)
                 .join(" · ")}
               onPress={() => void begin(project.projectId)}
+              disabled={Boolean(opening)}
             />
           ))}
         </Card>

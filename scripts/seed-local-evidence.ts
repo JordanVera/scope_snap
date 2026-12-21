@@ -49,16 +49,16 @@ function migrateCaptureDb(db: DatabaseSync): void {
     db.prepare("INSERT INTO schema_meta (id, version) VALUES (1, 1)").run();
   }
   const version = current?.version ?? 1;
+  addColumn(db, "entries", "version", "INTEGER NOT NULL DEFAULT 1");
+  addColumn(db, "segments", "byte_size", "INTEGER");
+  addColumn(db, "segments", "content_type", "TEXT");
+  addColumn(db, "entries", "byte_size", "INTEGER");
+  addColumn(db, "entries", "content_type", "TEXT");
+  addColumn(db, "outbox", "metadata_ready", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "outbox", "upload_id", "TEXT");
+  addColumn(db, "outbox", "asset_id", "TEXT");
+  addColumn(db, "walkthroughs", "uploads_marked", "INTEGER NOT NULL DEFAULT 0");
   if (version < schemaVersion) {
-    addColumn(db, "entries", "version", "INTEGER NOT NULL DEFAULT 1");
-    addColumn(db, "segments", "byte_size", "INTEGER");
-    addColumn(db, "segments", "content_type", "TEXT");
-    addColumn(db, "entries", "byte_size", "INTEGER");
-    addColumn(db, "entries", "content_type", "TEXT");
-    addColumn(db, "outbox", "metadata_ready", "INTEGER NOT NULL DEFAULT 0");
-    addColumn(db, "outbox", "upload_id", "TEXT");
-    addColumn(db, "outbox", "asset_id", "TEXT");
-    addColumn(db, "walkthroughs", "uploads_marked", "INTEGER NOT NULL DEFAULT 0");
     db.exec(`
       UPDATE outbox
       SET idempotency_key = operation_type || ':' || entity_id

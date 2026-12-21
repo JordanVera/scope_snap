@@ -1,5 +1,5 @@
 /** Versioned SQL for the on-device capture database. No ORM. */
-export const schemaVersion = 3;
+export const schemaVersion = 4;
 
 export const schemaV1 = `
 CREATE TABLE IF NOT EXISTS schema_meta (
