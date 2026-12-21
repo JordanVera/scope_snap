@@ -2,7 +2,7 @@ import { ffmpeg } from "@trigger.dev/build/extensions/core";
 import { defineConfig } from "@trigger.dev/sdk";
 
 export default defineConfig({
-  project: process.env.TRIGGER_PROJECT_REF || "proj_scopesnap_dev",
+  project: "proj_znkirsvwmzctybtuhyge",
   dirs: ["./src/trigger"],
   maxDuration: 3600,
   build: {

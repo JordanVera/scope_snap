@@ -105,7 +105,7 @@ function ProjectsBody({ scope }: { scope: ProjectScope }) {
               <Card>
                 <View className="flex-row items-start gap-3">
                   <View className="h-10 w-10 items-center justify-center rounded-md bg-accent">
-                    <FolderClosed size={20} color={theme.action} />
+                    <FolderClosed size={20} color={theme.label} />
                   </View>
                   <View className="flex-1 gap-1">
                     <Text className="font-display text-lg text-foreground">

@@ -250,7 +250,7 @@ function ProjectDetailBody({
               ]
                 .filter(Boolean)
                 .join("\n")}
-              leading={<MapPin color={theme.action} size={21} />}
+              leading={<MapPin color={theme.label} size={21} />}
             />
             {project.archivedAt ? (
               <Text className="font-sans text-sm text-muted">
@@ -270,7 +270,7 @@ function ProjectDetailBody({
                     parentPath ? (
                       <CornerDownRight color={theme.muted} size={18} />
                     ) : (
-                      <Layers color={theme.action} size={19} />
+                      <Layers color={theme.label} size={19} />
                     )
                   }
                 />
@@ -544,7 +544,7 @@ function ChoiceRow({
       selected={selected}
       disabled={disabled}
       onPress={onPress}
-      trailing={selected ? <Check color={theme.action} size={20} /> : undefined}
+      trailing={selected ? <Check color={theme.label} size={20} /> : undefined}
     />
   );
 }

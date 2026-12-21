@@ -582,7 +582,7 @@ export function Recorder({
         : null;
 
   return (
-    <View className="flex-1 bg-slate-950">
+    <View className="flex-1 bg-black">
       {focused ? (
         <>
           <StatusBar style="light" />
@@ -639,7 +639,7 @@ export function Recorder({
                 icon={<ArrowLeft color="#fff" size={23} />}
               />
             ) : null}
-            <View className="flex-1 gap-1 rounded-md bg-slate-950/80 px-3 py-2">
+            <View className="flex-1 gap-1 rounded-md bg-black/80 px-3 py-2">
               <Text
                 accessibilityRole="header"
                 className="font-display text-xl text-white"
@@ -647,7 +647,7 @@ export function Recorder({
               >
                 {walkthrough.projectName}
               </Text>
-              <Text className="font-sans text-sm text-slate-200" numberOfLines={2}>
+              <Text className="font-sans text-sm text-stone-200" numberOfLines={2}>
                 {walkthrough.activeAreaName ?? "No room selected"}
               </Text>
               {presentation.kind === "controls" ? (

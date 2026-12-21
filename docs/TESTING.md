@@ -39,7 +39,7 @@ Do not claim this passed until it is done on a device. Upload, local playback, a
 ## Phase 1 manual checks
 
 - `pnpm dev:web` serves the marketing shell.
-- `pnpm dev:mobile` serves the tab shell, and Uniwind classes change the screen (charcoal background, electric-blue button).
+- `pnpm dev:mobile` serves the tab shell, and Uniwind classes change the screen (true-black background, orange button).
 - `pnpm db:migrate` applies the tenancy migration.
 - With Clerk keys, web sign-in completes and the phone can obtain a session token.
 - Without a session, `session.current` is rejected.

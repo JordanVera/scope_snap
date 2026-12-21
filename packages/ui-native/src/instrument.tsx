@@ -49,7 +49,7 @@ const buttonStyles: Record<ButtonVariant, string> = {
   danger: "min-h-12 rounded-lg bg-destructive px-4",
   recording: "min-h-14 rounded-lg bg-recording px-5",
   icon: "min-h-12 min-w-12 rounded-md border border-border bg-surface-2 p-2",
-  camera: "min-h-12 min-w-12 rounded-md border border-white/30 bg-slate-950/85 px-3",
+  camera: "min-h-12 min-w-12 rounded-md border border-white/30 bg-black/85 px-3",
 };
 const buttonInk: Record<ButtonVariant, string> = {
   primary: "font-sans text-base text-primary-foreground",
@@ -271,7 +271,7 @@ export function Card({
           : "gap-3 rounded-lg border border-border bg-surface p-4"
       }
       style={{
-        shadowColor: selected ? theme.action : "#030D1C",
+        shadowColor: selected ? theme.action : "#000000",
         shadowOpacity: selected ? 0.28 : 0.13,
         shadowRadius: selected ? 12 : 7,
         shadowOffset: { width: 0, height: 3 },
@@ -517,7 +517,7 @@ export function Sheet({
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1 justify-end bg-slate-950/70"
+        className="flex-1 justify-end bg-black/70"
       >
         <Pressable
           accessible={false}
@@ -620,7 +620,7 @@ export function Screen({
     <View className="w-full max-w-[680px] self-center gap-2">
       {header}
       {eyebrow ? (
-        <Text className="font-sans text-xs uppercase tracking-widest text-primary">
+        <Text className="font-sans text-xs uppercase tracking-widest text-label">
           {eyebrow}
         </Text>
       ) : null}

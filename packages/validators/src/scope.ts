@@ -6,7 +6,14 @@ const decimalStringSchema = z
   .regex(/^-?\d+(\.\d+)?$/, "Expected a base-10 decimal string");
 
 export const aiPresetSchema = z.enum(["accuracy", "balanced", "fast"]);
-export const aiStageSchema = z.enum(["transcribe", "observe", "scope", "clarify", "gaps", "checks"]);
+export const aiStageSchema = z.enum([
+  "transcribe",
+  "observe",
+  "scope",
+  "clarify",
+  "gaps",
+  "checks",
+]);
 
 const keyActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("set"), value: z.string().min(8).max(400) }),
@@ -53,7 +60,13 @@ export const answerQuestionSchema = z.object({
 });
 
 const citeSchema = z.object({
-  kind: z.enum(["TRANSCRIPT", "EVIDENCE", "MEASUREMENT", "USER_NOTE", "EXTRACTED_OBSERVATION"]),
+  kind: z.enum([
+    "TRANSCRIPT",
+    "EVIDENCE",
+    "MEASUREMENT",
+    "USER_NOTE",
+    "EXTRACTED_OBSERVATION",
+  ]),
   id: idSchema,
 });
 
@@ -164,7 +177,9 @@ export const aiSettingsViewSchema = z.object({
     google: z.string().nullable(),
     azure: z.string().nullable(),
   }),
-  transcriptionChoices: z.array(z.object({ id: z.string(), zdr: z.enum(["all", "none"]) })),
+  transcriptionChoices: z.array(
+    z.object({ id: z.string(), zdr: z.enum(["all", "none"]) }),
+  ),
   scopeChoices: z.array(z.string()),
 });
 

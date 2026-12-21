@@ -19,3 +19,4 @@ apps/web/AGENTS.md
 apps/mobile/AGENTS.md
 .DS_Store
 *.tsbuildinfo
+.trigger

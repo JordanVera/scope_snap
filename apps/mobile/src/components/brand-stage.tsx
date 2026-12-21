@@ -147,7 +147,7 @@ function Wordmark({ size }: { size: "small" | "medium" | "large" }) {
       }
       style={{ fontFamily: "Sora_700Bold" }}
     >
-      Scope<Text className="text-primary">Snap</Text>
+      Scope<Text className="text-label">Snap</Text>
     </Text>
   );
 }
@@ -171,7 +171,7 @@ function Viewfinder({ size }: { size: number }) {
           <Path
             d="M4 28V12Q4 4 12 4H28 M92 4H108Q116 4 116 12V28 M116 92V108Q116 116 108 116H92 M28 116H12Q4 116 4 108V92"
             fill="none"
-            stroke={theme.action}
+            stroke={theme.label}
             strokeWidth={2}
             strokeLinecap="round"
           />
@@ -195,16 +195,16 @@ function PanelScrim() {
           <LinearGradient id="auth-panel-wash" x1="0%" y1="0%" x2="0%" y2="100%">
             <Stop
               offset="0"
-              stopColor={theme.indigo}
+              stopColor={theme.wash}
               stopOpacity={theme.light ? 0.12 : 0.16}
             />
-            <Stop offset="1" stopColor={theme.indigo} stopOpacity={0} />
+            <Stop offset="1" stopColor={theme.wash} stopOpacity={0} />
           </LinearGradient>
           <LinearGradient id="auth-panel-edge" x1="0%" y1="0%" x2="100%" y2="0%">
             <Stop offset="0" stopColor={theme.action} stopOpacity={0} />
             <Stop offset="0.33" stopColor={theme.action} stopOpacity={0.7} />
-            <Stop offset="0.72" stopColor={theme.indigo} stopOpacity={0.56} />
-            <Stop offset="1" stopColor={theme.indigo} stopOpacity={0} />
+            <Stop offset="0.72" stopColor={theme.wash} stopOpacity={0.56} />
+            <Stop offset="1" stopColor={theme.wash} stopOpacity={0} />
           </LinearGradient>
         </Defs>
         <Rect fill="url(#auth-panel-wash)" height="100%" width="100%" />
@@ -233,10 +233,10 @@ function Glow({ size }: { size: number }) {
             />
             <Stop
               offset="0.76"
-              stopColor={theme.indigo}
+              stopColor={theme.wash}
               stopOpacity={theme.light ? 0.09 : 0.16}
             />
-            <Stop offset="1" stopColor={theme.indigo} stopOpacity={0} />
+            <Stop offset="1" stopColor={theme.wash} stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Rect fill="url(#auth-mark-glow)" height={size} width={size} />

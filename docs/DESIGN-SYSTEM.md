@@ -1,12 +1,12 @@
 # ScopeSnap design system
 
-The mobile app is a field instrument: make the current state readable outdoors, put the next action within thumb reach, and keep evidence and permissions honest. The ScopeSnap geometric S and viewfinder brackets remain the mark. “Scope” is foreground; “Snap” uses the primary accent.
+The mobile app is a field instrument: make the current state readable outdoors, put the next action within thumb reach, and keep evidence and permissions honest. The ScopeSnap geometric S and viewfinder brackets remain the mark. “Scope” is foreground; “Snap” uses the label orange.
 
 ## Tokens and type
 
-Mobile imports `@scopesnap/design-tokens/mobile.css` from its Uniwind entry. The dark theme uses layered midnight surfaces and luminous cyan; the light theme uses mineral-white panels, navy ink and a deeper cyan. The OS selects the theme. Use the `useFieldTheme` hook for platform APIs that need color values, not for colors already available as utilities. Keep CSS and imperative mobile roles aligned. The web continues to use `@scopesnap/design-tokens/theme.css`; mobile changes do not replace that contract.
+Mobile imports `@scopesnap/design-tokens/mobile.css` from its Uniwind entry. The dark theme uses a true-black background, warm charcoal surfaces, and `#E85D04` primary actions. The bottom tab bar uses the same true-black background. The light theme uses warm paper panels, stone ink, `#E85D04` fills with dark ink, and a deeper `#C2410C` label for text and icons on light surfaces. The OS selects the theme. Use the `useFieldTheme` hook for platform APIs that need color values, not for colors already available as utilities. Keep CSS and imperative mobile roles aligned. The web continues to use `@scopesnap/design-tokens/theme.css`; mobile changes do not replace that contract.
 
-Sora is for headings; Inter is for UI and body. Use tabular figures for amounts, quantities, and durations. Use the role-based radii (10, 16, 22, 28); let elevated panels, scrims and subtle shadow separate layers. Reserve glow for primary, active, selected, focused and recording states. Use indigo and teal for atmosphere, amber for attention, distinct success and synced tones, and red for live capture. Status always has a text label or an accessible equivalent. Check readability in both themes and on unpredictable camera backgrounds.
+Sora is for headings; Inter is for UI and body. Use tabular figures for amounts, quantities, and durations. Use the role-based radii (10, 16, 22, 28); let elevated panels, scrims and subtle shadow separate layers. Reserve glow for primary, active, selected, focused and recording states. Use orange for atmosphere, amber for attention, distinct success and synced tones, copper for suggested work, stone for offline, and red for live capture. Status always has a text label or an accessible equivalent. Check readability in both themes and on unpredictable camera backgrounds.
 
 ## Owned components
 

@@ -27,12 +27,12 @@ function TabBar({
   const theme = useFieldTheme();
   return (
     <View
-      className="border-t border-border bg-surface"
+      className="border-t border-border bg-background"
       style={{
         paddingBottom: Math.max(insets.bottom, 8),
         paddingLeft: Math.max(insets.left, 4),
         paddingRight: Math.max(insets.right, 4),
-        shadowColor: "#06101c",
+        shadowColor: "#000000",
         shadowOffset: { width: 0, height: -4 },
         shadowOpacity: 0.18,
         shadowRadius: 16,
@@ -79,13 +79,13 @@ function TabBar({
                 <Icon
                   size={20}
                   strokeWidth={selected ? 2.4 : 1.8}
-                  color={capture ? theme.onAction : selected ? theme.action : theme.muted}
+                  color={capture ? theme.onAction : selected ? theme.label : theme.muted}
                 />
               </View>
               <Text
                 className={
                   selected
-                    ? "text-center font-sans text-xs text-primary"
+                    ? "text-center font-sans text-xs text-label"
                     : "text-center font-sans text-xs text-muted"
                 }
                 style={{ fontFamily: selected ? "Inter_700Bold" : "Inter_500Medium" }}

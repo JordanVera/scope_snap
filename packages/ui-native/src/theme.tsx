@@ -40,18 +40,18 @@ export function Atmosphere({ grid = false }: { grid?: boolean }) {
           <RadialGradient id="wash" cx="92%" cy="6%" rx="86%" ry="75%">
             <Stop
               offset="0"
-              stopColor={theme.indigo}
-              stopOpacity={theme.light ? 0.19 : 0.31}
+              stopColor={theme.wash}
+              stopOpacity={theme.light ? 0.16 : 0.28}
             />
-            <Stop offset="1" stopColor={theme.indigo} stopOpacity={0} />
+            <Stop offset="1" stopColor={theme.wash} stopOpacity={0} />
           </RadialGradient>
           <RadialGradient id="spill" cx="4%" cy="10%" rx="62%" ry="84%">
             <Stop
               offset="0"
-              stopColor={theme.teal}
-              stopOpacity={theme.light ? 0.12 : 0.15}
+              stopColor={theme.action}
+              stopOpacity={theme.light ? 0.1 : 0.14}
             />
-            <Stop offset="1" stopColor={theme.teal} stopOpacity={0} />
+            <Stop offset="1" stopColor={theme.action} stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Rect width="360" height="330" fill="url(#wash)" />
@@ -87,9 +87,9 @@ export function CameraScrim({ edge }: { edge: "top" | "bottom" }) {
           x2="0%"
           y2={edge === "top" ? "100%" : "0%"}
         >
-          <Stop offset="0" stopColor="#06101C" stopOpacity={0.99} />
-          <Stop offset="0.62" stopColor="#06101C" stopOpacity={0.77} />
-          <Stop offset="1" stopColor="#06101C" stopOpacity={0} />
+          <Stop offset="0" stopColor="#000000" stopOpacity={0.99} />
+          <Stop offset="0.62" stopColor="#000000" stopOpacity={0.77} />
+          <Stop offset="1" stopColor="#000000" stopOpacity={0} />
         </LinearGradient>
       </Defs>
       <Rect width="100%" height="100%" fill={`url(#scrim-${edge})`} />

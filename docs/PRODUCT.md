@@ -36,4 +36,4 @@ Scheduling, time tracking, payroll, claim automation, engineering certification,
 
 ## Brand
 
-Premium, industrial, dark-first. Electric blue is the accent. Orange is not. See [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md).
+Premium, industrial, dark-first. The phone uses `#E85D04` as the accent on true black. The web product still uses electric blue until that surface is restyled. See [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md).

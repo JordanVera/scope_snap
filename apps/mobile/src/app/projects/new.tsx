@@ -519,7 +519,7 @@ function ChoiceRow({
       detail={detail}
       selected={selected}
       onPress={onPress}
-      trailing={selected ? <Check color={theme.action} size={20} /> : undefined}
+      trailing={selected ? <Check color={theme.label} size={20} /> : undefined}
     />
   );
 }

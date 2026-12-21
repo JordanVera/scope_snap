@@ -7,7 +7,7 @@ alwaysApply: false
 # Design
 
 - Follow `docs/DESIGN-SYSTEM.md`. Mobile uses the owned `@scopesnap/ui-native` kit and mobile tokens; web retains its existing shared theme.
-- Mobile uses layered midnight or mineral-white surfaces, cyan primary actions, restrained indigo and teal atmosphere, and red live recording. Use context-specific glow, gradients, shadows and semantic radii; labels and contrast carry meaning without effects.
+- Mobile uses a true-black dark background and tab bar, warm charcoal or paper surfaces, `#E85D04` primary actions, orange atmosphere, and red live recording. Light-mode text and icons use the deeper label orange. Use context-specific glow, gradients, shadows and semantic radii; labels and contrast carry meaning without effects.
 - Keep the geometric S and viewfinder brackets. Use Sora headings, Inter UI, and tabular figures for amounts, quantities, and durations.
 - Keep interaction targets at least 48 points. Use short motion that respects reduced-motion settings. Make one action clearly primary.
 - Do not add fake metrics, logos, quotes, or dashboards. Loading, offline, permissions, and errors describe what is safe and what comes next.
