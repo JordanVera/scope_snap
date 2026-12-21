@@ -1,14 +1,12 @@
 import { cn } from "./utils";
 import { Platform, TextInput } from "react-native";
 
-function Input({
-  className,
-  ...props
-}: React.ComponentProps<typeof TextInput> & React.RefAttributes<TextInput>) {
+function Input({ className, ref, ...props }: React.ComponentProps<typeof TextInput>) {
   return (
     <TextInput
+      ref={ref}
       className={cn(
-        "bg-transparent text-foreground flex min-h-12 min-w-0 flex-row items-center px-3 py-2 text-base",
+        "bg-transparent text-foreground min-h-12 min-w-0 flex-1 px-3 py-2 text-base",
         props.editable === false &&
           cn(
             "opacity-50",

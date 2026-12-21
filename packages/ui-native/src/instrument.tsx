@@ -1,17 +1,17 @@
 import { ArrowLeft, ChevronRight, CircleAlert, X } from "lucide-react-native";
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   View,
   type TextInputProps,
 } from "react-native";
 import Animated, {
+  Easing,
   ReduceMotion,
   SlideInDown,
   useAnimatedStyle,
@@ -189,18 +189,25 @@ export function TextField({
   trailing?: ReactNode;
 }) {
   const theme = useFieldTheme();
+  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [focused, setFocused] = useState(false);
   const Control = multiline ? Textarea : Input;
+  const focus = () => input.current?.focus();
   return (
     <View className="gap-2">
-      <Label className="font-sans text-sm text-foreground">{label}</Label>
-      <View
+      <Label className="font-sans text-sm text-foreground" onPress={focus}>
+        {label}
+      </Label>
+      <Pressable
+        onPressIn={() => {
+          if (!input.current?.isFocused()) focus();
+        }}
         className={
           error
-            ? "min-h-12 flex-row items-center rounded-md border border-danger bg-surface"
+            ? "min-h-12 flex-row items-stretch rounded-md border border-danger bg-surface"
             : focused
-              ? "min-h-12 flex-row items-center rounded-md border border-primary bg-surface"
-              : "min-h-12 flex-row items-center rounded-md border border-border bg-surface"
+              ? "min-h-12 flex-row items-stretch rounded-md border border-primary bg-surface"
+              : "min-h-12 flex-row items-stretch rounded-md border border-border bg-surface"
         }
         style={
           focused
@@ -216,6 +223,7 @@ export function TextField({
       >
         <Control
           {...props}
+          ref={input}
           multiline={multiline}
           accessibilityLabel={props.accessibilityLabel ?? label}
           placeholderTextColor={theme.muted}
@@ -230,16 +238,20 @@ export function TextField({
           }}
           className={
             multiline
-              ? "min-h-28 flex-1 border-0 bg-transparent px-4 py-3 font-sans text-base text-foreground"
-              : "min-h-12 flex-1 border-0 bg-transparent px-4 py-2 font-sans text-base text-foreground"
+              ? "min-h-28 flex-1 self-stretch border-0 bg-transparent px-4 py-3 font-sans text-base text-foreground"
+              : "min-h-12 flex-1 self-stretch border-0 bg-transparent px-4 py-2 font-sans text-base text-foreground"
           }
           style={[
-            { height: undefined, textAlignVertical: multiline ? "top" : "center" },
+            {
+              alignSelf: "stretch",
+              minHeight: multiline ? 112 : 48,
+              textAlignVertical: multiline ? "top" : "center",
+            },
             props.style,
           ]}
         />
         {trailing}
-      </View>
+      </Pressable>
       {error ? (
         <Text accessibilityLiveRegion="polite" className="font-sans text-sm text-danger">
           {error}
@@ -515,10 +527,7 @@ export function Sheet({
       statusBarTranslucent
       navigationBarTranslucent
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1 justify-end bg-black/70"
-      >
+      <View className="flex-1 justify-end bg-black/70">
         <Pressable
           accessible={false}
           onPress={onClose}
@@ -526,7 +535,9 @@ export function Sheet({
         />
         <Animated.View
           accessibilityViewIsModal
-          entering={SlideInDown.springify().damping(23).reduceMotion(ReduceMotion.System)}
+          entering={SlideInDown.duration(240)
+            .easing(Easing.out(Easing.cubic))
+            .reduceMotion(ReduceMotion.System)}
           className="max-h-[92%] w-full self-center rounded-t-xl border border-border bg-surface"
           style={{
             maxWidth: 680,
@@ -549,6 +560,8 @@ export function Sheet({
           />
           {children ? (
             <ScrollView
+              automaticallyAdjustKeyboardInsets
+              keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ gap: 12, paddingVertical: 14 }}
             >
@@ -557,7 +570,7 @@ export function Sheet({
           ) : null}
           {footer ? <View className="gap-2 pt-2">{footer}</View> : null}
         </Animated.View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
@@ -661,6 +674,8 @@ export function Screen({
       {scroll ? (
         <ScrollView
           className="flex-1"
+          automaticallyAdjustKeyboardInsets
+          keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             ...sides,

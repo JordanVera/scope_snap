@@ -16,7 +16,7 @@ import { TRPCClientError } from "@trpc/client";
 import { router } from "expo-router";
 import { Check, ChevronDown } from "lucide-react-native";
 import { useCallback, useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Platform, Text, View } from "react-native";
+import { Keyboard, Text, View } from "react-native";
 import {
   backToProjects,
   projectProblem,
@@ -189,216 +189,211 @@ function NewProjectForm({ scope }: { scope: ProjectScope }) {
   }
 
   return (
-    <KeyboardAvoidingView
-      className="flex-1"
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    <Screen
+      title="New project"
+      eyebrow="Project setup"
+      onBack={backToProjects}
+      scroll
+      safeBottom
+      footer={
+        <>
+          {failure ? <ProjectProblemBanner problem={failure} /> : null}
+          {areaError ? (
+            <Text
+              className="font-sans text-sm text-danger"
+              accessibilityLiveRegion="polite"
+            >
+              Check the areas before creating the project.
+            </Text>
+          ) : null}
+          <Button
+            label="Create project"
+            busy={pending}
+            disabled={!canSubmit}
+            onPress={() => {
+              void submit();
+            }}
+          />
+        </>
+      }
     >
-      <Screen
-        title="New project"
-        eyebrow="Project setup"
-        onBack={backToProjects}
-        scroll
-        safeBottom
-        footer={
+      {offline ? (
+        <Banner
+          title="You’re offline"
+          tone="offline"
+          detail="Keep this form open and reconnect to create the project. Nothing from this form is queued to sync."
+        />
+      ) : null}
+      {customers.problem?.kind === "access" && !offline ? (
+        <ProjectProblemBanner
+          problem={customers.problem}
+          onRetry={customers.loading ? undefined : customers.reload}
+        />
+      ) : null}
+      <Card>
+        <SectionHeader title="Customer" detail="Choose a customer or add a new one." />
+        <SelectionRow
+          title={customer?.displayName ?? "New customer"}
+          detail={customer ? "Existing customer" : undefined}
+          disabled={pending}
+          onPress={() => setCustomerPicker(true)}
+        />
+        {!customer ? (
           <>
-            {failure ? <ProjectProblemBanner problem={failure} /> : null}
-            {areaError ? (
-              <Text
-                className="font-sans text-sm text-danger"
-                accessibilityLiveRegion="polite"
-              >
-                Check the areas before creating the project.
-              </Text>
-            ) : null}
-            <Button
-              label="Create project"
-              busy={pending}
-              disabled={!canSubmit}
-              onPress={() => {
-                void submit();
-              }}
+            <TextField
+              label="Customer name"
+              value={customerName}
+              onChangeText={setCustomerName}
+              editable={!pending}
+            />
+            <TextField
+              label="Contact name (optional)"
+              value={contactName}
+              onChangeText={setContactName}
+              editable={!pending}
+            />
+            <TextField
+              label="Contact email (optional)"
+              value={contactEmail}
+              onChangeText={setContactEmail}
+              editable={!pending}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              helper="Only saved when you enter a contact name."
             />
           </>
-        }
-      >
-        {offline ? (
-          <Banner
-            title="You’re offline"
-            tone="offline"
-            detail="Keep this form open and reconnect to create the project. Nothing from this form is queued to sync."
-          />
         ) : null}
-        {customers.problem?.kind === "access" && !offline ? (
-          <ProjectProblemBanner
-            problem={customers.problem}
-            onRetry={customers.loading ? undefined : customers.reload}
-          />
-        ) : null}
-        <Card>
-          <SectionHeader title="Customer" detail="Choose a customer or add a new one." />
-          <SelectionRow
-            title={customer?.displayName ?? "New customer"}
-            detail={customer ? "Existing customer" : undefined}
+      </Card>
+      <Card>
+        <SectionHeader
+          title="Property"
+          detail={
+            customer
+              ? "Choose where the work will take place."
+              : "Add the job address for this customer."
+          }
+        />
+        {customer ? (
+          <PropertyPicker
+            key={customer.id}
+            scope={scope}
+            customerId={customer.id}
+            property={property}
+            onChange={setProperty}
             disabled={pending}
-            onPress={() => setCustomerPicker(true)}
           />
-          {!customer ? (
-            <>
-              <TextField
-                label="Customer name"
-                value={customerName}
-                onChangeText={setCustomerName}
-                editable={!pending}
-              />
-              <TextField
-                label="Contact name (optional)"
-                value={contactName}
-                onChangeText={setContactName}
-                editable={!pending}
-              />
-              <TextField
-                label="Contact email (optional)"
-                value={contactEmail}
-                onChangeText={setContactEmail}
-                editable={!pending}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                helper="Only saved when you enter a contact name."
-              />
-            </>
-          ) : null}
-        </Card>
-        <Card>
-          <SectionHeader
-            title="Property"
-            detail={
-              customer
-                ? "Choose where the work will take place."
-                : "Add the job address for this customer."
-            }
-          />
-          {customer ? (
-            <PropertyPicker
-              key={customer.id}
-              scope={scope}
-              customerId={customer.id}
-              property={property}
-              onChange={setProperty}
-              disabled={pending}
-            />
-          ) : null}
-          {!property ? (
-            <>
-              <TextField
-                label="Property name"
-                value={propertyName}
-                onChangeText={setPropertyName}
-                editable={!pending}
-              />
-              <TextField
-                label="Street address"
-                value={line1}
-                onChangeText={setLine1}
-                editable={!pending}
-              />
-              <TextField
-                label="City"
-                value={city}
-                onChangeText={setCity}
-                editable={!pending}
-              />
-              <TextField
-                label="State or region"
-                value={region}
-                onChangeText={setRegion}
-                editable={!pending}
-              />
-              <TextField
-                label="Postal code"
-                value={postalCode}
-                onChangeText={setPostalCode}
-                editable={!pending}
-              />
-            </>
-          ) : null}
-        </Card>
-        <Card>
-          <SectionHeader
-            title="Areas"
-            detail="Optional. Start with one area and add a smaller area inside it."
-          />
-          <TextField
-            label="Parent area"
-            value={rootArea}
-            editable={!pending}
-            placeholder="Main floor"
-            onChangeText={(text) => {
-              setRootArea(text);
-              setAreaError(undefined);
-            }}
-            error={areaError}
-          />
-          <TextField
-            label="Area inside it"
-            value={childArea}
-            editable={!pending}
-            placeholder="Kitchen"
-            onChangeText={(text) => {
-              setChildArea(text);
-              setAreaError(undefined);
-            }}
-          />
-        </Card>
-        <View className="gap-3 px-1 pb-1">
-          <SectionHeader
-            title="Project name"
-            detail="Use a name your team can find in the project list."
-          />
-          <TextField
-            label="Name"
-            accessibilityLabel="Project name"
-            value={projectName}
-            onChangeText={setProjectName}
-            editable={!pending}
-          />
-        </View>
-        {customerPicker ? (
-          <Sheet title="Choose a customer" onClose={() => setCustomerPicker(false)}>
-            <ChoiceRow
-              title="New customer"
-              selected={!customer}
-              onPress={() => chooseCustomer(null)}
-            />
-            <PickerStatus
-              scope={scope}
-              loading={customers.loading}
-              hasData={customers.data !== null}
-              problem={customers.problem}
-              reload={customers.reload}
-              subject="customers"
-            />
-            {customers.data?.map((row) => (
-              <ChoiceRow
-                key={row.id}
-                title={row.displayName}
-                selected={customer?.id === row.id}
-                onPress={() => chooseCustomer(row)}
-              />
-            ))}
-            {customers.data?.length === 0 &&
-            !customers.problem &&
-            !offline &&
-            !customers.loading ? (
-              <EmptyState
-                title="No existing customers"
-                detail="Choose New customer to enter their details."
-              />
-            ) : null}
-          </Sheet>
         ) : null}
-      </Screen>
-    </KeyboardAvoidingView>
+        {!property ? (
+          <>
+            <TextField
+              label="Property name"
+              value={propertyName}
+              onChangeText={setPropertyName}
+              editable={!pending}
+            />
+            <TextField
+              label="Street address"
+              value={line1}
+              onChangeText={setLine1}
+              editable={!pending}
+            />
+            <TextField
+              label="City"
+              value={city}
+              onChangeText={setCity}
+              editable={!pending}
+            />
+            <TextField
+              label="State or region"
+              value={region}
+              onChangeText={setRegion}
+              editable={!pending}
+            />
+            <TextField
+              label="Postal code"
+              value={postalCode}
+              onChangeText={setPostalCode}
+              editable={!pending}
+            />
+          </>
+        ) : null}
+      </Card>
+      <Card>
+        <SectionHeader
+          title="Areas"
+          detail="Optional. Start with one area and add a smaller area inside it."
+        />
+        <TextField
+          label="Parent area"
+          value={rootArea}
+          editable={!pending}
+          placeholder="Main floor"
+          onChangeText={(text) => {
+            setRootArea(text);
+            setAreaError(undefined);
+          }}
+          error={areaError}
+        />
+        <TextField
+          label="Area inside it"
+          value={childArea}
+          editable={!pending}
+          placeholder="Kitchen"
+          onChangeText={(text) => {
+            setChildArea(text);
+            setAreaError(undefined);
+          }}
+        />
+      </Card>
+      <View className="gap-3 px-1 pb-1">
+        <SectionHeader
+          title="Project name"
+          detail="Use a name your team can find in the project list."
+        />
+        <TextField
+          label="Name"
+          accessibilityLabel="Project name"
+          value={projectName}
+          onChangeText={setProjectName}
+          editable={!pending}
+        />
+      </View>
+      {customerPicker ? (
+        <Sheet title="Choose a customer" onClose={() => setCustomerPicker(false)}>
+          <ChoiceRow
+            title="New customer"
+            selected={!customer}
+            onPress={() => chooseCustomer(null)}
+          />
+          <PickerStatus
+            scope={scope}
+            loading={customers.loading}
+            hasData={customers.data !== null}
+            problem={customers.problem}
+            reload={customers.reload}
+            subject="customers"
+          />
+          {customers.data?.map((row) => (
+            <ChoiceRow
+              key={row.id}
+              title={row.displayName}
+              selected={customer?.id === row.id}
+              onPress={() => chooseCustomer(row)}
+            />
+          ))}
+          {customers.data?.length === 0 &&
+          !customers.problem &&
+          !offline &&
+          !customers.loading ? (
+            <EmptyState
+              title="No existing customers"
+              detail="Choose New customer to enter their details."
+            />
+          ) : null}
+        </Sheet>
+      ) : null}
+    </Screen>
   );
 }
 
