@@ -46,6 +46,12 @@ const config: ExpoConfig = {
     "expo-router",
     "expo-web-browser",
     [
+      "expo-image-picker",
+      {
+        photosPermission: "Choose photos and videos to include in your walkthrough.",
+      },
+    ],
+    [
       "expo-splash-screen",
       {
         backgroundColor: "#000000",

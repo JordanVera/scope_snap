@@ -1,8 +1,6 @@
 import {
   Banner,
   Button,
-  Card,
-  Chip,
   EmptyState,
   LoadingState,
   ScopeSuggestionCard,
@@ -11,7 +9,7 @@ import {
 import type { ScopeReview } from "@scopesnap/validators";
 import { TRPCClientError } from "@trpc/client";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import type { createMobileClient } from "@/lib/trpc";
 import { PricedReview } from "./priced-review";
 import { canApproveReviewItem, canReadReviewEstimate } from "./review-presenter";
@@ -38,13 +36,6 @@ const itemState: Record<Item["reviewState"], string> = {
   REJECTED: "Rejected",
   EDITED: "Edited",
 };
-
-const stageState = {
-  not_started: { label: "Not started", tone: "neutral" },
-  pending: { label: "Pending", tone: "warning" },
-  failed: { label: "Failed", tone: "danger" },
-  succeeded: { label: "Complete", tone: "success" },
-} as const;
 
 function scopeReadFailure(error: unknown): ScopeRead {
   const code = error instanceof TRPCClientError ? error.data?.code : undefined;
@@ -151,20 +142,6 @@ function ScopeContents({
           tone="danger"
           detail="Saved capture is still available above. Any suggestions already saved are shown below."
         />
-      ) : null}
-      {review.run && review.stages.length > 0 ? (
-        <Card>
-          <SectionHeader title="Processing stages" />
-          {review.stages.map((stage) => (
-            <View
-              key={stage.stage}
-              className="flex-row flex-wrap items-center justify-between gap-2"
-            >
-              <Text className="font-sans text-sm text-foreground">{stage.label}</Text>
-              <Chip {...stageState[stage.status]} />
-            </View>
-          ))}
-        </Card>
       ) : null}
       {!review.canEdit ? (
         <Banner

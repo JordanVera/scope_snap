@@ -15,8 +15,8 @@ import {
   type SyncCandidate,
 } from "./sync-plan";
 
-const storageNotConfiguredMessage = "Object storage is not configured.";
-const processingNotConfiguredMessage = "Media processing is not configured.";
+export const storageNotConfiguredMessage = "Object storage is not configured.";
+export const processingNotConfiguredMessage = "Media processing is not configured.";
 const apiUrl = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000";
 
 type Client = CreateTRPCClient<AppRouter>;
@@ -43,6 +43,16 @@ type Pause = "auth" | "config" | "offline";
 
 let running = false;
 let authPaused = false;
+
+// Returning from the system picker can trigger foreground sync. Don't let the
+// one-shot completion signal race a selection or the copies in a batch.
+const reservedVisits = new Set<string>();
+
+export function reserveVisit(walkthroughId: string) {
+  if (reservedVisits.has(walkthroughId)) return null;
+  reservedVisits.add(walkthroughId);
+  return () => reservedVisits.delete(walkthroughId);
+}
 
 function payloadObject(payload: string): {
   segmentId?: string | null;
@@ -638,6 +648,8 @@ async function markUploadsComplete(client: Client, organizationId: string): Prom
     if (visitUploadsRemaining(visit.id) > 0) {
       continue;
     }
+    const release = reserveVisit(visit.id);
+    if (!release) continue;
     try {
       await client.walkthroughs.uploadsComplete.mutate({ id: visit.id });
       db.runSync("UPDATE walkthroughs SET uploads_marked = 1 WHERE id = ?", [visit.id]);
@@ -646,6 +658,8 @@ async function markUploadsComplete(client: Client, organizationId: string): Prom
         throw error;
       }
       // Any other failure leaves uploads_marked at 0, so the next sync tries again.
+    } finally {
+      release();
     }
   }
 }

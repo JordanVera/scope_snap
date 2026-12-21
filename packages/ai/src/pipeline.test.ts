@@ -21,12 +21,18 @@ import {
 import { assembleDraft } from "./draft";
 
 describe("model catalog", () => {
-  it("uses a zero-retention transcription model and a verifier on the accuracy preset", () => {
+  it("uses a zero-retention transcription model and the free-tier scope model", () => {
     const resolved = resolveModels({ preset: "accuracy", allowNonZdr: false });
     expect(resolved.transcriptionModelId).toBe("microsoft/mai-transcribe-2");
-    expect(resolved.generatorModelId).toBe("anthropic/claude-opus-5.5");
-    expect(resolved.verifierModelId).toBe("openai/gpt-5.4");
+    expect(resolved.generatorModelId).toBe("alibaba/qwen3.8-omni-flash");
+    expect(resolved.fallbackModelId).toBe("alibaba/qwen3.8-omni-flash");
+    expect(resolved.verifierModelId).toBeNull();
     expect(resolved.transcriptionNeedsWav).toBe(true);
+    for (const preset of ["balanced", "fast"] as const) {
+      const other = resolveModels({ preset, allowNonZdr: false });
+      expect(other.generatorModelId).toBe("alibaba/qwen3.8-omni-flash");
+      expect(other.fallbackModelId).toBe("alibaba/qwen3.8-omni-flash");
+    }
   });
 
   it("rejects a non-retention transcription model until the company opts in", () => {
@@ -47,16 +53,26 @@ describe("model catalog", () => {
 
   it("rejects a model id that is not on the allowlist", () => {
     expect(() =>
-      resolveModels({ preset: "fast", allowNonZdr: true, scopeModelId: "openai/gpt-3.5-turbo" }),
+      resolveModels({
+        preset: "fast",
+        allowNonZdr: true,
+        scopeModelId: "openai/gpt-3.5-turbo",
+      }),
     ).toThrow(ModelNotAllowedError);
   });
 });
 
 describe("checkpoints", () => {
   it("skips a succeeded stage with the same input and reruns a failed one", () => {
-    expect(shouldSkipStage({ status: "succeeded", inputHash: "a", nextHash: "a" })).toBe(true);
-    expect(shouldSkipStage({ status: "succeeded", inputHash: "a", nextHash: "b" })).toBe(false);
-    expect(shouldSkipStage({ status: "failed", inputHash: "a", nextHash: "a" })).toBe(false);
+    expect(shouldSkipStage({ status: "succeeded", inputHash: "a", nextHash: "a" })).toBe(
+      true,
+    );
+    expect(shouldSkipStage({ status: "succeeded", inputHash: "a", nextHash: "b" })).toBe(
+      false,
+    );
+    expect(shouldSkipStage({ status: "failed", inputHash: "a", nextHash: "a" })).toBe(
+      false,
+    );
   });
 
   it("does not transcribe again when the rerun starts at observations", () => {
@@ -66,14 +82,29 @@ describe("checkpoints", () => {
 
   it("keeps a finished generation in place until someone asks to run again", async () => {
     const { planAiRun } = await import("./index");
-    expect(planAiRun({ hasPending: true, latestGeneration: 1, requestedStart: null, failedStage: null }).kind).toBe(
-      "busy",
-    );
     expect(
-      planAiRun({ hasPending: false, latestGeneration: 1, requestedStart: "observe", failedStage: null }),
+      planAiRun({
+        hasPending: true,
+        latestGeneration: 1,
+        requestedStart: null,
+        failedStage: null,
+      }).kind,
+    ).toBe("busy");
+    expect(
+      planAiRun({
+        hasPending: false,
+        latestGeneration: 1,
+        requestedStart: "observe",
+        failedStage: null,
+      }),
     ).toEqual({ kind: "start", generation: 2, start: "observe" });
     expect(
-      planAiRun({ hasPending: false, latestGeneration: 2, requestedStart: null, failedStage: "scope" }),
+      planAiRun({
+        hasPending: false,
+        latestGeneration: 2,
+        requestedStart: null,
+        failedStage: "scope",
+      }),
     ).toEqual({ kind: "start", generation: 2, start: "scope" });
   });
 });
@@ -178,7 +209,9 @@ describe("fixtures", () => {
         outputTokens: 0,
       });
       expect(draft.items.some((item) => item.title === requiredWork(name))).toBe(true);
-      expect(draft.checks.filter((check) => check.code === "DUPLICATE").length).toBeLessThanOrEqual(1);
+      expect(
+        draft.checks.filter((check) => check.code === "DUPLICATE").length,
+      ).toBeLessThanOrEqual(1);
       expect(draft.checks.some((check) => check.code === "CRITICAL_QUESTION")).toBe(true);
       expect(draft.checks.some((check) => check.code === "UNKNOWN_EVIDENCE")).toBe(true);
     }
@@ -211,7 +244,11 @@ describe("transcript corrections", () => {
         speakerLabel: null,
       },
     ];
-    const next = reviseTranscript({ segments: original, segmentId: "seg-1", text: "12 feet" });
+    const next = reviseTranscript({
+      segments: original,
+      segmentId: "seg-1",
+      text: "12 feet",
+    });
     expect(original[0]?.text).toBe("twelve feet");
     expect(original[0]?.revision).toBe(1);
     expect(next[0]?.revision).toBe(2);

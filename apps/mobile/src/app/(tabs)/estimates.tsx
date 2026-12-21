@@ -1,24 +1,70 @@
 import { useAuth } from "@clerk/expo";
 import {
+  Banner,
   Button,
   Card,
   Chip,
+  ConsentSheet,
   EmptyState,
+  ListRow,
+  LoadingState,
   Screen,
   SectionHeader,
 } from "@scopesnap/ui-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useRef, useState } from "react";
 import { useLocalWorkspace } from "@/capture/use-local-workspace";
+import { useCompanySession } from "@/lib/use-company-client";
 
 export default function EstimatesScreen() {
   const { orgId } = useAuth();
+  const { isCurrentCompany } = useCompanySession();
   const { current } = useLocalWorkspace(orgId);
   const target = current.kind === "ready" ? current.latestReview : null;
+  const projects = current.kind === "ready" && current.canRecord ? current.projects : [];
+  const [consent, setConsent] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const starting = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      starting.current = false;
+      setConsent(null);
+      setError(false);
+    }, [orgId]),
+  );
+
+  async function begin(projectId: string, accepted = false) {
+    if (starting.current || current.kind !== "ready" || !current.canRecord) return;
+    starting.current = true;
+    setError(false);
+    setConsent(null);
+    try {
+      const repo = await import("@/capture/repository");
+      if (!orgId || !isCurrentCompany() || !repo.readActiveOrganizationId(orgId)) {
+        starting.current = false;
+        return;
+      }
+      if (accepted) repo.acceptConsent();
+      if (!repo.hasConsent()) {
+        starting.current = false;
+        setConsent(projectId);
+        return;
+      }
+      const open = current.open.find(
+        (item) => item.projectId === projectId && item.status === "recording",
+      );
+      const id = open?.id ?? repo.startWalkthrough(projectId);
+      router.push(`/review/${id}`);
+    } catch {
+      starting.current = false;
+      setError(true);
+    }
+  }
   return (
     <Screen
       title="Estimates"
       eyebrow="Project pricing"
-      subtitle="Priced drafts live in walkthrough review."
+      subtitle="Start with photos and videos, or open a saved walkthrough."
       scroll
     >
       {target ? (
@@ -26,19 +72,52 @@ export default function EstimatesScreen() {
           <Chip label="Latest review on this phone" tone="neutral" />
           <SectionHeader
             title={target.projectName}
-            detail="Open the evidence and scope. Estimators and company admins can check available customer pricing online."
+            detail="Review evidence and suggested scope."
           />
           <Button
-            label="Open walkthrough review"
+            label="Open evidence"
             onPress={() => router.push(`/review/${target.id}`)}
           />
         </Card>
-      ) : (
+      ) : orgId && current.kind === "loading" ? (
+        <LoadingState label="Checking saved projects" />
+      ) : null}
+      {error ? (
+        <Banner
+          title="Could not open this project. Try again from Capture."
+          tone="danger"
+        />
+      ) : null}
+      {projects.length ? (
+        <Card>
+          <SectionHeader
+            title="Choose a saved project"
+            detail="Open Evidence without starting the camera."
+          />
+          {projects.map((project) => (
+            <ListRow
+              key={project.projectId}
+              title={project.name}
+              detail={[project.customerName, project.propertyName]
+                .filter(Boolean)
+                .join(" · ")}
+              onPress={() => void begin(project.projectId)}
+            />
+          ))}
+        </Card>
+      ) : null}
+      {!target && projects.length ? (
+        <Button
+          label="Open Capture"
+          variant="secondary"
+          onPress={() => router.push("/capture")}
+        />
+      ) : !target && (!orgId || current.kind !== "loading") ? (
         <EmptyState
           title={orgId ? "Start with a walkthrough" : "Choose a company"}
           detail={
             orgId
-              ? "This phone doesn’t list company estimates. Open Capture to find a walkthrough. Customer pricing, when available, needs a connection and estimating access."
+              ? "Open Capture to find a walkthrough or save a project on this phone."
               : "Select your company before opening a walkthrough review."
           }
           action={
@@ -48,7 +127,13 @@ export default function EstimatesScreen() {
             />
           }
         />
-      )}
+      ) : null}
+      {consent ? (
+        <ConsentSheet
+          onClose={() => setConsent(null)}
+          onAccept={() => void begin(consent, true)}
+        />
+      ) : null}
     </Screen>
   );
 }

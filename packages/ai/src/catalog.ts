@@ -41,7 +41,10 @@ export const transcriptionCatalog: Record<string, TranscriptionModel> = {
   "elevenlabs/scribe-v2": { id: "elevenlabs/scribe-v2", zdr: "none", needsWav: false },
 };
 
+const freeScopeModelId = "alibaba/qwen3.8-omni-flash";
+
 export const scopeCatalog: Record<string, ScopeModel> = {
+  [freeScopeModelId]: { id: freeScopeModelId, zdr: "all", role: "generator" },
   "anthropic/claude-opus-5.5": { id: "anthropic/claude-opus-5.5", zdr: "all", role: "generator" },
   "anthropic/claude-sonnet-5.5": { id: "anthropic/claude-sonnet-5.5", zdr: "all", role: "generator" },
   "anthropic/claude-haiku-5.5": { id: "anthropic/claude-haiku-5.5", zdr: "all", role: "generator" },
@@ -49,32 +52,35 @@ export const scopeCatalog: Record<string, ScopeModel> = {
   "google/gemini-3.7-flash": { id: "google/gemini-3.7-flash", zdr: "all", role: "fallback" },
 };
 
+// Free-tier stand-in. The paid preset models stay on the allowlist, and every live preset
+// uses the free model until the gateway account can call them.
 const presetDefaults: Record<
   AiPresetName,
   { transcription: string; generator: string; verifier: string | null; fallback: string }
 > = {
   accuracy: {
     transcription: "microsoft/mai-transcribe-2",
-    generator: "anthropic/claude-opus-5.5",
-    verifier: "openai/gpt-5.4",
-    fallback: "google/gemini-3.7-flash",
+    generator: freeScopeModelId,
+    verifier: null,
+    fallback: freeScopeModelId,
   },
   balanced: {
     transcription: "microsoft/mai-transcribe-2",
-    generator: "anthropic/claude-sonnet-5.5",
+    generator: freeScopeModelId,
     verifier: null,
-    fallback: "google/gemini-3.7-flash",
+    fallback: freeScopeModelId,
   },
   fast: {
     transcription: "microsoft/mai-transcribe-2",
-    generator: "anthropic/claude-haiku-5.5",
+    generator: freeScopeModelId,
     verifier: null,
-    fallback: "google/gemini-3.7-flash",
+    fallback: freeScopeModelId,
   },
 };
 
 /** Dollars per token. Used only when the gateway does not report a cost. */
 export const tokenPrices: Record<string, { input: string; output: string }> = {
+  "alibaba/qwen3.8-omni-flash": { input: "0.00000015", output: "0.00000047" },
   "anthropic/claude-opus-5.5": { input: "0.000004", output: "0.00002" },
   "anthropic/claude-sonnet-5.5": { input: "0.000002", output: "0.00001" },
   "anthropic/claude-haiku-5.5": { input: "0.0000001", output: "0.0000005" },

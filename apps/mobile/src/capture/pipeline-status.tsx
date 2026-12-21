@@ -1,47 +1,19 @@
-import { Banner, Button, Card, Chip } from "@scopesnap/ui-native";
+import { Banner, Button, Card, SectionHeader, StepRail } from "@scopesnap/ui-native";
 import type { PipelinePhase, ScopeReview } from "@scopesnap/validators";
 import { TRPCClientError } from "@trpc/client";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { View } from "react-native";
 import type { createMobileClient } from "@/lib/trpc";
-import { visitUploadsRemaining } from "./repository";
+import { pipelineSteps } from "./pipeline-steps";
 
 type Client = ReturnType<typeof createMobileClient>;
-type Tone = "neutral" | "success" | "warning" | "danger" | "suggested";
 
 const pollMs = 5000;
-const stopPhases: readonly PipelinePhase[] = ["awaiting_rooms", "ready_for_review", "failed"];
-
-const phaseDetail: Record<PipelinePhase, { tone: Tone; detail: string }> = {
-  not_started: {
-    tone: "neutral",
-    detail: "Your walkthrough is saved. Scope drafting starts once everything has uploaded.",
-  },
-  preparing_media: {
-    tone: "suggested",
-    detail: "Uploaded video and audio are being prepared for the AI.",
-  },
-  finding_rooms: {
-    tone: "suggested",
-    detail: "Listening for the rooms you announced and checking them against the video.",
-  },
-  awaiting_rooms: {
-    tone: "warning",
-    detail: "Check the rooms below. Nothing is drafted until you confirm them.",
-  },
-  drafting_scope: {
-    tone: "suggested",
-    detail: "Drafting scope for each room. Suggestions stay unconfirmed until you approve them.",
-  },
-  ready_for_review: {
-    tone: "success",
-    detail: "Review the suggested scope. Approving an item updates the draft estimate.",
-  },
-  failed: {
-    tone: "danger",
-    detail: "Processing stopped. Your capture is safe. Try again, and check the failed stage below.",
-  },
-};
+const stopPhases: readonly PipelinePhase[] = [
+  "awaiting_rooms",
+  "ready_for_review",
+  "failed",
+];
 
 type Read =
   | { kind: "loading" }
@@ -49,44 +21,42 @@ type Read =
   | { kind: "error" }
   | { kind: "ready"; review: ScopeReview };
 
-function uploadsLeft(walkthroughId: string): number {
-  try {
-    return visitUploadsRemaining(walkthroughId);
-  } catch {
-    return 0;
-  }
-}
-
-/**
- * One line that says where a finished walkthrough is. Phone upload comes first, then the server's
- * named phase. It polls while work continues and stops once the run needs a person.
- */
 export function PipelineStatus({
   client,
   walkthroughId,
   pollKey,
   onPhase,
+  showingScope,
+  remaining,
+  saving,
+  online,
+  syncing,
+  configurationError,
 }: {
   client: Client;
   walkthroughId: string;
   /** Change this to read again after the person confirms rooms. */
   pollKey: number;
-  onPhase: (phase: PipelinePhase, review: ScopeReview) => void;
+  onPhase: (phase: PipelinePhase) => void;
+  showingScope: boolean;
+  remaining: number;
+  saving: boolean;
+  online: boolean;
+  syncing: boolean;
+  configurationError: string | null;
 }) {
   const [read, setRead] = useState<Read>({ kind: "loading" });
-  const [left, setLeft] = useState(() => uploadsLeft(walkthroughId));
   const [retrying, setRetrying] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
   const [tick, setTick] = useState(0);
-  const phaseCallback = useRef(onPhase);
-  phaseCallback.current = onPhase;
+  const checkServer = online && !saving && remaining === 0;
 
   useEffect(() => {
+    if (!checkServer) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
     const run = async () => {
-      setLeft(uploadsLeft(walkthroughId));
       let again = true;
       try {
         const review = await client.scope.review.query(
@@ -95,7 +65,7 @@ export function PipelineStatus({
         );
         if (!active) return;
         setRead({ kind: "ready", review });
-        phaseCallback.current(review.pipeline.phase, review);
+        onPhase(review.pipeline.phase);
         again = !stopPhases.includes(review.pipeline.phase);
       } catch (error) {
         if (!active) return;
@@ -110,7 +80,7 @@ export function PipelineStatus({
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [client, walkthroughId, pollKey, tick]);
+  }, [client, walkthroughId, pollKey, tick, checkServer, onPhase]);
 
   const retry = useCallback(async () => {
     setRetrying(true);
@@ -125,62 +95,89 @@ export function PipelineStatus({
     }
   }, [client, walkthroughId]);
 
-  if (read.kind === "loading") {
-    return (
-      <Card>
-        <Text className="font-sans text-base text-muted">Checking progress</Text>
-      </Card>
-    );
-  }
-  if (read.kind === "error") {
+  if (checkServer && read.kind === "error") {
     return (
       <Banner
         title="Could not check progress"
         tone="warning"
         detail="Your capture is safe. Check your connection."
         action={
-          <Button label="Try again" variant="secondary" onPress={() => setTick((value) => value + 1)} />
+          <Button
+            label="Try again"
+            variant="secondary"
+            onPress={() => setTick((value) => value + 1)}
+          />
         }
       />
     );
   }
 
-  const uploading = left > 0;
-  const phase: PipelinePhase = read.kind === "ready" ? read.review.pipeline.phase : "not_started";
-  const label = uploading
-    ? "Uploading"
-    : read.kind === "waiting"
-      ? "Waiting to sync"
-      : read.review.pipeline.label;
-  const detail = uploading
-    ? `${left} ${left === 1 ? "item is" : "items are"} still uploading. Keep the app open on a good connection.`
-    : read.kind === "waiting"
-      ? "The walkthrough has not reached the server yet. It syncs when you are online."
-      : phaseDetail[phase].detail;
-  const tone: Tone = uploading || read.kind === "waiting" ? "warning" : phaseDetail[phase].tone;
+  const review = checkServer && read.kind === "ready" ? read.review : null;
+  if (checkServer && read.kind === "loading" && !configurationError) {
+    return <SectionHeader title="Checking progress" />;
+  }
+  const phase = review?.pipeline.phase ?? "not_started";
+  const steps = pipelineSteps({
+    remaining,
+    saving,
+    waitingForSync: !online || (remaining > 0 && !syncing) || read.kind === "waiting",
+    phase,
+    stages: review?.stages ?? [],
+  });
+  const blocked =
+    configurationError ??
+    (review && !review.processingConfigured
+      ? "Media processing is not configured."
+      : null);
+  const paused = phase === "awaiting_rooms";
+  const complete = phase === "ready_for_review";
+  // ScopeApprovalList carries its own sample and configuration banners.
+  if (complete && showingScope) return null;
 
   return (
-    <Card>
-      <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <Text accessibilityRole="header" className="font-display text-xl text-foreground">
-          {label}
-        </Text>
-        <Chip label={uploading ? "Phone to server" : phase.replace(/_/g, " ")} tone={tone} />
-      </View>
-      <Text className="font-sans text-base text-muted">{detail}</Text>
-      {read.kind === "ready" && read.review.mock ? (
+    <View className="gap-3">
+      {!paused && (review?.mock || review?.run?.mock) ? (
         <Banner
           title="Sample results"
           tone="warning"
-          detail="AI is not configured for this company, so rooms and scope are sample data, not read from your video."
+          detail="Rooms and scope are sample data, not results from your files."
         />
       ) : null}
-      {phase === "failed" && !uploading ? (
+      {blocked ? (
+        <Banner title={blocked} tone="warning" detail="Saved files stay on this phone." />
+      ) : null}
+      {paused ? (
+        <SectionHeader
+          title="Confirm rooms"
+          detail="Check the rooms before scope is drafted."
+        />
+      ) : complete ? (
+        <SectionHeader
+          title="Ready for review"
+          detail="Suggestions need your approval."
+        />
+      ) : !blocked || remaining > 0 || phase === "failed" ? (
+        <Card>
+          {review &&
+          !steps.some((step) => step.state === "active" || step.state === "waiting") ? (
+            <SectionHeader title={review.pipeline.label} />
+          ) : null}
+          <StepRail steps={steps} />
+        </Card>
+      ) : null}
+      {phase === "failed" ? (
         <>
-          {retryFailed ? <Banner title="Could not start the retry" tone="danger" /> : null}
+          <Banner
+            title="Processing stopped"
+            tone="danger"
+            detail="Your evidence is safe. Retry the failed run."
+          />
+          {retryFailed ? (
+            <Banner title="Could not start the retry" tone="danger" />
+          ) : null}
           <Button label="Try again" variant="secondary" busy={retrying} onPress={retry} />
         </>
       ) : null}
-    </Card>
+    </View>
   );
 }

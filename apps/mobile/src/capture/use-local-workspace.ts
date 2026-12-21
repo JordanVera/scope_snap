@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import type { OpenWalkthrough } from "./repository";
+import type { CaptureProject, OpenWalkthrough } from "./repository";
 import { isExpoGo } from "./runtime";
 
 type Snapshot =
@@ -8,6 +8,7 @@ type Snapshot =
   | {
       kind: "ready";
       open: readonly OpenWalkthrough[];
+      projects: readonly CaptureProject[];
       latestReview: OpenWalkthrough | null;
       waiting: number;
       attention: number;
@@ -39,6 +40,7 @@ export function useLocalWorkspace(orgId: string | null | undefined, refreshing =
               value: {
                 kind: "ready",
                 open: home.openWalkthroughs,
+                projects: home.projects,
                 latestReview: repo.latestLocalReview(orgId),
                 canRecord: home.canRecord,
                 ...repo.countOutbox(organizationId),

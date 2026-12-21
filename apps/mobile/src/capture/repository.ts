@@ -93,6 +93,7 @@ export type WalkthroughView = {
   id: string;
   projectId: string;
   projectName: string;
+  uploadsMarked: boolean;
   customerName: string;
   propertyName: string;
   status: "recording" | "review";
@@ -610,9 +611,9 @@ export function canStartQuick(clerkOrganizationId: string): boolean {
 
 export function getWalkthrough(walkthroughId: string): WalkthroughView | null {
   const db = getDatabase();
-  const row = db.getFirstSync<WalkthroughRow>(
+  const row = db.getFirstSync<WalkthroughRow & { uploads_marked: number }>(
     `SELECT id, organization_id, project_id, project_name, customer_name, property_name,
-            status, interrupted, active_area_id, active_area_name
+            status, interrupted, active_area_id, active_area_name, uploads_marked
      FROM walkthroughs WHERE id = ?`,
     [walkthroughId],
   );
@@ -625,6 +626,7 @@ export function getWalkthrough(walkthroughId: string): WalkthroughView | null {
     id: row.id,
     projectId: row.project_id,
     projectName: row.project_name,
+    uploadsMarked: row.uploads_marked === 1,
     customerName: row.customer_name,
     propertyName: row.property_name,
     status: statusOf(row.status),
@@ -842,10 +844,10 @@ export async function saveVideoSegment(input: {
   bookmarks: readonly { offsetMs: number }[];
 }): Promise<void> {
   const relativePath = await commitRelativeFile(input.walkthroughId, input.cacheUri, "mp4");
-  const db = getDatabase();
-  const walkthrough = requireWalkthrough(db, input.walkthroughId);
-  const segmentId = createId();
   try {
+    const db = getDatabase();
+    const walkthrough = requireWalkthrough(db, input.walkthroughId);
+    const segmentId = createId();
     db.withTransactionSync(() => {
       db.runSync(
         `INSERT INTO segments (
@@ -921,9 +923,9 @@ export async function saveVoiceSegment(input: {
 
 export async function savePhoto(walkthroughId: string, cacheUri: string): Promise<void> {
   const relativePath = await commitRelativeFile(walkthroughId, cacheUri, "jpg");
-  const db = getDatabase();
-  const walkthrough = requireWalkthrough(db, walkthroughId);
   try {
+    const db = getDatabase();
+    const walkthrough = requireWalkthrough(db, walkthroughId);
     db.withTransactionSync(() => {
       insertEntry(db, { walkthrough, type: "photo", relativePath });
     });
