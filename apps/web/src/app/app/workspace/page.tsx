@@ -1,3 +1,4 @@
+import { AiSettingsForm } from "@/components/workspace/ai-settings-form";
 import { OrganizationProfilePanel } from "@/components/workspace/organization-profile-panel";
 import { SettingsForm } from "@/components/workspace/settings-form";
 import { loadWorkspace } from "@/server/caller";
@@ -20,10 +21,11 @@ export default async function WorkspacePage() {
       <p className="text-muted mt-4 text-sm">Role {loaded.workspace.role}</p>
       <p className="text-muted mt-4 max-w-xl text-sm leading-relaxed">
         The company name, invites, and roles are managed in Clerk. Currency and proposal text are
-        stored here. The price book is not in this build.
+        stored here.
       </p>
       <div className="mt-10">
         <SettingsForm workspace={loaded.workspace} />
+        <AiSettingsForm settings={await loaded.caller.aiSettings.current()} />
       </div>
       <div className="mt-12">
         <OrganizationProfilePanel />

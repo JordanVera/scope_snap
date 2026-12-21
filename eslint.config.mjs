@@ -65,6 +65,14 @@ export default tseslint.config(
               message: "The phone receives presigned URLs. It does not import object storage credentials.",
             },
             {
+              name: "@scopesnap/ai",
+              message: "The phone does not call models or hold provider keys.",
+            },
+            {
+              name: "@scopesnap/estimating",
+              message: "Money is calculated on the server. The phone displays decimal strings.",
+            },
+            {
               name: "@scopesnap/api",
               message: "Import AppRouter as a type only: import type { AppRouter } from \"@scopesnap/api\".",
               allowTypeImports: true,

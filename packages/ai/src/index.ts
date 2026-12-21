@@ -1,0 +1,51 @@
+export {
+  scopeCatalog,
+  transcriptionCatalog,
+  aiScopeTaskId,
+  byokForModel,
+  aiPresets,
+  aiStages,
+  coverageNote,
+  embeddingModelId,
+  imageCap,
+  mockBanner,
+  ModelNotAllowedError,
+  promptVersion,
+  planAiRun,
+  resolveModels,
+  shouldSkipStage,
+  stageLabels,
+  stagesFrom,
+  walkthroughScopeKey,
+} from "./catalog";
+export type { AiPresetName, AiStageName, ResolvedModels } from "./catalog";
+export { estimateTokenCost } from "./cost";
+export { reviewChecks, normalizeTitle } from "./checks";
+export type { CheckCode, ScopeCheckDraft } from "./checks";
+export { assembleDraft, draftFromMock, draftFromProvider } from "./draft";
+export type { DraftGap, DraftItem, DraftObservation, DraftQuestion, ScopeDraft } from "./draft";
+export { fixtureModelOutput, fixtureNames, fixturePacket, requiredWork } from "./fixtures";
+export type { FixtureName } from "./fixtures";
+export { createGatewayStructured, createGatewayTranscription } from "./gateway";
+export { phraseList, tradeGlossary } from "./glossary";
+export { citeCount, groundCites, knownArea } from "./grounding";
+export { inputHash } from "./hash";
+export { mockGaps, mockObservations, mockQuestions, mockScope, mockTranscript } from "./mock";
+export { packetIds } from "./packet";
+export type { EvidencePacket, PacketIds, PacketMeasurement, PacketSegment } from "./packet";
+export { gapPrompt, observePrompt, questionPrompt, scopePrompt, verifierPrompt } from "./prompts";
+export type { GenerationUsage, StructuredProvider, TranscriptDraft, TranscriptionProvider } from "./provider";
+export { classifyQuantity } from "./quantity";
+export type { QuantityDecision } from "./quantity";
+export {
+  citesSchema,
+  gapOutputSchema,
+  observationOutputSchema,
+  questionOutputSchema,
+  scopeOutputSchema,
+  verifierOutputSchema,
+} from "./schemas";
+export type { Cites, GapOutput, ObservationOutput, QuestionOutput, ScopeOutput, VerifierOutput } from "./schemas";
+export { reviseTranscript } from "./revise";
+export type { RevisionSegment } from "./revise";
+export { decryptSecret, encryptSecret, last4 } from "./secrets";

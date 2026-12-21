@@ -201,7 +201,7 @@ importers:
         version: 11.36.8(@trpc/server@11.36.8(@types/ws@7.4.7)(next@16.5.1(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3))(typescript@5.9.3)
       '@trpc/server':
         specifier: ^11.7.2
-        version: 11.36.8(@types/ws@7.4.7)(next@16.5.1(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3)
+        version: 11.36.8(@types/ws@7.4.7)(next@16.5.1(@babel/core@7.29.17)(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3)
       next:
         specifier: ^16.0.7
         version: 16.5.1(@babel/core@7.29.17)(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -239,6 +239,12 @@ importers:
 
   apps/worker:
     dependencies:
+      '@scopesnap/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
+      '@scopesnap/api':
+        specifier: workspace:*
+        version: link:../../packages/api
       '@scopesnap/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -250,7 +256,7 @@ importers:
         version: link:../../packages/storage
       '@trigger.dev/sdk':
         specifier: ^4.4.1
-        version: 4.9.7(react@19.3.0)(zod@4.6.7)
+        version: 4.9.7(ai@7.1.5(zod@4.6.7))(react@19.3.0)(zod@4.6.7)
     devDependencies:
       '@scopesnap/config':
         specifier: workspace:*
@@ -268,8 +274,36 @@ importers:
         specifier: 'catalog:'
         version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)
 
+  packages/ai:
+    dependencies:
+      ai:
+        specifier: ^7.0.31
+        version: 7.1.5(zod@4.6.7)
+      decimal.js:
+        specifier: ^10.6.0
+        version: 10.6.0
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@scopesnap/config':
+        specifier: workspace:*
+        version: link:../config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.7
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)
+
   packages/api:
     dependencies:
+      '@scopesnap/ai':
+        specifier: workspace:*
+        version: link:../ai
       '@scopesnap/auth':
         specifier: workspace:*
         version: link:../auth
@@ -279,6 +313,9 @@ importers:
       '@scopesnap/domain':
         specifier: workspace:*
         version: link:../domain
+      '@scopesnap/estimating':
+        specifier: workspace:*
+        version: link:../estimating
       '@scopesnap/storage':
         specifier: workspace:*
         version: link:../storage
@@ -287,10 +324,10 @@ importers:
         version: link:../validators
       '@trigger.dev/sdk':
         specifier: ^4.4.1
-        version: 4.9.7(react@19.3.0)(zod@4.6.7)
+        version: 4.9.7(ai@7.1.5(zod@4.6.7))(react@19.3.0)(zod@4.6.7)
       '@trpc/server':
         specifier: ^11.7.2
-        version: 11.36.8(@types/ws@7.4.7)(next@16.5.1(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3)
+        version: 11.36.8(@types/ws@7.4.7)(next@16.5.1(@babel/core@7.29.17)(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3)
     devDependencies:
       '@scopesnap/config':
         specifier: workspace:*
@@ -388,6 +425,25 @@ importers:
         specifier: 'catalog:'
         version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)
 
+  packages/estimating:
+    dependencies:
+      decimal.js:
+        specifier: ^10.6.0
+        version: 10.6.0
+    devDependencies:
+      '@scopesnap/config':
+        specifier: workspace:*
+        version: link:../config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.7
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)
+
   packages/storage:
     dependencies:
       '@aws-sdk/client-s3':
@@ -467,6 +523,22 @@ packages:
 
   '@adraffy/ens-normalize@1.11.1':
     resolution: {integrity: sha512-nhCBV3quEgesuf7c7KYfperqSS14T8bYuvJ8PcLJp6znkZpFc0AuW4qBtr8eKVyPPe/8RSr7sglCWPU5eaxwKQ==}
+
+  '@ai-sdk/gateway@4.0.167':
+    resolution: {integrity: sha512-VonYPckLc/AtydRUcgEj0NbazkY65uHBcpp/V1KyIPpofIqL+HaP2hjf86qRq7GLPuhDQtoxQi0JUW3rtqipSg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/provider-utils@5.0.92':
+    resolution: {integrity: sha512-Eg94P7wF2/iaVn5hYcpbfCbvy+6PO9e7srTQS9+6sx/rXyzcP00iOrTz4inRjfsV5m+csThYt5jg6WR04GLY/g==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/provider@4.0.40':
+    resolution: {integrity: sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA==}
+    engines: {node: '>=22'}
 
   '@alloc/quick-lru@5.3.0':
     resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
@@ -3004,6 +3076,10 @@ packages:
   '@ungap/structured-clone@1.4.0':
     resolution: {integrity: sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==}
 
+  '@vercel/oidc@3.2.0':
+    resolution: {integrity: sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug==}
+    engines: {node: '>= 20'}
+
   '@visx/curve@4.0.1-alpha.0':
     resolution: {integrity: sha512-jRu61Uz274pV1zyioXmboyrLutYbnKsgjj4njSGCnhdXj5GkZvZbg+ThDb6oOzoAnJOBRLz4rzPlWvNJOzuVMg==}
 
@@ -3093,6 +3169,9 @@ packages:
     resolution: {integrity: sha512-8WiRPaKk/wNNRZhB2eVhpR/JW7/aqTCMoZhgVUCujuzDmxxmGvsosMxdCG4NAdYkoyozAHCX8/xLtlWUn5mNdQ==}
     engines: {node: '>=22'}
 
+  '@workflow/serde@4.1.0':
+    resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
+
   '@xmldom/xmldom@0.8.15':
     resolution: {integrity: sha512-/5NV/vDALVFDXgLmfsy9TRCBlKwO2LNBFzpzvb9iIj+jR+eSc6DLYYvVOdivT/jm7MtU6TebYuRmzEOI7w40UA==}
     engines: {node: '>=10.0.0'}
@@ -3155,6 +3234,12 @@ packages:
     resolution: {integrity: sha512-o9iM2eTePg7zrZQNoC80Dgljvz53u6MT0EPeBshRKipEl2K3825mthxQCGsYkHob7pFZ/VCwKXMJJ5qa8Z44EA==}
     engines: {node: '>=18.18'}
     hasBin: true
+
+  ai@7.1.5:
+    resolution: {integrity: sha512-6d/PNtC8xld2BgqLedvrjTfGuR3i8Blw3kWFdQzUb2cvYBgtujIqrE5qMG1uHdMZfLkUipUBHmGYdNLO4gKWyg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
 
   ajv@6.15.0:
     resolution: {integrity: sha512-fgFx7Hfoq60ytK2c7DhnF8jIvzYgOMxfugjLOSMHjLIPgenqa7S7oaagATUq99mV6IYvN2tRmC0wnTYX6iPbMw==}
@@ -3597,6 +3682,9 @@ packages:
     peerDependenciesMeta:
       supports-color:
         optional: true
+
+  decimal.js@10.6.0:
+    resolution: {integrity: sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==}
 
   deep-eql@5.0.2:
     resolution: {integrity: sha512-h5k/5U50IJJFpzfL6nO9jaaumfjO/f2NjK/oYB2Djzm4p9L+3T9qWpZqZ2hAbLPuuYq9wrU08WQyBTL5GbPk5Q==}
@@ -4410,6 +4498,9 @@ packages:
 
   json-schema-traverse@1.0.0:
     resolution: {integrity: sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==}
+
+  json-schema@0.4.0:
+    resolution: {integrity: sha512-es94M3nTIfsEPisRafak+HDLfHXnKBhV3vU5eqPcS3flIWqcxJWgXHXiey3YrpaNsanY5ei1VoYEbOzijuq9BA==}
 
   json-stable-stringify-without-jsonify@1.0.1:
     resolution: {integrity: sha512-Bdboy+l7tA3OGW6FjyFHWkP5LuByj1Tk33Ljyq0axyzdk9//JSi2u3fP1QSmd1KNwq6VOKYGlAu87CisVir6Pw==}
@@ -6040,6 +6131,25 @@ snapshots:
       typescript: 5.9.3
 
   '@adraffy/ens-normalize@1.11.1': {}
+
+  '@ai-sdk/gateway@4.0.167(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
+      '@vercel/oidc': 3.2.0
+      zod: 4.6.7
+
+  '@ai-sdk/provider-utils@5.0.92(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@standard-schema/spec': 1.1.0
+      '@workflow/serde': 4.1.0
+      eventsource-parser: 3.1.1
+      zod: 4.6.7
+
+  '@ai-sdk/provider@4.0.40':
+    dependencies:
+      json-schema: 0.4.0
 
   '@alloc/quick-lru@5.3.0': {}
 
@@ -8587,7 +8697,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@trigger.dev/sdk@4.9.7(react@19.3.0)(zod@4.6.7)':
+  '@trigger.dev/sdk@4.9.7(ai@7.1.5(zod@4.6.7))(react@19.3.0)(zod@4.6.7)':
     dependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/semantic-conventions': 1.41.1
@@ -8595,6 +8705,7 @@ snapshots:
       uncrypto: 0.1.3
       zod: 4.6.7
     optionalDependencies:
+      ai: 7.1.5(zod@4.6.7)
       react: 19.3.0
     transitivePeerDependencies:
       - bufferutil
@@ -8603,10 +8714,10 @@ snapshots:
 
   '@trpc/client@11.36.8(@trpc/server@11.36.8(@types/ws@7.4.7)(next@16.5.1(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3))(typescript@5.9.3)':
     dependencies:
-      '@trpc/server': 11.36.8(@types/ws@7.4.7)(next@16.5.1(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3)
+      '@trpc/server': 11.36.8(@types/ws@7.4.7)(next@16.5.1(@babel/core@7.29.17)(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3)
       typescript: 5.9.3
 
-  '@trpc/server@11.36.8(@types/ws@7.4.7)(next@16.5.1(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3)':
+  '@trpc/server@11.36.8(@types/ws@7.4.7)(next@16.5.1(@babel/core@7.29.17)(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(typescript@5.9.3)':
     dependencies:
       typescript: 5.9.3
     optionalDependencies:
@@ -8848,6 +8959,8 @@ snapshots:
 
   '@ungap/structured-clone@1.4.0': {}
 
+  '@vercel/oidc@3.2.0': {}
+
   '@visx/curve@4.0.1-alpha.0':
     dependencies:
       '@visx/vendor': 4.0.0-alpha.0
@@ -9002,6 +9115,8 @@ snapshots:
     dependencies:
       '@wallet-standard/base': 1.1.1
 
+  '@workflow/serde@4.1.0': {}
+
   '@xmldom/xmldom@0.8.15': {}
 
   '@xmldom/xmldom@0.9.12': {}
@@ -9041,6 +9156,13 @@ snapshots:
   agent-base@7.1.4: {}
 
   agent-cli-detector@0.1.8: {}
+
+  ai@7.1.5(zod@4.6.7):
+    dependencies:
+      '@ai-sdk/gateway': 4.0.167(zod@4.6.7)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.92(zod@4.6.7)
+      zod: 4.6.7
 
   ajv@6.15.0:
     dependencies:
@@ -9500,6 +9622,8 @@ snapshots:
   debug@4.4.3:
     dependencies:
       ms: 2.1.3
+
+  decimal.js@10.6.0: {}
 
   deep-eql@5.0.2: {}
 
@@ -10318,6 +10442,8 @@ snapshots:
   json-schema-traverse@0.4.1: {}
 
   json-schema-traverse@1.0.0: {}
+
+  json-schema@0.4.0: {}
 
   json-stable-stringify-without-jsonify@1.0.1: {}
 

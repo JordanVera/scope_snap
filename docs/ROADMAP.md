@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status:** Phase 0 through Phase 4 are in this repository. Phase 4 sync, private storage, and media jobs are code. A live R2 bucket, a Trigger.dev deploy, and a device playback check were not run. Later phases are not started.
+**Status:** Phase 0 through Phase 6 are in this repository. A live R2 bucket, a Trigger.dev deploy, a live model call, and a device playback check were not run. Phases 7 through 9 are not started.
 
 ## Phase 0 — Architecture
 
@@ -30,11 +30,11 @@ Not run: a live R2 bucket, a Trigger.dev deploy, and playback on a physical phon
 
 ## Phase 5 — AI scope
 
-Transcription, observations, scope, evidence links, follow-up questions, gap suggestions, review UI. Suggestions require approval. Stages retry without repeating finished work.
+In the repo. Transcription, observations, scope, evidence links, follow-up questions, gap suggestions, and the review screens. Suggestions stay suggestions until a person approves them. A succeeded stage is skipped on retry. Empty gateway credentials use the labeled mock, which has no prices. A live model call was not run.
 
 ## Phase 6 — Price book and estimates
 
-Company price book, CSV, matching, deterministic engine, mobile review, web editor, versions. Historical estimates do not change when the price book changes.
+In the repo. Company price book, CSV preview and commit, match order, the decimal engine, web editor, and mobile priced review. A saved version keeps its amounts after the book changes. The local development database accepted migrations `20261215120000_phase5_ai_scope` and `20261215130000_phase6_price_book`. That is not a hosted deploy. The phone was not checked on a device. Embeddings are not called.
 
 ## Phase 7 — Proposals
 

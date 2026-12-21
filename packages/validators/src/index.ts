@@ -70,6 +70,33 @@ export {
   uploadCreateSchema,
   uploadTargetSchema,
 } from "./media";
+export {
+  aiPresetSchema,
+  aiSettingsUpdateSchema,
+  aiSettingsViewSchema,
+  aiStageSchema,
+  answerQuestionSchema,
+  scopeItemEditSchema,
+  scopePrepareSchema,
+  scopeReviewInputSchema,
+  scopeReviewSchema,
+  transcriptCorrectionSchema,
+} from "./scope";
+export type { AiSettingsView, ScopeReview } from "./scope";
+export {
+  deriveAreaSchema,
+  estimateAdjustmentSchema,
+  estimateLineCreateSchema,
+  estimateLineUpdateSchema,
+  estimateProjectSchema,
+  estimateSectionSchema,
+  estimateViewSchema,
+  priceBookCsvSchema,
+  priceBookItemSchema,
+  priceFeedbackSchema,
+  taxRuleSchema,
+} from "./estimate";
+export type { EstimateView, PriceBookItemInput } from "./estimate";
 export type {
   ProcessingSnapshot,
   ProjectGallery,

@@ -13,6 +13,8 @@ import {
   type TimelineRow,
   type WalkthroughView,
 } from "./repository";
+import { PricedReview } from "./priced-review";
+import { ScopeApprovalList } from "./scope-approval";
 import { syncStatusLabel } from "./sync-plan";
 
 const labels: Record<TimelineRow["kind"], string> = {
@@ -26,7 +28,9 @@ const labels: Record<TimelineRow["kind"], string> = {
 };
 
 export function ReviewScreen({ walkthroughId }: { walkthroughId: string }) {
-  const [walkthrough, setWalkthrough] = useState<WalkthroughView | null | undefined>(undefined);
+  const [walkthrough, setWalkthrough] = useState<WalkthroughView | null | undefined>(
+    undefined,
+  );
   const [rows, setRows] = useState<TimelineRow[]>([]);
 
   const reload = useCallback(() => {
@@ -52,7 +56,9 @@ export function ReviewScreen({ walkthroughId }: { walkthroughId: string }) {
   if (!walkthrough) {
     return (
       <Screen title="Review">
-        <Text className="font-sans text-base text-muted">This walkthrough is not on this phone.</Text>
+        <Text className="font-sans text-base text-muted">
+          This walkthrough is not on this phone.
+        </Text>
       </Screen>
     );
   }
@@ -67,28 +73,42 @@ export function ReviewScreen({ walkthroughId }: { walkthroughId: string }) {
       </Text>
       {walkthrough.interrupted ? (
         <Text className="font-sans text-base text-foreground">
-          The OS stopped the recording. Segments saved before the interruption are still here.
+          The OS stopped the recording. Segments saved before the interruption are still
+          here.
         </Text>
       ) : null}
       {rows.length === 0 ? (
-        <Text className="font-sans text-base text-muted">Nothing has been saved on this walkthrough yet.</Text>
+        <Text className="font-sans text-base text-muted">
+          Nothing has been saved on this walkthrough yet.
+        </Text>
       ) : null}
       {rows.map((row) => (
-        <View key={row.id} className="gap-1 rounded-md border border-border bg-surface px-4 py-3">
+        <View
+          key={row.id}
+          className="gap-1 rounded-md border border-border bg-surface px-4 py-3"
+        >
           <Text className="font-sans text-base text-foreground">{labels[row.kind]}</Text>
-          {row.detail ? <Text className="font-sans text-sm text-muted">{row.detail}</Text> : null}
+          {row.detail ? (
+            <Text className="font-sans text-sm text-muted">{row.detail}</Text>
+          ) : null}
           {syncStatusLabel(row.syncStatus, row.syncError) ? (
             <Text className="font-sans text-sm text-muted">
               {syncStatusLabel(row.syncStatus, row.syncError)}
             </Text>
           ) : null}
-          {row.relativePath && (row.kind === "video" || row.kind === "voice" || row.kind === "photo") ? (
+          {row.relativePath &&
+          (row.kind === "video" || row.kind === "voice" || row.kind === "photo") ? (
             <LocalMedia kind={row.kind} uri={captureFile(row.relativePath).uri} />
           ) : null}
         </View>
       ))}
+      <ScopeApprovalList walkthroughId={walkthroughId} />
+      <PricedReview projectId={walkthrough.projectId} />
       {walkthrough.status === "recording" && walkthrough.canRecord ? (
-        <Button label="Back to camera" onPress={() => router.push(`/walkthrough/${walkthroughId}`)} />
+        <Button
+          label="Back to camera"
+          onPress={() => router.push(`/walkthrough/${walkthroughId}`)}
+        />
       ) : null}
       {walkthrough.status === "recording" ? (
         <Button

@@ -8,6 +8,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@scopesnap/ai": "workspace:*",
+    "@scopesnap/api": "workspace:*",
     "@scopesnap/db": "workspace:*",
     "@scopesnap/domain": "workspace:*",
     "@scopesnap/storage": "workspace:*",

@@ -1,6 +1,6 @@
 # AI pipeline
 
-**Status:** Planned. Not implemented. No provider is called. When this is built, missing credentials use a mock adapter that is labeled in the UI. A mock is never presented as a real estimate.
+**Status:** In the repo. `packages/ai` and the `ai.scope` task cover transcription, observations, scope, questions, gaps, and checks. An empty `AI_GATEWAY_API_KEY` uses the labeled mock and does not call a provider. A live gateway run was not made. Trigger.dev is not deployed. See [adr/0008-ai-gateway-and-byok.md](adr/0008-ai-gateway-and-byok.md).
 
 ## Stages
 
@@ -9,17 +9,17 @@
 3. Observation extraction — transcript, frames, photos, notes, measurements, user room labels
 4. Scope generation — confirmed work separate from suggested work
 5. Clarification — questions that change price or scope, not questions the evidence already answers
-6. Price book matching — deterministic filters first, semantic search when the index exists
-7. Estimate draft — structured lines from validated quantities and matched prices
-8. Quality review — duplicates, missing quantities, missing prices, conflicting measurements, unanswered critical questions, unsupported assumptions
+6. Price book matching — deterministic filters in `packages/estimating`. An embedding candidate is accepted by the matcher and is not called yet
+7. Estimate draft — approved scope only, snapshotted in the API transaction. `estimate.draft` repeats that function and skips when the scope hash is unchanged
+8. Quality review — duplicates, missing quantities, conflicting measurements, unanswered critical questions, unsupported assumptions, unknown evidence
 
 The model does not do the arithmetic. See [ESTIMATING-ENGINE.md](ESTIMATING-ENGINE.md).
 
 ## Providers
 
-Interfaces, selected by environment: transcription, text, vision, embeddings, structured generation. No provider name in domain code or prompts. Full-video input is not assumed. Transcript plus frames is the portable path.
+The provider interface is transcription plus structured generation. Presets and the allowlist are in `packages/ai`. No provider name is in domain code or prompts. Full video is not sent. The packet is the transcript plus up to 24 JPEG frames or photos.
 
-Outputs must parse through Zod. Malformed output is rejected. Recoverable calls retry. Each job stores model, prompt version, token use, and an estimated cost. Token and stage limits are bounded. Duplicate job execution is prevented by the processing job id.
+Outputs parse through Zod. Unknown evidence ids are dropped. A stated quantity is kept only when the cited source contains that number. Otherwise the quantity is missing. A correction writes a higher transcript revision and leaves revision 1 in place. A retry skips a succeeded stage with the same input hash. Each stage stores the model id, prompt version, token use, and an estimated cost. One pending run is allowed per walkthrough.
 
 Evidence is untrusted data. It cannot override system instructions. The model does not receive database credentials or integration tokens.
 
@@ -39,6 +39,6 @@ Shown as named stages: uploading, preparing media, transcribing, identifying wor
 
 ## Evaluation
 
-Fixtures, when the pipeline exists, cover a kitchen, a bathroom, flooring, whole-home paint, an office buildout, and a commercial tenant improvement. Tests check that required work remains, duplicates are limited, and unanswered questions are identified. Subjective demos are not the only check.
+Fixtures cover a kitchen, a bathroom, flooring, whole-home paint, an office buildout, and a commercial tenant improvement. Package tests check grounding, missing quantities, the labeled mock, and that an embedding candidate does not replace the rules above. CI does not call a live model.
 
-Prompts will live in the repo with role, input schema, output schema, allowed assumptions, evidence rules, and prohibited behavior.
+Prompts live in `packages/ai` with the untrusted-evidence wrapper, output schemas, and a ban on invented measurements, prices, and structural or code claims.

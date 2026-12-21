@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** Package boundaries, tenancy, the company API, and Phase 4 sync and private storage are implemented. Packages named for later phases are not created until that phase has real code.
+**Status:** Package boundaries, tenancy, the company API, Phase 4 media, Phase 5 scope, and Phase 6 estimating are implemented. Packages named for later phases are not created until that phase has real code.
 
 ## Shape
 
@@ -9,18 +9,18 @@ pnpm workspaces and Turborepo. One lockfile.
 | Path | Responsibility | Status |
 | --- | --- | --- |
 | `apps/mobile` | Expo Router field app | Capture, local playback, and sync |
-| `apps/web` | Marketing shell, contractor workspace, proposal route, HTTP edges | Projects and signed walkthrough playback |
-| `apps/worker` | Trigger.dev media tasks | Code only. Not deployed |
+| `apps/web` | Marketing shell, contractor workspace, proposal route, HTTP edges | Projects, scope review, price book, and estimates |
+| `apps/worker` | Trigger.dev media, scope, and estimate-draft tasks | Code only. Not deployed |
 | `packages/config` | TypeScript, ESLint, Prettier | Built |
 | `packages/design-tokens` | Shared color and type tokens | Built |
 | `packages/domain` | IDs, roles, lifecycles, entitlements | Built for Phase 1 types |
 | `packages/auth` | Permission policies. No database access | Built |
 | `packages/validators` | Zod contracts, decimal strings | Built |
-| `packages/db` | Prisma schema, client, tenant lookups | Through Phase 4 media tables |
-| `packages/api` | tRPC routers and services | Company, project, sync, and media |
+| `packages/db` | Prisma schema, client, tenant lookups | Through Phase 6 estimate tables |
+| `packages/api` | tRPC routers and services | Company, project, sync, media, scope, price book, and estimates |
 | `packages/ui-native` | Shared native primitives | Screen, button, and field |
-| `packages/estimating` | Deterministic money | Planned, Phase 6 |
-| `packages/ai` | Providers, prompts, stages | Planned, Phase 5 |
+| `packages/estimating` | Deterministic money and price matching | Built. No Prisma or model client |
+| `packages/ai` | Catalog, prompts, mock, gateway adapter | Built. Live gateway call not run |
 | `packages/storage` | Private R2 multipart and signed downloads | Built. Live bucket not connected |
 | `packages/integrations` | Jobber and later providers | Planned, Phase 8 |
 | `packages/ui-web` | Shared web components | Only if a component is reused |
@@ -30,11 +30,11 @@ pnpm workspaces and Turborepo. One lockfile.
 - `domain` depends on nothing in this repo.
 - `auth` and `validators` depend on `domain` only.
 - `db` is server-only. Mobile must not import it.
-- `api` may use `db`, `auth`, and `validators`. It must not be value-imported by the phone. The phone may use `import type` for `AppRouter`.
+- `api` may use `db`, `auth`, `validators`, `ai`, and `estimating`. It must not be value-imported by the phone. The phone may use `import type` for `AppRouter`.
 - React UI is not shared between web and native.
-- Financial arithmetic will live in `estimating` and will not call a model.
+- Financial arithmetic lives in `estimating` and does not call a model.
 
-ESLint and `pnpm boundaries` block the mobile app from importing `@scopesnap/db` or `@scopesnap/storage`, and from value-importing `@scopesnap/api`. The phone receives presigned URLs only.
+ESLint and `pnpm boundaries` block the mobile app from importing `@scopesnap/db`, `@scopesnap/storage`, `@scopesnap/ai`, or `@scopesnap/estimating`, and from value-importing `@scopesnap/api`. The phone receives presigned URLs and server totals only.
 
 ## Identity
 
@@ -58,7 +58,7 @@ Webhooks, OAuth callbacks, public proposals, and PDF delivery stay ordinary HTTP
 
 ## Background work
 
-Media probe, thumbnail, audio, and bookmark frames live in `apps/worker`. The task runs when `TRIGGER_SECRET_KEY` is set. An empty key leaves processing unconfigured. The worker is not deployed. AI stages are still later. See [adr/0006-trigger-dev-for-media.md](adr/0006-trigger-dev-for-media.md).
+Media probe, thumbnail, audio, and bookmark frames live in `apps/worker`, along with `ai.scope` and `estimate.draft`. Media and scope tasks run when `TRIGGER_SECRET_KEY` is set. An empty key leaves those jobs unconfigured. Estimate math still runs in the API. The worker is not deployed. See [adr/0006-trigger-dev-for-media.md](adr/0006-trigger-dev-for-media.md) and [adr/0008-ai-gateway-and-byok.md](adr/0008-ai-gateway-and-byok.md).
 
 ## Entitlements
 

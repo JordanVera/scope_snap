@@ -59,6 +59,18 @@ describe("company procedure access", () => {
     }
   });
 
+  it("rejects a viewer and a field technician from scope approval, the price book, and estimates", async () => {
+    for (const role of ["VIEWER", "FIELD_TECHNICIAN"] as const) {
+      const caller = appRouter.createCaller(member(role));
+      await expect(caller.scope.approveItem({ id: createId() })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller.priceBook.current()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller.estimates.forProject({ projectId: createId() })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller.priceBook.csvCommit({ csv: "category,name,unit,unitCost,unitPrice,method,rate,taxClass,synonyms" })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
+  });
+
   it("lets an estimator past the permission check", async () => {
     const caller = appRouter.createCaller(member("ESTIMATOR"));
     await expect(caller.projects.create(projectInput)).rejects.toMatchObject({ code: "NOT_FOUND" });

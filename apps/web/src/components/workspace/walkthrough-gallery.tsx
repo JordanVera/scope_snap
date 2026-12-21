@@ -1,6 +1,13 @@
 import type { ProjectGallery } from "@scopesnap/validators";
+import Link from "next/link";
 
-export function WalkthroughGallery({ gallery }: { gallery: ProjectGallery }) {
+export function WalkthroughGallery({
+  gallery,
+  projectId,
+}: {
+  gallery: ProjectGallery;
+  projectId: string;
+}) {
   return (
     <section className="mt-12">
       <h2 className="text-2xl font-semibold">Walkthroughs</h2>
@@ -23,6 +30,12 @@ export function WalkthroughGallery({ gallery }: { gallery: ProjectGallery }) {
             <p className="text-sm tracking-[0.18em] uppercase">
               {walkthrough.status === "recording" ? "Recording" : "Review"}
             </p>
+            <Link
+              href={`/app/projects/${projectId}/walkthroughs/${walkthrough.id}`}
+              className="text-primary mt-2 inline-flex min-h-12 items-center text-sm"
+            >
+              Review scope
+            </Link>
             {walkthrough.interrupted ? (
               <p className="mt-2 text-sm">
                 The phone reported that the OS stopped the recording. Segments saved before that are listed.

@@ -1,6 +1,6 @@
 # Database
 
-**Status:** Phase 1 tenancy, Phase 2 commercial tables, and Phase 4 walkthrough and media tables exist in Prisma and are migrated. Later entities below are planned and have no table yet.
+**Status:** Phase 1 tenancy, Phase 2 commercial tables, Phase 4 media, Phase 5 scope, and Phase 6 price-book and estimate tables exist in Prisma. The local development database has those migrations applied. Hosted Postgres is still planned.
 
 PostgreSQL via Prisma ORM 7. The connection string lives in `prisma.config.ts`, not in the schema. The runtime client uses `@prisma/adapter-pg`. Local development uses Docker Compose. Hosted Postgres is planned on Neon, with a pooled URL for the app and a direct URL for migrations.
 
@@ -9,10 +9,10 @@ PostgreSQL via Prisma ORM 7. The connection string lives in `prisma.config.ts`, 
 - Primary keys are UUIDv7 strings generated in application code. See [adr/0002-uuid-v7.md](adr/0002-uuid-v7.md).
 - Company data includes `organizationId`.
 - `createdAt` and `updatedAt` on mutable rows. Append-only rows have `createdAt` only.
-- Money and quantities will use `Decimal`. Unit amounts: precision 14 scale 4. Quantities: precision 14 scale 4. Rates stored as fractions: precision 9 scale 6. No floating point for money.
+- Money and quantities use `Decimal`. Unit amounts: precision 14 scale 4. Quantities: precision 14 scale 4. Rates stored as fractions: precision 9 scale 6. No floating point for money.
 - JSON only for provider metadata, raw model payloads, and supplemental attributes.
 - Archive with `archivedAt`. Do not delete financial history to hide it.
-- Financial writes use a transaction. That rule applies when estimates exist.
+- Financial writes use a transaction. Price-book commits and estimate repricing do.
 
 ## Phase 1 tables
 
@@ -51,12 +51,28 @@ Forward migration `20261215000000_phase4_media`. Ids are the phone’s UUIDv7 va
 
 `area.local` creates a `PropertyArea` on the project’s property, using the phone’s area id. There is no purge job. Local media stays until the user clears storage.
 
+## Phase 5 tables
+
+Forward migration `20261215120000_phase5_ai_scope`.
+
+- `OrganizationAiSettings` — preset, allowlisted model ids, non-ZDR opt-in, encrypted key slots, last four characters
+- `AiRun`, `AiStageRun` — one pending run per walkthrough. Stage rows checkpoint model, prompt version, and estimated cost
+- `Transcript`, `TranscriptSegment` — revision 1 stays when a person corrects the text
+- `Scope`, `ScopeSection`, `ScopeItem` — suggested, approved, rejected, or edited. Model wording is kept
+- `ExtractedObservation`, `FollowUpQuestion`, `FollowUpAnswer`, `GapSuggestion`, `EvidenceLink`, `ScopeCheck`
+
+## Phase 6 tables
+
+Forward migration `20261215130000_phase6_price_book`. One open draft per estimate is a partial unique index. Prisma does not model that index.
+
+- `PriceBook`, `PriceBookCategory`, `PriceBookItem`, `PriceBookItemVersion` — versions are append-only. Archive with `archivedAt`
+- `PriceBookSynonym`, `PricingSuggestion`, `PricingFeedback` — company phrases. Feedback does not rename the item
+- `EstimateTaxRule` — named class and rate fraction. `standard` and `exempt` are recognized without a row
+- `Estimate`, `EstimateVersion` — `DRAFT` or `SAVED`. Totals are stored decimals
+- `EstimateSection`, `EstimateLineItem`, `EstimateAdjustment` — a line copies the price-book version it used. Unpriced amounts are null
+
 ## Planned entities
 
-Introduced by migration in the phase that needs them.
-
-- Phase 5: `Transcript`, `TranscriptSegment`, `Scope`, `ScopeSection`, `ScopeItem`, `ScopeItemEvidence`, `FollowUpQuestion`, `FollowUpAnswer`
-- Phase 6: `PriceBook`, `PriceBookCategory`, `PriceBookItem`, `PriceBookItemVersion`, `PricingSuggestion`, `PricingFeedback`, `Estimate`, `EstimateVersion`, `EstimateSection`, `EstimateLineItem`, `EstimateAdjustment`, `EstimateTaxRule`
 - Phase 7: `Proposal`, `ProposalVersion`, `ProposalAccessToken` (hash only), `ProposalRecipient`, `ProposalApproval`, `ProposalActivity`
 - Phase 8: `OrganizationIntegration`, `ExternalResourceMapping`, `IntegrationSyncJob`, `IntegrationEvent`
 
@@ -70,4 +86,4 @@ Indexes for tenant queries lead with `organizationId`.
 
 ## Seed
 
-`pnpm db:seed` inserts two fictional companies, sample users, and memberships. Clerk ids are placeholders prefixed so they cannot be confused with a live Clerk user. Prices are not seeded because the price book does not exist yet. Nothing in the seed is a market rate.
+`pnpm db:seed` inserts two fictional companies, sample users, and memberships. Clerk ids are placeholders prefixed so they cannot be confused with a live Clerk user. The seed does not insert price-book rows. Nothing in the seed is a market rate.

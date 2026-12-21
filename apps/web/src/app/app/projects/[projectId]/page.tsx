@@ -37,7 +37,10 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
           {project.property.line1}, {project.property.city}, {project.property.region}{" "}
           {project.property.postalCode}
         </p>
-        <WalkthroughGallery gallery={gallery} />
+        <Link href={`/app/projects/${projectId}/estimate`} className="text-primary mt-6 inline-flex min-h-12 items-center text-sm">
+          Estimate
+        </Link>
+        <WalkthroughGallery gallery={gallery} projectId={projectId} />
         <div className="mt-10">
           <ProjectEditor
             project={project}

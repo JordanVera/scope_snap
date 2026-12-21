@@ -1,0 +1,78 @@
+import { z } from "zod";
+
+export const citesSchema = z.object({
+  transcriptSegmentIds: z.array(z.string()).default([]),
+  evidenceIds: z.array(z.string()).default([]),
+  measurementIds: z.array(z.string()).default([]),
+  noteIds: z.array(z.string()).default([]),
+});
+
+export type Cites = z.infer<typeof citesSchema>;
+
+export const observationOutputSchema = z.object({
+  observations: z.array(
+    z.object({
+      kind: z.enum(["FACT", "ASSUMPTION", "SUGGESTION"]),
+      body: z.string().min(1),
+      areaId: z.string().nullable(),
+      cites: citesSchema,
+    }),
+  ),
+});
+
+export const scopeOutputSchema = z.object({
+  items: z.array(
+    z.object({
+      title: z.string().min(1),
+      detail: z.string().default(""),
+      areaId: z.string().nullable(),
+      quantity: z.string().nullable(),
+      unit: z.string().nullable(),
+      cites: citesSchema,
+    }),
+  ),
+});
+
+export const questionOutputSchema = z.object({
+  questions: z.array(
+    z.object({
+      body: z.string().min(1),
+      reason: z.string().min(1),
+      critical: z.boolean(),
+      cites: citesSchema,
+    }),
+  ),
+});
+
+export const gapOutputSchema = z.object({
+  gaps: z.array(
+    z.object({
+      title: z.string().min(1),
+      detail: z.string().default(""),
+      areaId: z.string().nullable(),
+      cites: citesSchema,
+    }),
+  ),
+});
+
+export const verifierOutputSchema = z.object({
+  violations: z.array(
+    z.object({
+      code: z.enum([
+        "UNKNOWN_EVIDENCE",
+        "QUANTITY_WITHOUT_SOURCE",
+        "ALREADY_ANSWERED",
+        "DUPLICATE",
+        "STRUCTURAL_OR_CODE",
+      ]),
+      message: z.string().min(1),
+      itemTitle: z.string().nullable(),
+    }),
+  ),
+});
+
+export type ObservationOutput = z.infer<typeof observationOutputSchema>;
+export type ScopeOutput = z.infer<typeof scopeOutputSchema>;
+export type QuestionOutput = z.infer<typeof questionOutputSchema>;
+export type GapOutput = z.infer<typeof gapOutputSchema>;
+export type VerifierOutput = z.infer<typeof verifierOutputSchema>;

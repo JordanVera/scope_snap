@@ -40,6 +40,9 @@ export default async function ContractorLayout({ children }: { children: React.R
             <Link href="/app/workspace" className="text-foreground inline-flex min-h-12 items-center">
               Workspace
             </Link>
+            <Link href="/app/price-book" className="text-foreground inline-flex min-h-12 items-center">
+              Price book
+            </Link>
           </nav>
         </div>
         <div className="flex items-center gap-3">

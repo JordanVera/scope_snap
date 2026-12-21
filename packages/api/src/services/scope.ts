@@ -1,0 +1,507 @@
+import {
+  aiScopeTaskId,
+  aiStages,
+  planAiRun,
+  reviseTranscript,
+  stageLabels,
+  type AiStageName,
+} from "@scopesnap/ai";
+import { roleHasPermission } from "@scopesnap/auth";
+import { createId } from "@scopesnap/domain";
+import { getDb } from "@scopesnap/db";
+import { deriveArea } from "@scopesnap/estimating";
+import { scopeReviewSchema, type ScopeReview } from "@scopesnap/validators";
+import { TRPCError } from "@trpc/server";
+import type { Actor } from "./records";
+import { badRequest, isUniqueViolation, notFound, writeAudit } from "./records";
+
+const stageToEnum = {
+  transcribe: "TRANSCRIBE",
+  observe: "OBSERVE",
+  scope: "SCOPE",
+  clarify: "CLARIFY",
+  gaps: "GAPS",
+  checks: "CHECKS",
+} as const;
+
+const enumToStage: Record<(typeof stageToEnum)[AiStageName], AiStageName> = {
+  TRANSCRIBE: "transcribe",
+  OBSERVE: "observe",
+  SCOPE: "scope",
+  CLARIFY: "clarify",
+  GAPS: "gaps",
+  CHECKS: "checks",
+};
+
+function assertEdit(actor: Actor): void {
+  if (!roleHasPermission(actor.role, "estimate:edit")) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "You do not have permission to do that." });
+  }
+}
+
+async function walkthroughOrNotFound(actor: Actor, walkthroughId: string) {
+  const walkthrough = await getDb().walkthrough.findFirst({
+    where: { id: walkthroughId, organizationId: actor.organizationId },
+  });
+  if (!walkthrough) {
+    notFound();
+  }
+  return walkthrough;
+}
+
+export async function getScopeReview(actor: Actor, walkthroughId: string): Promise<ScopeReview> {
+  const walkthrough = await walkthroughOrNotFound(actor, walkthroughId);
+  const db = getDb();
+  const [runs, scope, transcripts] = await Promise.all([
+    db.aiRun.findMany({
+      where: { organizationId: actor.organizationId, walkthroughId },
+      orderBy: { generation: "desc" },
+      include: { stages: true },
+    }),
+    db.scope.findFirst({
+      where: { organizationId: actor.organizationId, walkthroughId },
+      include: {
+        sections: { orderBy: { sortOrder: "asc" }, include: { items: { orderBy: { createdAt: "asc" }, include: { evidenceLinks: true } } } },
+        observations: { orderBy: { createdAt: "asc" } },
+        questions: { include: { answers: true }, orderBy: { createdAt: "asc" } },
+        gaps: { orderBy: { createdAt: "asc" } },
+        checks: true,
+      },
+    }),
+    db.transcript.findMany({
+      where: { organizationId: actor.organizationId, walkthroughId },
+      include: { segments: true },
+    }),
+  ]);
+  const latest = runs[0] ?? null;
+  const stages = aiStages.map((stage) => {
+    const row = latest?.stages.find((item) => enumToStage[item.stage] === stage);
+    const status = row
+      ? row.status === "SUCCEEDED"
+        ? "succeeded"
+        : row.status === "FAILED"
+          ? "failed"
+          : "pending"
+      : "not_started";
+    return { stage, label: stageLabels[stage], status };
+  });
+  const latestSegments = transcripts.flatMap((transcript) => {
+    const max = transcript.segments.reduce((highest, segment) => Math.max(highest, segment.revision), 0);
+    return transcript.segments.filter((segment) => segment.revision === max);
+  });
+  return scopeReviewSchema.parse({
+    walkthroughId,
+    projectId: walkthrough.projectId,
+    mock: scope?.mock ?? latest?.mock ?? false,
+    processingConfigured: Boolean(process.env.TRIGGER_SECRET_KEY),
+    gatewayConfigured: Boolean(process.env.AI_GATEWAY_API_KEY),
+    canEdit: roleHasPermission(actor.role, "estimate:edit"),
+    run: latest
+      ? {
+          generation: latest.generation,
+          status: latest.status === "SUCCEEDED" ? "succeeded" : latest.status === "FAILED" ? "failed" : "pending",
+          mock: latest.mock,
+        }
+      : null,
+    stages,
+    transcript:
+      transcripts.length === 0
+        ? null
+        : {
+            mock: transcripts.some((transcript) => transcript.mock),
+            originalText: transcripts.map((transcript) => transcript.originalText).join("\n"),
+            segments: latestSegments
+              .sort((left, right) => left.startMs - right.startMs)
+              .map((segment) => ({
+                id: segment.id,
+                revision: segment.revision,
+                startMs: segment.startMs,
+                endMs: segment.endMs,
+                text: segment.text,
+              })),
+          },
+    observations: (scope?.observations ?? []).map((observation) => ({
+      id: observation.id,
+      kind: observation.kind,
+      reviewState: observation.reviewState,
+      requiresReview: observation.requiresReview,
+      body: observation.body,
+      modelBody: observation.modelBody,
+    })),
+    sections: (scope?.sections ?? []).map((section) => ({
+      id: section.id,
+      name: section.name,
+      items: section.items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        detail: item.detail,
+        modelTitle: item.modelTitle,
+        reviewState: item.reviewState,
+        requiresReview: item.requiresReview,
+        quantity: item.quantity?.toString() ?? null,
+        unit: item.unit,
+        quantityOrigin: item.quantityOrigin,
+        cites: item.evidenceLinks.flatMap((link) => {
+          const id =
+            link.transcriptSegmentId ??
+            link.evidenceReferenceId ??
+            link.measurementId ??
+            link.userObservationId ??
+            link.extractedObservationId;
+          return id ? [{ kind: link.kind, id }] : [];
+        }),
+      })),
+    })),
+    questions: (scope?.questions ?? []).map((question) => ({
+      id: question.id,
+      body: question.body,
+      reason: question.reason,
+      critical: question.critical,
+      status: question.status,
+      answer: question.answers[0]?.body ?? null,
+    })),
+    gaps: (scope?.gaps ?? []).map((gap) => ({
+      id: gap.id,
+      title: gap.title,
+      detail: gap.detail,
+      reviewState: gap.reviewState,
+    })),
+    checks: (scope?.checks ?? []).map((check) => ({ code: check.code, message: check.message })),
+  });
+}
+
+export async function prepareScope(
+  actor: Actor,
+  walkthroughId: string,
+  requestedStart: AiStageName | null,
+): Promise<{ state: "not_configured" | "running" | "ready" | "queued"; generation: number | null }> {
+  assertEdit(actor);
+  await walkthroughOrNotFound(actor, walkthroughId);
+  const db = getDb();
+  const runs = await db.aiRun.findMany({
+    where: { organizationId: actor.organizationId, walkthroughId },
+    orderBy: { generation: "desc" },
+    include: { stages: true },
+  });
+  const latest = runs[0] ?? null;
+  const failed = latest?.stages.find((stage) => stage.status === "FAILED");
+  const plan = planAiRun({
+    hasPending: runs.some((run) => run.status === "PENDING"),
+    latestGeneration: latest?.generation ?? 0,
+    requestedStart,
+    failedStage: failed ? enumToStage[failed.stage] : null,
+  });
+  if (plan.kind === "busy") {
+    return { state: "running", generation: latest?.generation ?? null };
+  }
+  if (plan.kind === "complete") {
+    return { state: "ready", generation: latest?.generation ?? null };
+  }
+  if (!process.env.TRIGGER_SECRET_KEY) {
+    return { state: "not_configured", generation: null };
+  }
+  const existingSame = runs.find((run) => run.generation === plan.generation);
+  const runId = existingSame?.id ?? createId();
+  try {
+    if (existingSame) {
+      await db.aiRun.update({
+        where: { id: existingSame.id },
+        data: { status: "PENDING", startStage: stageToEnum[plan.start], finishedAt: null },
+      });
+    } else {
+      await db.aiRun.create({
+        data: {
+          id: runId,
+          organizationId: actor.organizationId,
+          walkthroughId,
+          generation: plan.generation,
+          status: "PENDING",
+          startStage: stageToEnum[plan.start],
+        },
+      });
+    }
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      return { state: "running", generation: plan.generation };
+    }
+    throw error;
+  }
+  try {
+    const { tasks } = await import("@trigger.dev/sdk");
+    await tasks.trigger(aiScopeTaskId, {
+      organizationId: actor.organizationId,
+      walkthroughId,
+      generation: plan.generation,
+      startStage: plan.start,
+    });
+  } catch {
+    await db.aiRun.update({
+      where: { id: runId },
+      data: { status: "FAILED", finishedAt: new Date() },
+    });
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Scope processing could not be queued." });
+  }
+  return { state: "queued", generation: plan.generation };
+}
+
+async function itemOrNotFound(actor: Actor, id: string) {
+  const item = await getDb().scopeItem.findFirst({
+    where: { id, organizationId: actor.organizationId },
+  });
+  if (!item) {
+    notFound();
+  }
+  return item;
+}
+
+export async function setScopeItemState(
+  actor: Actor,
+  id: string,
+  reviewState: "APPROVED" | "REJECTED",
+): Promise<void> {
+  assertEdit(actor);
+  const item = await itemOrNotFound(actor, id);
+  await getDb().scopeItem.update({
+    where: { id: item.id },
+    data: { reviewState, requiresReview: reviewState !== "APPROVED" },
+  });
+  await writeAudit({
+    organizationId: actor.organizationId,
+    actorUserId: actor.userId,
+    action: reviewState === "APPROVED" ? "scope_item.approve" : "scope_item.reject",
+    resourceType: "scope_item",
+    resourceId: item.id,
+  });
+}
+
+export async function editScopeItem(
+  actor: Actor,
+  input: { id: string; title: string; detail: string; quantity: string | null; unit: string | null },
+): Promise<void> {
+  assertEdit(actor);
+  const item = await itemOrNotFound(actor, input.id);
+  await getDb().scopeItem.update({
+    where: { id: item.id },
+    data: {
+      title: input.title,
+      detail: input.detail,
+      quantity: input.quantity,
+      unit: input.unit,
+      quantityOrigin: input.quantity ? "STATED" : "MISSING",
+      reviewState: "EDITED",
+      requiresReview: !input.quantity,
+    },
+  });
+  await writeAudit({
+    organizationId: actor.organizationId,
+    actorUserId: actor.userId,
+    action: "scope_item.edit",
+    resourceType: "scope_item",
+    resourceId: item.id,
+  });
+}
+
+export async function setObservationState(
+  actor: Actor,
+  id: string,
+  reviewState: "APPROVED" | "REJECTED",
+): Promise<void> {
+  assertEdit(actor);
+  const row = await getDb().extractedObservation.findFirst({
+    where: { id, organizationId: actor.organizationId },
+  });
+  if (!row) {
+    notFound();
+  }
+  await getDb().extractedObservation.update({
+    where: { id: row.id },
+    data: { reviewState, requiresReview: reviewState !== "APPROVED" },
+  });
+}
+
+export async function answerQuestion(actor: Actor, questionId: string, body: string): Promise<void> {
+  assertEdit(actor);
+  const question = await getDb().followUpQuestion.findFirst({
+    where: { id: questionId, organizationId: actor.organizationId },
+  });
+  if (!question) {
+    notFound();
+  }
+  await getDb().$transaction([
+    getDb().followUpAnswer.create({
+      data: {
+        id: createId(),
+        organizationId: actor.organizationId,
+        questionId: question.id,
+        authorUserId: actor.userId,
+        body,
+      },
+    }),
+    getDb().followUpQuestion.update({
+      where: { id: question.id },
+      data: { status: "ANSWERED" },
+    }),
+  ]);
+}
+
+export async function dismissQuestion(actor: Actor, questionId: string): Promise<void> {
+  assertEdit(actor);
+  const question = await getDb().followUpQuestion.findFirst({
+    where: { id: questionId, organizationId: actor.organizationId },
+  });
+  if (!question) {
+    notFound();
+  }
+  await getDb().followUpQuestion.update({ where: { id: question.id }, data: { status: "DISMISSED" } });
+}
+
+export async function setGapState(actor: Actor, id: string, reviewState: "APPROVED" | "REJECTED"): Promise<void> {
+  assertEdit(actor);
+  const db = getDb();
+  const gap = await db.gapSuggestion.findFirst({
+    where: { id, organizationId: actor.organizationId },
+  });
+  if (!gap) {
+    notFound();
+  }
+  if (reviewState === "REJECTED") {
+    await db.gapSuggestion.update({ where: { id: gap.id }, data: { reviewState } });
+    return;
+  }
+  if (gap.promotedScopeItemId) {
+    await db.gapSuggestion.update({ where: { id: gap.id }, data: { reviewState: "APPROVED" } });
+    return;
+  }
+  const section = await db.scopeSection.findFirst({
+    where: { organizationId: actor.organizationId, scopeId: gap.scopeId, areaId: gap.areaId },
+  });
+  const sectionId =
+    section?.id ??
+    (
+      await db.scopeSection.create({
+        data: {
+          id: createId(),
+          organizationId: actor.organizationId,
+          scopeId: gap.scopeId,
+          areaId: gap.areaId,
+          name: "Suggested gaps",
+        },
+      })
+    ).id;
+  const itemId = createId();
+  await db.scopeItem.create({
+    data: {
+      id: itemId,
+      organizationId: actor.organizationId,
+      scopeId: gap.scopeId,
+      sectionId,
+      title: gap.title,
+      detail: gap.detail,
+      modelTitle: gap.title,
+      modelDetail: gap.detail,
+      reviewState: "APPROVED",
+      requiresReview: true,
+      quantityOrigin: "MISSING",
+      generation: gap.generation,
+    },
+  });
+  await db.gapSuggestion.update({
+    where: { id: gap.id },
+    data: { reviewState: "APPROVED", promotedScopeItemId: itemId },
+  });
+}
+
+export async function correctTranscript(actor: Actor, segmentId: string, text: string): Promise<void> {
+  assertEdit(actor);
+  const db = getDb();
+  const segment = await db.transcriptSegment.findFirst({
+    where: { id: segmentId, organizationId: actor.organizationId },
+  });
+  if (!segment) {
+    notFound();
+  }
+  const peers = await db.transcriptSegment.findMany({
+    where: { organizationId: actor.organizationId, transcriptId: segment.transcriptId },
+  });
+  const next = reviseTranscript({
+    segments: peers.map((row) => ({
+      id: row.id,
+      revision: row.revision,
+      sequence: row.sequence,
+      startMs: row.startMs,
+      endMs: row.endMs,
+      text: row.text,
+      speakerLabel: row.speakerLabel,
+    })),
+    segmentId,
+    text,
+  });
+  await db.transcriptSegment.createMany({
+    data: next.map((row) => ({
+      id: createId(),
+      organizationId: actor.organizationId,
+      transcriptId: segment.transcriptId,
+      revision: row.revision,
+      sequence: row.sequence,
+      startMs: row.startMs,
+      endMs: row.endMs,
+      text: row.text,
+      speakerLabel: row.speakerLabel,
+    })),
+  });
+}
+
+export async function deriveScopeArea(
+  actor: Actor,
+  scopeItemId: string,
+  lengthMeasurementId: string,
+  widthMeasurementId: string,
+) {
+  assertEdit(actor);
+  const db = getDb();
+  const item = await db.scopeItem.findFirst({
+    where: { id: scopeItemId, organizationId: actor.organizationId },
+    include: { scope: true },
+  });
+  if (!item) {
+    notFound();
+  }
+  const length = await db.measurement.findFirst({
+    where: {
+      id: lengthMeasurementId,
+      organizationId: actor.organizationId,
+      walkthroughId: item.scope.walkthroughId,
+    },
+  });
+  const width = await db.measurement.findFirst({
+    where: {
+      id: widthMeasurementId,
+      organizationId: actor.organizationId,
+      walkthroughId: item.scope.walkthroughId,
+    },
+  });
+  if (!length || !width || length.id === width.id) {
+    badRequest("Choose two measurements from this walkthrough.");
+  }
+  const area = deriveArea(length.quantity.toString(), width.quantity.toString());
+  await db.scopeItem.update({
+    where: { id: item.id },
+    data: {
+      quantity: area,
+      unit: length.unit === width.unit ? length.unit : item.unit,
+      quantityOrigin: "DERIVED",
+      reviewState: item.reviewState === "SUGGESTED" ? "EDITED" : item.reviewState,
+      requiresReview: length.unit !== width.unit,
+    },
+  });
+  await db.evidenceLink.createMany({
+    data: [length.id, width.id].map((measurementId) => ({
+      id: createId(),
+      organizationId: actor.organizationId,
+      walkthroughId: item.scope.walkthroughId,
+      kind: "MEASUREMENT" as const,
+      measurementId,
+      ownerScopeItemId: item.id,
+    })),
+  });
+}

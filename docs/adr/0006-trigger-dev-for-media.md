@@ -12,4 +12,4 @@ Those stages outlive a serverless request and need a system package. Checkpointe
 
 ## Consequences
 
-Workers are a second deploy with their own environment. Secrets for the model and the bucket stay there, not in the Expo bundle. The web completion route finalizes the upload and enqueues `media.process` only when `TRIGGER_SECRET_KEY` is set. Otherwise it reports that processing is not configured. Transcription, scope, PDF, and integration tasks are not in this worker yet.
+Workers are a second deploy with their own environment. Secrets for the model and the bucket stay there, not in the Expo bundle. The web completion route finalizes the upload and enqueues `media.process` only when `TRIGGER_SECRET_KEY` is set. Otherwise it reports that processing is not configured. `ai.scope` and `estimate.draft` are in this worker. PDF and integration tasks are not. None of these tasks are deployed, and an empty `TRIGGER_SECRET_KEY` does not run them. Estimate totals are also computed in the API transaction so a draft does not wait on Trigger.

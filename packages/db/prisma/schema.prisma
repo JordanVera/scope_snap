@@ -25,6 +25,7 @@ model User {
 
   memberships OrganizationMembership[]
   auditLogs   AuditLog[]
+  followUpAnswers FollowUpAnswer[]
 
   @@index([email])
 }
@@ -57,6 +58,33 @@ model Organization {
   evidence       EvidenceReference[]
   processingJobs ProcessingJob[]
   syncReceipts   SyncReceipt[]
+  aiSettings     OrganizationAiSettings?
+  aiRuns         AiRun[]
+  aiStageRuns    AiStageRun[]
+  transcripts    Transcript[]
+  transcriptSegments TranscriptSegment[]
+  extractedObservations ExtractedObservation[]
+  scopes         Scope[]
+  scopeSections  ScopeSection[]
+  scopeItems     ScopeItem[]
+  evidenceLinks  EvidenceLink[]
+  followUpQuestions FollowUpQuestion[]
+  followUpAnswers FollowUpAnswer[]
+  gapSuggestions GapSuggestion[]
+  scopeChecks    ScopeCheck[]
+  priceBook      PriceBook?
+  priceCategories PriceBookCategory[]
+  priceItems     PriceBookItem[]
+  priceVersions  PriceBookItemVersion[]
+  priceSynonyms  PriceBookSynonym[]
+  pricingSuggestions PricingSuggestion[]
+  pricingFeedback PricingFeedback[]
+  estimates      Estimate[]
+  estimateVersions EstimateVersion[]
+  estimateSections EstimateSection[]
+  estimateLines  EstimateLineItem[]
+  estimateAdjustments EstimateAdjustment[]
+  taxRules       EstimateTaxRule[]
 
   @@unique([id])
 }
@@ -204,6 +232,9 @@ model PropertyArea {
   areaChanges  WalkthroughAreaChange[]
   observations Observation[]
   measurements Measurement[]
+  extractedObservations ExtractedObservation[]
+  scopeSections ScopeSection[]
+  gapSuggestions GapSuggestion[]
 
   @@unique([id, organizationId])
   @@index([organizationId, propertyId])
@@ -224,6 +255,7 @@ model Project {
   property     Property            @relation(fields: [propertyId, organizationId], references: [id, organizationId], onDelete: Restrict)
   assignments  ProjectAssignment[]
   walkthroughs Walkthrough[]
+  estimates    Estimate[]
 
   @@unique([id, organizationId])
   @@index([organizationId, archivedAt])
@@ -320,6 +352,14 @@ model Walkthrough {
   observations Observation[]
   measurements Measurement[]
   evidence     EvidenceReference[]
+  aiRuns       AiRun[]
+  aiStageRuns  AiStageRun[]
+  transcripts  Transcript[]
+  scope        Scope?
+  extractedObservations ExtractedObservation[]
+  followUpQuestions FollowUpQuestion[]
+  gapSuggestions GapSuggestion[]
+  evidenceLinks EvidenceLink[]
 
   @@unique([id, organizationId])
   @@index([organizationId, projectId])
@@ -385,6 +425,7 @@ model MediaAsset {
   uploads      MediaUpload[]
   evidence     EvidenceReference[]
   jobs         ProcessingJob[]
+  transcript   Transcript?
 
   @@unique([id, organizationId])
   @@index([organizationId, walkthroughId])
@@ -432,6 +473,7 @@ model Observation {
   organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   walkthrough  Walkthrough   @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
   area         PropertyArea? @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  evidenceLinks EvidenceLink[]
 
   @@unique([id, organizationId])
   @@index([organizationId, walkthroughId])
@@ -451,6 +493,7 @@ model Measurement {
   organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   walkthrough  Walkthrough   @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
   area         PropertyArea? @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  evidenceLinks EvidenceLink[]
 
   @@unique([id, organizationId])
   @@index([organizationId, walkthroughId])
@@ -470,6 +513,7 @@ model EvidenceReference {
   walkthrough  Walkthrough         @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
   segment      WalkthroughSegment? @relation(fields: [segmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
   mediaAsset   MediaAsset?         @relation(fields: [mediaAssetId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  evidenceLinks EvidenceLink[]
 
   @@unique([id, organizationId])
   @@index([organizationId, walkthroughId])
@@ -507,4 +551,693 @@ model SyncReceipt {
   @@unique([organizationId, idempotencyKey])
   @@unique([id, organizationId])
   @@index([organizationId, entityId])
+}
+
+enum AiPreset {
+  ACCURACY
+  BALANCED
+  FAST
+}
+
+enum AiStage {
+  TRANSCRIBE
+  OBSERVE
+  SCOPE
+  CLARIFY
+  GAPS
+  CHECKS
+}
+
+enum AiRunStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum ExtractedKind {
+  FACT
+  ASSUMPTION
+  SUGGESTION
+}
+
+enum ReviewState {
+  SUGGESTED
+  APPROVED
+  REJECTED
+  EDITED
+}
+
+enum QuantityOrigin {
+  STATED
+  MEASURED
+  MISSING
+  DERIVED
+}
+
+enum QuestionStatus {
+  OPEN
+  ANSWERED
+  DISMISSED
+}
+
+enum EvidenceLinkKind {
+  TRANSCRIPT
+  EVIDENCE
+  MEASUREMENT
+  USER_NOTE
+  EXTRACTED_OBSERVATION
+}
+
+enum ScopeCheckCode {
+  DUPLICATE
+  MISSING_QUANTITY
+  CONFLICTING_MEASUREMENT
+  CRITICAL_QUESTION
+  UNSUPPORTED_ASSUMPTION
+  UNKNOWN_EVIDENCE
+}
+
+/// Company model preset and encrypted provider keys. Ciphertext never leaves the server.
+model OrganizationAiSettings {
+  id                   String   @id @db.Uuid
+  organizationId       String   @unique @db.Uuid
+  preset               AiPreset @default(ACCURACY)
+  transcriptionModelId String?
+  scopeModelId         String?
+  allowNonZdr          Boolean  @default(false)
+  extraPhrases         String   @default("")
+  openaiCiphertext     String?
+  openaiNonce          String?
+  openaiLast4          String?
+  anthropicCiphertext  String?
+  anthropicNonce       String?
+  anthropicLast4       String?
+  googleCiphertext     String?
+  googleNonce          String?
+  googleLast4          String?
+  azureCiphertext      String?
+  azureNonce           String?
+  azureLast4           String?
+  keyVersion           Int      @default(1)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([id, organizationId])
+}
+
+/// One generation of scope work for a walkthrough. A pending row blocks a second run.
+model AiRun {
+  id             String      @id @db.Uuid
+  organizationId String      @db.Uuid
+  walkthroughId  String      @db.Uuid
+  generation     Int
+  status         AiRunStatus
+  startStage     AiStage
+  mock           Boolean     @default(false)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  finishedAt     DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough  @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  stages       AiStageRun[]
+
+  @@unique([walkthroughId, generation])
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId, status])
+}
+
+model AiStageRun {
+  id             String      @id @db.Uuid
+  organizationId String      @db.Uuid
+  walkthroughId  String      @db.Uuid
+  runId          String      @db.Uuid
+  /// Audio asset id, or "walkthrough" for stages that cover the whole visit.
+  scopeKey       String
+  stage          AiStage
+  generation     Int
+  status         AiRunStatus
+  inputHash      String
+  modelId        String?
+  promptVersion  String?
+  inputTokens    Int?
+  outputTokens   Int?
+  estimatedCost  Decimal?    @db.Decimal(14, 4)
+  lastError      String?
+  coverageNote   String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough  @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  run          AiRun        @relation(fields: [runId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([walkthroughId, scopeKey, stage, generation])
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+model Transcript {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  walkthroughId  String   @db.Uuid
+  mediaAssetId   String   @db.Uuid
+  originalText   String
+  language       String?
+  mock           Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough          @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  mediaAsset   MediaAsset           @relation(fields: [mediaAssetId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  segments     TranscriptSegment[]
+
+  @@unique([id, organizationId])
+  @@unique([mediaAssetId, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+/// Revision 1 is the model. A person's correction is a higher revision and leaves revision 1 in place.
+model TranscriptSegment {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  transcriptId   String   @db.Uuid
+  revision       Int
+  sequence       Int
+  startMs        Int
+  endMs          Int
+  text           String
+  speakerLabel   String?
+  createdAt      DateTime @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  transcript   Transcript    @relation(fields: [transcriptId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  evidenceLinks EvidenceLink[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, transcriptId, revision])
+}
+
+model Scope {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  walkthroughId  String   @db.Uuid
+  mock           Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough            @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  sections     ScopeSection[]
+  items        ScopeItem[]
+  questions    FollowUpQuestion[]
+  gaps         GapSuggestion[]
+  checks       ScopeCheck[]
+  observations ExtractedObservation[]
+
+  @@unique([id, organizationId])
+  @@unique([walkthroughId, organizationId])
+}
+
+model ScopeSection {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  scopeId        String   @db.Uuid
+  areaId         String?  @db.Uuid
+  name           String
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  scope        Scope         @relation(fields: [scopeId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  area         PropertyArea? @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  items        ScopeItem[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, scopeId])
+}
+
+model ScopeItem {
+  id              String         @id @db.Uuid
+  organizationId  String         @db.Uuid
+  scopeId         String         @db.Uuid
+  sectionId       String         @db.Uuid
+  title           String
+  detail          String         @default("")
+  modelTitle      String
+  modelDetail     String         @default("")
+  reviewState     ReviewState    @default(SUGGESTED)
+  requiresReview  Boolean        @default(true)
+  quantity        Decimal?       @db.Decimal(14, 4)
+  unit            String?
+  quantityOrigin  QuantityOrigin @default(MISSING)
+  generation      Int
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  scope        Scope          @relation(fields: [scopeId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  section      ScopeSection   @relation(fields: [sectionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  evidenceLinks EvidenceLink[]
+  checks       ScopeCheck[]
+  promotedFrom GapSuggestion? @relation("PromotedGap")
+
+  @@unique([id, organizationId])
+  @@index([organizationId, scopeId])
+}
+
+model ExtractedObservation {
+  id             String        @id @db.Uuid
+  organizationId String        @db.Uuid
+  walkthroughId  String        @db.Uuid
+  scopeId        String        @db.Uuid
+  areaId         String?       @db.Uuid
+  kind           ExtractedKind
+  reviewState    ReviewState   @default(SUGGESTED)
+  requiresReview Boolean       @default(true)
+  body           String
+  modelBody      String
+  generation     Int
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough      @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  scope        Scope            @relation(fields: [scopeId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  area         PropertyArea?    @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  evidence     EvidenceLink[]   @relation("ObservationEvidence")
+  citedBy      EvidenceLink[]   @relation("CitedExtraction")
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+model FollowUpQuestion {
+  id             String         @id @db.Uuid
+  organizationId String         @db.Uuid
+  walkthroughId  String         @db.Uuid
+  scopeId        String         @db.Uuid
+  body           String
+  reason         String
+  critical       Boolean        @default(false)
+  status         QuestionStatus @default(OPEN)
+  generation     Int
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough     @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  scope        Scope           @relation(fields: [scopeId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  answers      FollowUpAnswer[]
+  evidenceLinks EvidenceLink[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+model FollowUpAnswer {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  questionId     String   @db.Uuid
+  authorUserId   String?  @db.Uuid
+  body           String
+  createdAt      DateTime @default(now())
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  question     FollowUpQuestion @relation(fields: [questionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  author       User?            @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, questionId])
+}
+
+model GapSuggestion {
+  id                   String      @id @db.Uuid
+  organizationId       String      @db.Uuid
+  walkthroughId        String      @db.Uuid
+  scopeId              String      @db.Uuid
+  areaId               String?     @db.Uuid
+  title                String
+  detail               String      @default("")
+  reviewState          ReviewState @default(SUGGESTED)
+  generation           Int
+  promotedScopeItemId  String?     @db.Uuid
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough   @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  scope        Scope         @relation(fields: [scopeId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  area         PropertyArea? @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  promotedItem ScopeItem?    @relation("PromotedGap", fields: [promotedScopeItemId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  evidenceLinks EvidenceLink[]
+
+  @@unique([id, organizationId])
+  @@unique([promotedScopeItemId, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+model EvidenceLink {
+  id                       String           @id @db.Uuid
+  organizationId           String           @db.Uuid
+  walkthroughId            String           @db.Uuid
+  kind                     EvidenceLinkKind
+  transcriptSegmentId      String?          @db.Uuid
+  evidenceReferenceId      String?          @db.Uuid
+  measurementId            String?          @db.Uuid
+  userObservationId        String?          @db.Uuid
+  extractedObservationId   String?          @db.Uuid
+  ownerObservationId       String?          @db.Uuid
+  ownerScopeItemId         String?          @db.Uuid
+  ownerQuestionId          String?          @db.Uuid
+  ownerGapId               String?          @db.Uuid
+  createdAt                DateTime         @default(now())
+
+  organization           Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough            Walkthrough           @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  transcriptSegment      TranscriptSegment?    @relation(fields: [transcriptSegmentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  evidenceReference      EvidenceReference?    @relation(fields: [evidenceReferenceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  measurement            Measurement?          @relation(fields: [measurementId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  userObservation        Observation?          @relation(fields: [userObservationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  extractedObservation   ExtractedObservation? @relation("CitedExtraction", fields: [extractedObservationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  ownerObservation       ExtractedObservation? @relation("ObservationEvidence", fields: [ownerObservationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  ownerScopeItem         ScopeItem?            @relation(fields: [ownerScopeItemId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  ownerQuestion          FollowUpQuestion?     @relation(fields: [ownerQuestionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  ownerGap               GapSuggestion?        @relation(fields: [ownerGapId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, walkthroughId])
+}
+
+model ScopeCheck {
+  id             String         @id @db.Uuid
+  organizationId String         @db.Uuid
+  scopeId        String         @db.Uuid
+  scopeItemId    String?        @db.Uuid
+  code           ScopeCheckCode
+  message        String
+  createdAt      DateTime       @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  scope        Scope        @relation(fields: [scopeId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  scopeItem    ScopeItem?   @relation(fields: [scopeItemId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, scopeId])
+}
+
+enum PricingMethod {
+  FIXED
+  UNIT
+  LABOR_ONLY
+  MATERIAL_ONLY
+  COMBINED
+  ALLOWANCE
+  COST_PLUS
+  MARKUP
+  TARGET_MARGIN
+}
+
+enum EstimateLineType {
+  LABOR
+  MATERIALS
+  EQUIPMENT
+  SUBCONTRACTOR
+  COMBINED
+  ALLOWANCE
+  FIXED
+  DISCOUNT
+  OPTIONAL
+  CONTINGENCY
+  CUSTOM
+}
+
+enum EstimateVersionStatus {
+  DRAFT
+  SAVED
+}
+
+enum AdjustmentKind {
+  PERCENT
+  FIXED
+}
+
+enum SuggestionStatus {
+  UNVERIFIED
+  ACCEPTED
+  REJECTED
+}
+
+model PriceBook {
+  id             String   @id @db.Uuid
+  organizationId String   @unique @db.Uuid
+  name           String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  categories   PriceBookCategory[]
+  items        PriceBookItem[]
+
+  @@unique([id, organizationId])
+}
+
+model PriceBookCategory {
+  id             String    @id @db.Uuid
+  organizationId String    @db.Uuid
+  priceBookId    String    @db.Uuid
+  name           String
+  sortOrder      Int       @default(0)
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  priceBook    PriceBook       @relation(fields: [priceBookId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  items        PriceBookItem[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, name])
+  @@index([organizationId, priceBookId])
+}
+
+model PriceBookItem {
+  id               String    @id @db.Uuid
+  organizationId   String    @db.Uuid
+  priceBookId      String    @db.Uuid
+  categoryId       String    @db.Uuid
+  name             String
+  currentVersionId String?   @db.Uuid
+  archivedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization   Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  priceBook      PriceBook              @relation(fields: [priceBookId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  category       PriceBookCategory      @relation(fields: [categoryId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  versions       PriceBookItemVersion[]
+  currentVersion PriceBookItemVersion?  @relation("CurrentPrice", fields: [currentVersionId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  synonyms       PriceBookSynonym[]
+  suggestions    PricingSuggestion[]
+  feedback       PricingFeedback[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, categoryId, name])
+  @@index([organizationId, priceBookId])
+}
+
+model PriceBookItemVersion {
+  id             String           @id @db.Uuid
+  organizationId String           @db.Uuid
+  itemId         String           @db.Uuid
+  unitCost       Decimal          @db.Decimal(14, 4)
+  unitPrice      Decimal          @db.Decimal(14, 4)
+  unit           String
+  pricingMethod  PricingMethod
+  lineType       EstimateLineType
+  markupRate     Decimal?         @db.Decimal(9, 6)
+  marginRate     Decimal?         @db.Decimal(9, 6)
+  taxClass       String
+  minimumCharge  Decimal?         @db.Decimal(14, 4)
+  optional       Boolean          @default(false)
+  createdAt      DateTime         @default(now())
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  item         PriceBookItem      @relation(fields: [itemId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  currentFor   PriceBookItem[]    @relation("CurrentPrice")
+  lines        EstimateLineItem[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, itemId])
+}
+
+model PriceBookSynonym {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  itemId         String   @db.Uuid
+  phrase         String
+  createdAt      DateTime @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  item         PriceBookItem @relation(fields: [itemId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, phrase])
+  @@index([organizationId, itemId])
+}
+
+model PricingSuggestion {
+  id             String           @id @db.Uuid
+  organizationId String           @db.Uuid
+  itemId         String?          @db.Uuid
+  phrase         String
+  status         SuggestionStatus @default(UNVERIFIED)
+  createdAt      DateTime         @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  item         PriceBookItem? @relation(fields: [itemId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, phrase])
+}
+
+model PricingFeedback {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  itemId         String   @db.Uuid
+  phrase         String
+  createdAt      DateTime @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  item         PriceBookItem @relation(fields: [itemId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, phrase])
+}
+
+model EstimateTaxRule {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  taxClass       String
+  rate           Decimal  @db.Decimal(9, 6)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, taxClass])
+  @@unique([id, organizationId])
+}
+
+model Estimate {
+  id             String   @id @db.Uuid
+  organizationId String   @db.Uuid
+  projectId      String   @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project           @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  versions     EstimateVersion[]
+
+  @@unique([id, organizationId])
+  @@unique([projectId, organizationId])
+  @@index([organizationId, projectId])
+}
+
+model EstimateVersion {
+  id             String                @id @db.Uuid
+  organizationId String                @db.Uuid
+  estimateId     String                @db.Uuid
+  number         Int
+  status         EstimateVersionStatus
+  currencyCode   String
+  sourceHash     String?
+  subtotal       Decimal               @db.Decimal(14, 4)
+  tax            Decimal               @db.Decimal(14, 4)
+  total          Decimal               @db.Decimal(14, 4)
+  createdAt      DateTime              @default(now())
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  estimate     Estimate             @relation(fields: [estimateId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  sections     EstimateSection[]
+  lines        EstimateLineItem[]
+  adjustments  EstimateAdjustment[]
+
+  @@unique([estimateId, number])
+  @@unique([id, organizationId])
+  @@index([organizationId, estimateId])
+}
+
+model EstimateSection {
+  id             String @id @db.Uuid
+  organizationId String @db.Uuid
+  versionId      String @db.Uuid
+  name           String
+  sortOrder      Int    @default(0)
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  version      EstimateVersion    @relation(fields: [versionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  lines        EstimateLineItem[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, versionId])
+}
+
+/// Copied from a price-book version. A later book edit does not update these columns.
+model EstimateLineItem {
+  id                     String           @id @db.Uuid
+  organizationId         String           @db.Uuid
+  versionId              String           @db.Uuid
+  sectionId              String           @db.Uuid
+  scopeItemId            String?          @db.Uuid
+  priceBookItemId        String?          @db.Uuid
+  priceBookItemVersionId String?          @db.Uuid
+  description            String
+  quantity               Decimal          @db.Decimal(14, 4)
+  unit                   String
+  unitCost               Decimal?         @db.Decimal(14, 4)
+  unitPrice              Decimal?         @db.Decimal(14, 4)
+  pricingMethod          PricingMethod?
+  lineType               EstimateLineType @default(CUSTOM)
+  markupRate             Decimal?         @db.Decimal(9, 6)
+  marginRate             Decimal?         @db.Decimal(9, 6)
+  taxClass               String           @default("standard")
+  taxRate                Decimal          @db.Decimal(9, 6) @default(0)
+  minimumCharge          Decimal?         @db.Decimal(14, 4)
+  discountKind           AdjustmentKind?
+  discountValue          Decimal?         @db.Decimal(14, 6)
+  optional               Boolean          @default(false)
+  selected               Boolean          @default(true)
+  extendedCost           Decimal?         @db.Decimal(14, 4)
+  customerAmount         Decimal?         @db.Decimal(14, 4)
+  taxAmount              Decimal?         @db.Decimal(14, 4)
+  requiresReview         Boolean          @default(false)
+  sortOrder              Int              @default(0)
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  version      EstimateVersion       @relation(fields: [versionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  section      EstimateSection       @relation(fields: [sectionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  priceVersion PriceBookItemVersion? @relation(fields: [priceBookItemVersionId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([versionId, scopeItemId])
+  @@index([organizationId, versionId])
+}
+
+model EstimateAdjustment {
+  id             String         @id @db.Uuid
+  organizationId String         @db.Uuid
+  versionId      String         @db.Uuid
+  label          String
+  kind           AdjustmentKind
+  value          Decimal        @db.Decimal(14, 6)
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  version      EstimateVersion @relation(fields: [versionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, versionId])
 }

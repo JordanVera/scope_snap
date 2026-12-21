@@ -1,7 +1,9 @@
+import { estimatesRouter, priceBookRouter } from "./routers/commercial";
 import { areasRouter, propertiesRouter } from "./routers/properties";
 import { assignmentsRouter, projectsRouter } from "./routers/projects";
 import { customersRouter } from "./routers/customers";
 import { syncMediaRouter, walkthroughsRouter } from "./routers/media";
+import { aiSettingsRouter, scopeRouter } from "./routers/scope";
 import { sessionRouter } from "./routers/session";
 import { syncRouter } from "./routers/sync";
 import { workspaceRouter } from "./routers/workspace";
@@ -21,6 +23,10 @@ export const appRouter = router({
   sync: syncRouter,
   media: syncMediaRouter,
   walkthroughs: walkthroughsRouter,
+  scope: scopeRouter,
+  aiSettings: aiSettingsRouter,
+  priceBook: priceBookRouter,
+  estimates: estimatesRouter,
 });
 
 export type AppRouter = typeof appRouter;
