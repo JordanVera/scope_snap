@@ -80,6 +80,12 @@ describe("checkpoints", () => {
     expect(stagesFrom("transcribe")[0]).toBe("transcribe");
   });
 
+  it("still reruns a failed drafting stage and skips one that already succeeded", () => {
+    expect(stagesFrom("scope")).toEqual(["scope", "clarify", "gaps", "checks"]);
+    expect(shouldSkipStage({ status: "succeeded", inputHash: "same", nextHash: "same" })).toBe(true);
+    expect(shouldSkipStage({ status: "failed", inputHash: "same", nextHash: "same" })).toBe(false);
+  });
+
   it("keeps a finished generation in place until someone asks to run again", async () => {
     const { planAiRun } = await import("./index");
     expect(

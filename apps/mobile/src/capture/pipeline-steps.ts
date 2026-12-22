@@ -2,25 +2,7 @@ import type { RailStep } from "@scopesnap/ui-native";
 import type { PipelinePhase, ScopeReview } from "@scopesnap/validators";
 
 type Stage = ScopeReview["stages"][number];
-const labels = {
-  transcribe: "Transcribing",
-  rooms: "Finding rooms",
-  observe: "Identifying work",
-  scope: "Organizing scope",
-  clarify: "Preparing questions",
-  gaps: "Finding gaps",
-  checks: "Ready for review",
-} satisfies Record<Stage["stage"], string>;
-
-const captions = {
-  transcribe: "Turning what was said into text.",
-  rooms: "Spotting the rooms and areas in your evidence.",
-  observe: "Picking out the work that needs doing.",
-  scope: "Grouping that work into a scope.",
-  clarify: "Drafting questions about anything unclear.",
-  gaps: "Checking for anything missing.",
-  checks: "Running the final checks.",
-} satisfies Record<Stage["stage"], string>;
+const draftingStages = ["observe", "scope", "clarify", "gaps"] as const;
 
 type Progress = {
   remaining: number;
@@ -29,6 +11,22 @@ type Progress = {
   saving?: boolean;
   waitingForSync?: boolean;
 };
+
+function draftingState(
+  statuses: Map<Stage["stage"], Stage["status"]>,
+  phase: PipelinePhase,
+): RailStep["state"] {
+  if (draftingStages.some((stage) => statuses.get(stage) === "failed") || phase === "failed") {
+    return draftingStages.some((stage) => statuses.get(stage) === "failed") ? "failed" : "upcoming";
+  }
+  if (draftingStages.every((stage) => statuses.get(stage) === "succeeded")) {
+    return "done";
+  }
+  if (draftingStages.some((stage) => statuses.get(stage) === "pending" || statuses.get(stage) === "succeeded")) {
+    return "active";
+  }
+  return "upcoming";
+}
 
 export function pipelineSteps({
   remaining,
@@ -39,21 +37,22 @@ export function pipelineSteps({
 }: Progress): RailStep[] {
   const uploading = saving || remaining > 0 || waitingForSync;
   const statuses = new Map(stages.map(({ stage, status }) => [stage, status]));
-  const order = Object.keys(labels) as Stage["stage"][];
-  const failed = order.find((name) => statuses.get(name) === "failed");
-  const pending = order.find((name) => statuses.get(name) === "pending");
   const ready =
     phase === "ready_for_review" ||
     (phase === "drafting_scope" &&
       statuses.get("checks") === "succeeded" &&
-      !pending &&
-      !failed);
+      draftingStages.every((stage) => statuses.get(stage) === "succeeded"));
   const count = `${remaining} ${remaining === 1 ? "item" : "items"} left to sync.`;
   const phone = saving
     ? "Saving files on this phone."
     : waitingForSync
       ? `Waiting to sync. ${remaining ? count : "Files stay on this phone."}`
       : count;
+  const started = !uploading && phase !== "not_started" && phase !== "preparing_media";
+  const transcribe = statuses.get("transcribe");
+  const rooms = statuses.get("rooms");
+  const checks = statuses.get("checks");
+  const draft = draftingState(statuses, phase);
   const steps: RailStep[] = [
     {
       id: "upload",
@@ -80,32 +79,74 @@ export function pipelineSteps({
         ? { detail: "Making thumbnails, audio and frames." }
         : {}),
     },
+    {
+      id: "transcribe",
+      label: "Transcribing",
+      state: !started
+        ? "upcoming"
+        : ready || transcribe === "succeeded"
+          ? "done"
+          : phase === "failed" && transcribe === "failed"
+            ? "failed"
+            : transcribe === "pending" || transcribe === "not_started" || !transcribe
+              ? "active"
+              : "upcoming",
+      ...(!started
+        ? {}
+        : transcribe !== "succeeded" && phase !== "failed" && !ready
+          ? { detail: "Turning what was said into text." }
+          : {}),
+    },
+    {
+      id: "rooms",
+      label: "Finding rooms",
+      state: !started
+        ? "upcoming"
+        : ready || rooms === "succeeded"
+          ? "done"
+          : phase === "failed" && rooms === "failed"
+            ? "failed"
+            : transcribe === "succeeded"
+              ? "active"
+              : "upcoming",
+      ...(started && transcribe === "succeeded" && rooms !== "succeeded" && phase !== "failed" && !ready
+        ? { detail: "Spotting the rooms and areas in your evidence." }
+        : {}),
+    },
+    {
+      id: "draft",
+      label: "Drafting scope",
+      state: !started
+        ? "upcoming"
+        : ready
+          ? "done"
+          : phase !== "failed" && draft === "upcoming" && rooms === "succeeded"
+            ? "active"
+            : draft,
+      ...(started &&
+      phase !== "failed" &&
+      (draft === "active" || (draft === "upcoming" && rooms === "succeeded")) &&
+      !ready
+        ? { detail: "Identifying work, organizing scope, and checking for gaps." }
+        : {}),
+    },
+    {
+      id: "checks",
+      label: "Ready for review",
+      state: !started
+        ? "upcoming"
+        : ready || checks === "succeeded"
+          ? "done"
+          : phase === "failed" && checks === "failed"
+            ? "failed"
+            : draft === "done"
+              ? "active"
+              : "upcoming",
+      ...(started && draft === "done" && checks !== "succeeded" && !ready && phase !== "failed"
+        ? { detail: "Running the final checks." }
+        : {}),
+    },
   ];
-  for (const name of order) {
-    let state: RailStep["state"] = "upcoming";
-    if (!uploading && phase !== "not_started" && phase !== "preparing_media") {
-      if (phase === "awaiting_rooms") {
-        if (name === "transcribe" || name === "rooms") state = "done";
-      } else if (ready) {
-        state = "done";
-      } else if (phase === "failed" && name === failed) {
-        state = "failed";
-      } else if (name === pending && phase !== "failed") {
-        state = "active";
-      } else if (statuses.get(name) === "succeeded") {
-        state = "done";
-      }
-    }
-    steps.push({
-      id: name,
-      label: labels[name],
-      state,
-      ...(state === "active" ? { detail: captions[name] } : {}),
-    });
-    if (!uploading && name === "rooms" && phase === "awaiting_rooms") {
-      steps.push({ id: "confirm", label: "Confirm rooms", state: "waiting" });
-    }
-  }
   return steps;
 }
 

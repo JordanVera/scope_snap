@@ -178,9 +178,10 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
     lastPhase.current = next;
   }, []);
 
-  const roomsConfirmed = useCallback(() => {
+  const roomsRevised = useCallback(() => {
     lastPhase.current = "drafting_scope";
     setPhase("drafting_scope");
+    followRun.current = true;
     setPollKey((value) => value + 1);
   }, []);
 
@@ -318,7 +319,6 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
     canAdd &&
     (selected || (unsynced && (recording || !evidence.syncing)));
   const showProgress = evidence.saving || !recording;
-  const waitingForRooms = phase === "awaiting_rooms" && !remaining && !evidence.saving;
   const returnToCamera = () => {
     const latest = readLocalReview(orgId, walkthroughId);
     if (
@@ -430,14 +430,6 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
             connection === "available" ? (
               <Banner title={evidence.message} tone="warning" />
             ) : null}
-            {waitingForRooms && connection === "available" ? (
-              <RoomConfirmation
-                client={client}
-                walkthroughId={walkthroughId}
-                isCurrentCompany={isCurrentCompany}
-                onConfirmed={roomsConfirmed}
-              />
-            ) : null}
           </View>
         ) : null}
         <Segmented
@@ -527,15 +519,25 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
             ) : !recording &&
               !remaining &&
               (phase === "ready_for_review" || phase === "failed") ? (
-              <ScopeApprovalList
-                key={generation}
-                client={client}
-                walkthroughId={walkthroughId}
-                projectId={walkthrough.projectId}
-                syncStatus={syncStatus}
-                isCurrentCompany={isCurrentCompany}
-                onRefresh={reload}
-              />
+              <>
+                {phase === "ready_for_review" && connection === "available" ? (
+                  <RoomConfirmation
+                    client={client}
+                    walkthroughId={walkthroughId}
+                    isCurrentCompany={isCurrentCompany}
+                    onConfirmed={roomsRevised}
+                  />
+                ) : null}
+                <ScopeApprovalList
+                  key={generation}
+                  client={client}
+                  walkthroughId={walkthroughId}
+                  projectId={walkthrough.projectId}
+                  syncStatus={syncStatus}
+                  isCurrentCompany={isCurrentCompany}
+                  onRefresh={reload}
+                />
+              </>
             ) : recording ? (
               <Banner title="Finish the walkthrough to start scope review." />
             ) : null}

@@ -6,9 +6,8 @@ import { pipelineSteps, visibleStep } from "./pipeline-steps";
 
 type Client = ReturnType<typeof createMobileClient>;
 
-const pollMs = 5000;
+const pollMs = 1500;
 const stopPhases: readonly PipelinePhase[] = [
-  "awaiting_rooms",
   "ready_for_review",
   "failed",
 ];
@@ -29,7 +28,7 @@ export type PipelineRead =
 export type PipelineProgressInput = {
   client: Client;
   walkthroughId: string;
-  /** Change this to read again after the person confirms rooms. */
+  /** Change this to read again after the person revises rooms. */
   pollKey: number;
   /** Poll only while the review shows progress. */
   enabled: boolean;

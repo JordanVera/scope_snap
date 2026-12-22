@@ -16,5 +16,5 @@ alwaysApply: false
 - Suggestions stay suggestions until a person approves them.
 - The model does not calculate money and does not receive integration credentials.
 - Record model and prompt versions on the processing job.
-- The model proposes rooms. Code decides which rooms stand. A room needs transcript, frame, or marker evidence, and a person confirms the list before scope is drafted.
+- The model proposes rooms. Code decides which rooms stand. A room needs transcript, frame, or marker evidence. Code accepts the normalized list and scope is drafted. A person may revise rooms later.
 - A mock provider must be labeled in the UI and must not look like a finished estimate.

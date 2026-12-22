@@ -22,17 +22,24 @@ describe("derivePipeline", () => {
     expect(early).toEqual({ phase: "finding_rooms", label: "Finding rooms" });
   });
 
-  it("asks for confirmation whenever proposed rooms are waiting", () => {
-    const waiting = derivePipeline({
+  it("does not pause for room confirmation after rooms succeed", () => {
+    const drafting = derivePipeline({
+      mediaPending: false,
+      stages: { transcribe: "succeeded", rooms: "succeeded", observe: "pending" },
+      run: { status: "pending" },
+      roomsState: "confirmed",
+    });
+    expect(drafting.phase).toBe("drafting_scope");
+    const leftover = derivePipeline({
       mediaPending: false,
       stages: { transcribe: "succeeded", rooms: "succeeded" },
       run: { status: "succeeded" },
       roomsState: "awaiting_confirmation",
     });
-    expect(waiting.phase).toBe("awaiting_rooms");
+    expect(leftover.phase).toBe("drafting_scope");
   });
 
-  it("drafts scope after rooms are confirmed, then reports ready", () => {
+  it("drafts scope after rooms are accepted, then reports ready", () => {
     const drafting = derivePipeline({
       mediaPending: false,
       stages: { transcribe: "succeeded", rooms: "succeeded", observe: "pending" },
@@ -57,6 +64,18 @@ describe("derivePipeline", () => {
       roomsState: "none",
     });
     expect(failed.phase).toBe("failed");
+  });
+
+  it("reports failed media instead of waiting on preparing media", () => {
+    expect(
+      derivePipeline({
+        mediaPending: true,
+        mediaFailed: true,
+        stages: {},
+        run: null,
+        roomsState: "none",
+      }).phase,
+    ).toBe("failed");
   });
 });
 

@@ -1,11 +1,11 @@
 # AI pipeline
 
-**Status:** In the repo. `packages/ai` and the `ai.scope` task cover transcription, room detection, observations, scope, questions, gaps, and checks. The pipeline starts by itself after upload, pauses once for room confirmation, and builds the draft estimate when scope is approved. An empty `AI_GATEWAY_API_KEY` uses the labeled mock and does not call a provider. A live gateway run was not made. Trigger.dev is not deployed. See [adr/0008-ai-gateway-and-byok.md](adr/0008-ai-gateway-and-byok.md).
+**Status:** In the repo. `packages/ai` and the `ai.scope` task cover transcription, room detection, observations, scope, questions, gaps, and checks. The pipeline starts by itself after upload, accepts detected rooms in code, and builds the draft estimate when scope is approved. An empty `AI_GATEWAY_API_KEY` uses the labeled mock and does not call a provider. A live gateway run was not made. Trigger.dev is not deployed. See [adr/0008-ai-gateway-and-byok.md](adr/0008-ai-gateway-and-byok.md).
 
 ## Stages
 
-1. Media preparation — validate, extract audio, sample frames, align timestamps to room transitions
-2. Transcription — keep the original; corrections do not destroy it
+1. Media preparation — validate, extract audio, write the 16 kHz WAV used for transcription, sample frames, align timestamps to room transitions
+2. Transcription — keep the original; corrections do not destroy it. Audio files are transcribed in parallel
 2b. Room detection — see [Rooms](#rooms)
 3. Observation extraction — transcript, frames, photos, notes, measurements, user room labels
 4. Scope generation — confirmed work separate from suggested work
@@ -13,6 +13,8 @@
 6. Price book matching — deterministic filters in `packages/estimating`. An embedding candidate is accepted by the matcher and is not called yet
 7. Estimate draft — approved scope only, snapshotted in the API transaction. `estimate.draft` repeats that function and skips when the scope hash is unchanged
 8. Quality review — duplicates, missing quantities, conflicting measurements, unanswered critical questions, unsupported assumptions, unknown evidence
+
+Observation, scope, questions, and gaps read the same evidence packet and run together after rooms are accepted. Checks run after those four succeed.
 
 The model does not do the arithmetic. See [ESTIMATING-ENGINE.md](ESTIMATING-ENGINE.md).
 
@@ -25,15 +27,15 @@ The contractor records one walkthrough and says each room aloud ("now entering t
 - **Timeline.** Every packet time is on the walkthrough timeline: the segment's start offset from the walkthrough start plus the time inside that file. Transcript times inside one audio file are not comparable across files without this offset.
 - **Proposal.** The model reads the timed transcript, markers (room-change taps, bookmarks), and frames in order. It proposes rooms with time ranges. It does not save anything.
 - **Checks in code (`normalizeRooms`).** A room with no transcript, frame, or marker evidence is dropped. A voice claim without a real transcript cite is downgraded. A room seen but not announced is flagged `needsReview`. Revisits merge by name key. Ranges are clamped, overlaps are resolved, unnamed spaces become "Room N", and a room links to an existing area by name key.
-- **Pause.** When rooms are proposed, the run ends with the proposals stored as `RoomProposal` rows (status `PROPOSED`) and nothing further drafts. Zero detected rooms does not pause. The scope stage then uses the whole visit.
-- **Confirm.** The phone shows "I found N rooms" with a frame, time range, and the words that announced it. The person renames, merges, splits, removes, or adds rooms, then taps "Looks right". `rooms.confirm` creates or reuses the `PropertyArea` for each name, writes `WalkthroughAreaChange` rows, rejects dropped proposals, audits, and queues a new generation that starts at the observation stage. Confirm needs `walkthrough:capture`, so a field technician can do it. Approving scope and pricing still needs `estimate:edit`.
-- **Per-room scope.** Each segment gets an `areaId` from the confirmed ranges. Scope sections are per area, so the draft estimate has one section per room.
+- **Accept.** After those checks, code creates or reuses the `PropertyArea` for each name, writes `WalkthroughAreaChange` rows, marks the rooms `CONFIRMED`, and continues the same run into observation. Zero detected rooms does not stop the run. The scope stage then uses the whole visit.
+- **Revise.** After review is ready, the phone can show the accepted rooms. A person may rename, merge, split, remove, or add rooms, then save. `rooms.confirm` replaces the accepted markers, rejects dropped rooms, audits, and queues a new generation that starts at the observation stage. A revision is rejected while a run is pending. Confirm needs `walkthrough:capture`, so a field technician can do it. Approving scope and pricing still needs `estimate:edit`. Suggested scope is replaced on redraft. Approved items stay.
+- **Per-room scope.** Each segment gets an `areaId` from the accepted ranges. Scope sections are per area, so the draft estimate has one section per room.
 - **Mock.** With no AI gateway key the rooms are labeled sample rooms and are not read from the video.
 - **Not built.** A live on-device acknowledgement while recording ("Got it, kitchen"). Rooms appear after upload.
 
 ### Automatic start
 
-The phone calls `walkthroughs.uploadsComplete` once every outbox row for a visit has reached the server. `autoPrepareScope` queues the first run only when the walkthrough is in review, uploads are marked complete, every `ProcessingJob` has succeeded, and no run exists. It runs after that call and after each media job finishes, so the order of the two does not matter. The unique (walkthrough, generation) constraint keeps a double trigger from making two runs. `scope.retry` (capture permission) restarts a failed run.
+The phone calls `walkthroughs.uploadsComplete` once every outbox row for a visit has reached the server. `autoPrepareScope` queues the first run when the walkthrough is in review, uploads are marked complete, every audio source is ready, and no run exists. Video audio extraction and voice probe are enough; photos and bookmark frames may still be processing. The rooms stage waits for frames. Observation waits for photos. It runs after that call and after each media job finishes, so the order of the two does not matter. A leftover `PROPOSED` room list is accepted and observation is queued. The unique (walkthrough, generation) constraint keeps a double trigger from making two runs. `scope.retry` (capture permission) restarts a failed run from the earliest failed stage.
 
 ### Automatic draft estimate
 
@@ -41,11 +43,11 @@ After a scope item is approved or edited, or a gap is approved, the API rebuilds
 
 ### Phases shown to the user
 
-`scope.review` returns one phase: preparing media, finding rooms, confirm rooms, drafting scope, ready to review, needs a retry, or waiting to start. The phone adds an "Uploading" state from its own outbox before that. No percentage is shown.
+`scope.review` returns one phase: preparing media, finding rooms, drafting scope, ready to review, needs a retry, or waiting to start. The phone adds an "Uploading" state from its own outbox before that. No percentage is shown.
 
 ## Providers
 
-The provider interface is transcription plus structured generation. Presets and the allowlist are in `packages/ai`. No provider name is in domain code or prompts. Full video is not sent. The packet is the transcript plus up to 24 JPEG frames or photos.
+The provider interface is transcription plus structured generation. Presets and the allowlist are in `packages/ai`. No provider name is in domain code or prompts. Full video is not sent. The packet is the transcript plus up to 24 JPEG frames or photos, resized so the longest edge is at most 1280. Rooms and observations receive those images. Scope uses the transcript and accepted room labels.
 
 Outputs parse through Zod. Unknown evidence ids are dropped. A stated quantity is kept only when the cited source contains that number. Otherwise the quantity is missing. A correction writes a higher transcript revision and leaves revision 1 in place. A retry skips a succeeded stage with the same input hash. Each stage stores the model id, prompt version, token use, and an estimated cost. One pending run is allowed per walkthrough.
 
@@ -63,7 +65,7 @@ Evidence is untrusted data. It cannot override system instructions. The model do
 
 ## Progress
 
-Shown as named stages: uploading, preparing media, transcribing, finding rooms, confirming rooms, identifying work, organizing scope, matching pricing, preparing estimate, ready for review. No fabricated percentages.
+Shown as named stages: uploading, preparing media, transcribing, finding rooms, drafting scope, ready for review. No fabricated percentages.
 
 ## Evaluation
 

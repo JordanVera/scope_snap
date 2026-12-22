@@ -39,7 +39,7 @@ const stepMs = 5000;
 
 function toEditable(review: RoomsReview): EditableRoom[] {
   return review.rooms
-    .filter((room) => room.status === "PROPOSED")
+    .filter((room) => room.status === "PROPOSED" || room.status === "CONFIRMED")
     .map((room) => ({
       id: room.id,
       name: room.name,
@@ -67,14 +67,14 @@ function confirmFailure(error: unknown): string {
     return error.message;
   }
   if (error instanceof TRPCClientError && error.data?.code === "FORBIDDEN") {
-    return "Your role cannot confirm rooms.";
+    return "Your role cannot change rooms.";
   }
   return "Rooms were not saved. Check your connection and try again.";
 }
 
 /**
- * Shows the rooms the AI found in one walkthrough. A person renames, merges, splits, removes or
- * adds rooms, then confirms. The AI never saves rooms on its own.
+ * Optional room editor after scope is drafted. A person can rename, merge, split, remove or
+ * add rooms, then save to redraft suggested scope.
  */
 export function RoomConfirmation({
   client,
@@ -140,13 +140,13 @@ export function RoomConfirmation({
   }
 
   const { review, rooms } = load;
-  const editable = review.canConfirm && review.state === "awaiting_confirmation";
+  const editable = review.canConfirm && (review.state === "confirmed" || review.state === "none" || review.state === "awaiting_confirmation");
   const issue = roomListIssue(rooms);
   const splitTarget = splitting ? rooms.find((room) => room.id === splitting.id) : undefined;
   const splitLimits = splitTarget ? splitBounds(splitTarget) : null;
 
   const confirm = async () => {
-    if (!editable || saving || issue || rooms.length === 0) return;
+    if (!editable || saving || issue) return;
     if (!isCurrentCompany()) {
       setMessage("The active company changed. Open this walkthrough again.");
       return;
@@ -173,12 +173,12 @@ export function RoomConfirmation({
     <View className="gap-3">
       <SectionHeader
         title={
-          rooms.length === 1 ? "I found 1 room" : `I found ${rooms.length} rooms`
+          rooms.length === 1 ? "1 room" : `${rooms.length} rooms`
         }
         detail={
           editable
-            ? "Rename, merge, split or remove rooms so they match the house. Scope is drafted per room after you confirm."
-            : "These rooms are waiting for someone who can confirm them."
+            ? "Rename, merge, split or remove rooms if they do not match the house. Saving redrafts suggested scope."
+            : "These rooms were accepted from the walkthrough."
         }
       />
       {review.mock ? (
@@ -192,7 +192,7 @@ export function RoomConfirmation({
         <Banner
           title="No rooms left"
           tone="warning"
-          detail="Add a room below to continue."
+          detail="Add a room below if the visit needs one."
         />
       ) : null}
       {rooms.map((room, index) => (
@@ -289,9 +289,9 @@ export function RoomConfirmation({
       {message ? <Banner title={message} tone="danger" /> : null}
       {editable ? (
         <Button
-          label="Looks right"
+          label="Save rooms"
           busy={saving}
-          disabled={Boolean(issue) || rooms.length === 0}
+          disabled={Boolean(issue)}
           onPress={confirm}
         />
       ) : null}

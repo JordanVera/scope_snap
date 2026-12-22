@@ -25,7 +25,7 @@ export function iso(value: Date): string {
 
 export async function writeAudit(input: {
   organizationId: string;
-  actorUserId: string;
+  actorUserId: string | null;
   action: string;
   resourceType: string;
   resourceId: string;
@@ -147,15 +147,16 @@ export async function assertAreaParent(input: {
     }
     seen.add(current);
 
-    const parent: { parentAreaId: string | null } | null = await db.propertyArea.findFirst({
-      where: {
-        id: current,
-        organizationId: input.organizationId,
-        propertyId: input.propertyId,
-        archivedAt: null,
-      },
-      select: { parentAreaId: true },
-    });
+    const parent: { parentAreaId: string | null } | null =
+      await db.propertyArea.findFirst({
+        where: {
+          id: current,
+          organizationId: input.organizationId,
+          propertyId: input.propertyId,
+          archivedAt: null,
+        },
+        select: { parentAreaId: true },
+      });
     if (!parent) {
       notFound();
     }

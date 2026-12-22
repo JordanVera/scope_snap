@@ -73,6 +73,130 @@ export async function enqueueMediaProcessing(payload: {
   return "queued";
 }
 
+/** How long a queued media job may sit untouched before the review poll queues it again. */
+export const processingResumeAfterMs = 90_000;
+
+export function shouldResumeProcessing(input: {
+  statuses: readonly string[];
+  touchedAt: number;
+  now: number;
+  staleMs?: number;
+}): boolean {
+  if (input.statuses.length === 0) {
+    return false;
+  }
+  if (input.statuses.every((status) => status === "SUCCEEDED")) {
+    return false;
+  }
+  if (input.statuses.some((status) => status === "FAILED")) {
+    return false;
+  }
+  return input.now - input.touchedAt >= (input.staleMs ?? processingResumeAfterMs);
+}
+
+/**
+ * Queues media jobs that never started. Trigger.dev expires a development run when no worker
+ * is connected, and `processingEnqueuedAt` would otherwise block a second enqueue.
+ */
+export async function resumePendingMedia(input: {
+  organizationId: string;
+  walkthroughId: string;
+}): Promise<void> {
+  if (!process.env.TRIGGER_SECRET_KEY) {
+    return;
+  }
+  const db = getDb();
+  const assets = await db.mediaAsset.findMany({
+    where: {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      parentAssetId: null,
+    },
+    include: { jobs: true },
+  });
+  const now = Date.now();
+  for (const asset of assets) {
+    const touchedAt = Math.max(
+      asset.processingEnqueuedAt?.getTime() ?? 0,
+      ...asset.jobs.map((job) => job.updatedAt.getTime()),
+      0,
+    );
+    if (
+      !shouldResumeProcessing({
+        statuses: asset.jobs.map((job) => job.status),
+        touchedAt,
+        now,
+      })
+    ) {
+      continue;
+    }
+    try {
+      const queued = await enqueueMediaProcessing({
+        organizationId: input.organizationId,
+        mediaAssetId: asset.id,
+      });
+      if (queued === "queued") {
+        await db.mediaAsset.update({
+          where: { id: asset.id },
+          data: { processingEnqueuedAt: new Date() },
+        });
+      }
+    } catch {
+      // The next review poll tries again. The visit stays in preparing media.
+    }
+  }
+}
+
+/** Resets failed checkpoints and queues processing again. */
+export async function retryFailedVisitMedia(input: {
+  organizationId: string;
+  walkthroughId: string;
+}): Promise<void> {
+  const db = getDb();
+  const assets = await db.mediaAsset.findMany({
+    where: {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      parentAssetId: null,
+    },
+    include: { jobs: true },
+  });
+  for (const asset of assets) {
+    if (!asset.jobs.some((job) => job.status === "FAILED")) {
+      continue;
+    }
+    await db.processingJob.updateMany({
+      where: {
+        organizationId: input.organizationId,
+        mediaAssetId: asset.id,
+        status: "FAILED",
+      },
+      data: { status: "PENDING", lastError: null },
+    });
+    await db.mediaAsset.update({
+      where: { id: asset.id },
+      data: { processingEnqueuedAt: null },
+    });
+    if (!process.env.TRIGGER_SECRET_KEY) {
+      continue;
+    }
+    try {
+      const queued = await enqueueMediaProcessing({
+        organizationId: input.organizationId,
+        mediaAssetId: asset.id,
+      });
+      if (queued === "queued") {
+        await db.mediaAsset.update({
+          where: { id: asset.id },
+          data: { processingEnqueuedAt: new Date() },
+        });
+      }
+    } catch {
+      // Retry stays available. Jobs are pending and the next poll can queue them.
+    }
+  }
+}
+
 function jobStatus(status: "PENDING" | "SUCCEEDED" | "FAILED"): "pending" | "succeeded" | "failed" {
   if (status === "SUCCEEDED") {
     return "succeeded";

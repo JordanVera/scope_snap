@@ -45,6 +45,13 @@ import {
   roomOutputSchema,
   scopeOutputSchema,
 } from "@scopesnap/ai";
+import {
+  acceptProposedRooms,
+  visitFramesFailed,
+  visitFramesReady,
+  visitPhotosFailed,
+  visitPhotosReady,
+} from "@scopesnap/api";
 import { createId } from "@scopesnap/domain";
 import { getDb, Prisma } from "@scopesnap/db";
 import { derivedObjectKey, getStorageClient } from "@scopesnap/storage";
@@ -189,6 +196,12 @@ export async function processScope(payload: {
     return;
   }
 
+  // Touch the run so a review poll does not queue a second generation while this one works.
+  await db.aiRun.update({
+    where: { id: run.id },
+    data: { status: "PENDING" },
+  });
+
   const settings = await db.organizationAiSettings.findFirst({
     where: { organizationId: payload.organizationId },
   });
@@ -231,12 +244,14 @@ export async function processScope(payload: {
       });
     }
 
-    const packet = await loadPacket(payload.organizationId, payload.walkthroughId);
+    let packet = await loadPacket(payload.organizationId, payload.walkthroughId);
     const provider = mock ? null : createGatewayStructured();
     const byok = byokForModel(models.generatorModelId, keys);
 
     if (stages.has("rooms")) {
-      const { awaitingConfirmation } = await runRooms({
+      await waitForVisitMedia(payload.organizationId, payload.walkthroughId, "frames");
+      packet = await loadPacket(payload.organizationId, payload.walkthroughId);
+      await runRooms({
         payload,
         runId: run.id,
         packet,
@@ -245,40 +260,42 @@ export async function processScope(payload: {
         models,
         byok,
       });
-      if (awaitingConfirmation) {
-        // A person confirms the rooms first. Confirming queues the rest of the pipeline.
-        await db.aiRun.update({
-          where: { id: run.id },
-          data: { status: "SUCCEEDED", mock, finishedAt: new Date() },
-        });
-        return;
-      }
+      packet = await loadPacket(payload.organizationId, payload.walkthroughId);
+    }
+
+    if (stages.has("observe") || stages.has("scope") || stages.has("clarify") || stages.has("gaps")) {
+      await waitForVisitMedia(payload.organizationId, payload.walkthroughId, "photos");
+      packet = await loadPacket(payload.organizationId, payload.walkthroughId);
     }
 
     const images = mock ? [] : await loadImages(payload.organizationId, payload.walkthroughId);
     const note = coverageNote(Math.min(images.length, imageCap), packet.frameCount);
-
-    if (stages.has("observe")) {
-      await runObserve({
-        payload,
-        runId: run.id,
-        packet,
-        images: images.slice(0, imageCap),
-        note,
-        mock,
-        provider,
-        models,
-        byok,
-      });
-    }
-    if (stages.has("scope")) {
-      await runScopeStage({ payload, runId: run.id, packet, images: images.slice(0, imageCap), mock, provider, models, byok });
-    }
-    if (stages.has("clarify")) {
-      await runQuestions({ payload, runId: run.id, packet, mock, provider, models, byok });
-    }
-    if (stages.has("gaps")) {
-      await runGaps({ payload, runId: run.id, packet, mock, provider, models, byok });
+    const drafting = [
+      stages.has("observe")
+        ? runObserve({
+            payload,
+            runId: run.id,
+            packet,
+            images: images.slice(0, imageCap),
+            note,
+            mock,
+            provider,
+            models,
+            byok,
+          })
+        : null,
+      stages.has("scope")
+        ? runScopeStage({ payload, runId: run.id, packet, mock, provider, models, byok })
+        : null,
+      stages.has("clarify") ? runQuestions({ payload, runId: run.id, packet, mock, provider, models, byok }) : null,
+      stages.has("gaps") ? runGaps({ payload, runId: run.id, packet, mock, provider, models, byok }) : null,
+    ].filter((task): task is Promise<void> => task !== null);
+    if (drafting.length > 0) {
+      const results = await Promise.allSettled(drafting);
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed && failed.status === "rejected") {
+        throw failed.reason;
+      }
     }
     if (stages.has("checks")) {
       await runChecks({ payload, runId: run.id, packet });
@@ -348,13 +365,15 @@ async function transcribeAssets(input: {
   keys: Partial<Record<"openai" | "anthropic" | "google" | "azure", string>>;
 }): Promise<void> {
   const db = getDb();
-  const assets = await db.mediaAsset.findMany({
-    where: {
-      organizationId: input.organizationId,
-      walkthroughId: input.walkthroughId,
-      kind: { in: ["AUDIO", "VOICE"] },
-    },
-  });
+  const assets = (
+    await db.mediaAsset.findMany({
+      where: {
+        organizationId: input.organizationId,
+        walkthroughId: input.walkthroughId,
+        kind: { in: ["AUDIO", "VOICE"] },
+      },
+    })
+  ).filter((asset) => asset.contentType !== "audio/wav");
   if (assets.length === 0) {
     const hash = inputHash({ empty: true });
     const stage = await stageRow({
@@ -372,38 +391,44 @@ async function transcribeAssets(input: {
     return;
   }
 
-  for (const asset of assets) {
-    const hash = inputHash({ assetId: asset.id, checksum: asset.checksumSha256, byteSize: asset.byteSize });
-    const stage = await stageRow({
-      organizationId: input.organizationId,
-      walkthroughId: input.walkthroughId,
-      runId: input.runId,
-      scopeKey: asset.id,
-      stage: "transcribe",
-      generation: input.generation,
-      nextHash: hash,
-    });
-    if (stage.skip) {
-      continue;
-    }
-    try {
-      const draft = input.mock
-        ? mockTranscript()
-        : await transcribeAsset(asset, input.needsWav, input.modelId, input.phrases, byokForModel(input.modelId, input.keys));
-      await saveTranscript({
+  const results = await Promise.allSettled(
+    assets.map(async (asset) => {
+      const hash = inputHash({ assetId: asset.id, checksum: asset.checksumSha256, byteSize: asset.byteSize });
+      const stage = await stageRow({
         organizationId: input.organizationId,
         walkthroughId: input.walkthroughId,
-        mediaAssetId: asset.id,
-        text: draft.text,
-        language: draft.language,
-        mock: input.mock,
-        segments: draft.segments,
+        runId: input.runId,
+        scopeKey: asset.id,
+        stage: "transcribe",
+        generation: input.generation,
+        nextHash: hash,
       });
-      await finishStage({ id: stage.id, modelId: draft.modelId, inputTokens: 0, outputTokens: 0 });
-    } catch (error) {
-      await failStage(stage.id, error);
-      throw error;
-    }
+      if (stage.skip) {
+        return;
+      }
+      try {
+        const draft = input.mock
+          ? mockTranscript()
+          : await transcribeAsset(asset, input.needsWav, input.modelId, input.phrases, byokForModel(input.modelId, input.keys));
+        await saveTranscript({
+          organizationId: input.organizationId,
+          walkthroughId: input.walkthroughId,
+          mediaAssetId: asset.id,
+          text: draft.text,
+          language: draft.language,
+          mock: input.mock,
+          segments: draft.segments,
+        });
+        await finishStage({ id: stage.id, modelId: draft.modelId, inputTokens: 0, outputTokens: 0 });
+      } catch (error) {
+        await failStage(stage.id, error);
+        throw error;
+      }
+    }),
+  );
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed && failed.status === "rejected") {
+    throw failed.reason;
   }
 }
 
@@ -643,12 +668,13 @@ async function loadRoomFrames(
     .slice(0, imageCap);
   const directory = await mkdtemp(path.join(tmpdir(), "scopesnap-roomframes-"));
   try {
-    const images: { mediaType: string; data: Uint8Array }[] = [];
-    for (const { asset } of usable) {
-      const filePath = path.join(directory, `${asset.id}.jpg`);
-      await getStorageClient().downloadToFile({ key: asset.objectKey, filePath });
-      images.push({ mediaType: "image/jpeg", data: new Uint8Array(await readFile(filePath)) });
-    }
+    const images = await Promise.all(
+      usable.map(async ({ asset }) => {
+        const filePath = path.join(directory, `${asset.id}.jpg`);
+        await getStorageClient().downloadToFile({ key: asset.objectKey, filePath });
+        return { mediaType: "image/jpeg", data: await readVisionJpeg(filePath, directory, asset.id) };
+      }),
+    );
     return { frames: usable.map((item) => item.frame), images };
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -664,15 +690,65 @@ async function loadImages(organizationId: string, walkthroughId: string): Promis
   });
   const directory = await mkdtemp(path.join(tmpdir(), "scopesnap-frames-"));
   try {
-    const images = [];
-    for (const frame of frames) {
-      const filePath = path.join(directory, `${frame.id}.jpg`);
-      await getStorageClient().downloadToFile({ key: frame.objectKey, filePath });
-      images.push({ mediaType: "image/jpeg", data: new Uint8Array(await readFile(filePath)) });
-    }
-    return images;
+    return await Promise.all(
+      frames.map(async (frame) => {
+        const filePath = path.join(directory, `${frame.id}.jpg`);
+        await getStorageClient().downloadToFile({ key: frame.objectKey, filePath });
+        return { mediaType: "image/jpeg", data: await readVisionJpeg(filePath, directory, frame.id) };
+      }),
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function readVisionJpeg(source: string, directory: string, id: string): Promise<Uint8Array> {
+  const output = path.join(directory, `${id}-1280.jpg`);
+  try {
+    await runCommand(ffmpegBinary(), [
+      "-y",
+      "-i",
+      source,
+      "-vf",
+      "scale=1280:1280:force_original_aspect_ratio=decrease",
+      output,
+    ]);
+    return new Uint8Array(await readFile(output));
+  } catch {
+    return new Uint8Array(await readFile(source));
+  }
+}
+
+async function loadVisitMedia(organizationId: string, walkthroughId: string) {
+  return getDb().mediaAsset.findMany({
+    where: { organizationId, walkthroughId, parentAssetId: null },
+    select: { kind: true, parentAssetId: true, jobs: { select: { stage: true, status: true } } },
+  });
+}
+
+async function waitForVisitMedia(
+  organizationId: string,
+  walkthroughId: string,
+  need: "frames" | "photos",
+): Promise<void> {
+  for (;;) {
+    const assets = await loadVisitMedia(organizationId, walkthroughId);
+    if (need === "frames") {
+      if (visitFramesFailed(assets)) {
+        throw new Error("Frame extraction failed.");
+      }
+      if (visitFramesReady(assets)) {
+        return;
+      }
+    } else {
+      if (visitPhotosFailed(assets)) {
+        throw new Error("Photo processing failed.");
+      }
+      if (visitPhotosReady(assets)) {
+        return;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }
 
@@ -750,7 +826,7 @@ async function runRooms(input: {
   provider: ReturnType<typeof createGatewayStructured> | null;
   models: { generatorModelId: string; fallbackModelId: string };
   byok: Record<string, { apiKey: string }[]> | undefined;
-}): Promise<{ awaitingConfirmation: boolean }> {
+}): Promise<void> {
   const db = getDb();
   const where = { organizationId: input.payload.organizationId, walkthroughId: input.payload.walkthroughId };
   const hash = inputHash({
@@ -774,19 +850,20 @@ async function runRooms(input: {
     nextHash: hash,
   });
   if (stage.skip) {
-    return { awaitingConfirmation: (await db.roomProposal.count({ where: { ...where, status: "PROPOSED" } })) > 0 };
+    await acceptProposedRooms(where);
+    return;
   }
   try {
-    // Rooms a person already confirmed are never proposed again.
+    // Rooms already accepted are never proposed again.
     if ((await db.roomProposal.count({ where: { ...where, status: "CONFIRMED" } })) > 0) {
       await finishStage({
         id: stage.id,
         modelId: null,
         inputTokens: 0,
         outputTokens: 0,
-        coverage: "Rooms were already confirmed.",
+        coverage: "Rooms were already accepted.",
       });
-      return { awaitingConfirmation: false };
+      return;
     }
 
     let modelId = input.mock ? "mock" : input.models.generatorModelId;
@@ -837,8 +914,8 @@ async function runRooms(input: {
         });
       }
     });
+    await acceptProposedRooms(where);
     await finishStage({ id: stage.id, modelId, inputTokens: tokensIn, outputTokens: tokensOut });
-    return { awaitingConfirmation: detected.length > 0 };
   } catch (error) {
     await failStage(stage.id, error);
     throw error;
@@ -944,7 +1021,6 @@ async function runScopeStage(input: {
   payload: { organizationId: string; walkthroughId: string; generation: number };
   runId: string;
   packet: EvidencePacket;
-  images: { mediaType: string; data: Uint8Array }[];
   mock: boolean;
   provider: ReturnType<typeof createGatewayStructured> | null;
   models: { generatorModelId: string; fallbackModelId: string };
@@ -976,7 +1052,6 @@ async function runScopeStage(input: {
         schema: scopeOutputSchema,
         system: prompt.system,
         user: prompt.user,
-        images: input.images,
         byok: input.byok,
       });
       modelId = live.usage.modelId;

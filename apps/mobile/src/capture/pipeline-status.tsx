@@ -91,14 +91,13 @@ export function PipelineStatus({
   if (checkServer && read.kind === "loading" && !configurationError) {
     return <SectionHeader title="Checking progress" />;
   }
-  const paused = phase === "awaiting_rooms";
   const complete = phase === "ready_for_review";
   // ScopeApprovalList carries its own sample and configuration banners.
   if (complete && showingScope) return null;
 
   return (
     <View className="gap-3">
-      {!paused && (review?.mock || review?.run?.mock) ? (
+      {review?.mock || review?.run?.mock ? (
         <Banner
           title="Sample results"
           tone="warning"
@@ -108,12 +107,7 @@ export function PipelineStatus({
       {blocked ? (
         <Banner title={blocked} tone="warning" detail="Saved files stay on this phone." />
       ) : null}
-      {paused ? (
-        <SectionHeader
-          title="Confirm rooms"
-          detail="Check the rooms before scope is drafted."
-        />
-      ) : complete ? (
+      {complete ? (
         <SectionHeader
           title="Ready for review"
           detail="Suggestions need your approval."

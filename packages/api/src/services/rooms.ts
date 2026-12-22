@@ -10,6 +10,12 @@ import { badRequest, notFound, writeAudit } from "./records";
 import { duplicateRoomNames, roomsOverlap } from "./room-rules";
 import { queueScopeRun, type ScopeQueueState } from "./scope";
 
+type RoomWrite = {
+  id: string;
+  name: string;
+  ranges: { startMs: number; endMs: number }[];
+};
+
 function assertCapture(actor: Actor): void {
   if (!roleHasPermission(actor.role, "walkthrough:capture")) {
     throw new TRPCError({ code: "FORBIDDEN", message: "You do not have permission to do that." });
@@ -27,6 +33,187 @@ function openStorage(): StorageClient | null {
   }
 }
 
+function markerTime(startedAt: Date, ranges: readonly { startMs: number }[]): Date {
+  return new Date(startedAt.getTime() + (ranges[0]?.startMs ?? 0));
+}
+
+async function replaceAcceptedMarkers(
+  tx: Parameters<Parameters<ReturnType<typeof getDb>["$transaction"]>[0]>[0],
+  input: {
+    organizationId: string;
+    walkthroughId: string;
+    startedAt: Date;
+    previous: readonly { areaId: string | null; ranges: unknown }[];
+  },
+): Promise<void> {
+  for (const room of input.previous) {
+    if (!room.areaId) {
+      continue;
+    }
+    const ranges = parseRanges(room.ranges);
+    await tx.walkthroughAreaChange.deleteMany({
+      where: {
+        organizationId: input.organizationId,
+        walkthroughId: input.walkthroughId,
+        areaId: room.areaId,
+        createdAt: markerTime(input.startedAt, ranges),
+      },
+    });
+  }
+}
+
+/**
+ * Turns a room list into property areas and walkthrough markers. Used both when code accepts
+ * the model's rooms and when a person later revises that list.
+ */
+export async function applyAcceptedRooms(input: {
+  organizationId: string;
+  walkthroughId: string;
+  generation: number;
+  rooms: readonly RoomWrite[];
+  previous: readonly { id: string; status: string; areaId: string | null; ranges: unknown }[];
+}): Promise<void> {
+  const db = getDb();
+  const walkthrough = await db.walkthrough.findFirst({
+    where: { id: input.walkthroughId, organizationId: input.organizationId },
+    include: { project: { select: { propertyId: true } } },
+  });
+  if (!walkthrough) {
+    throw new Error("Walkthrough was not found.");
+  }
+  const mine = new Map(input.previous.map((row) => [row.id, row]));
+  const submitted = new Set(input.rooms.map((room) => room.id));
+
+  await db.$transaction(async (tx) => {
+    await replaceAcceptedMarkers(tx, {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      startedAt: walkthrough.startedAt,
+      previous: input.previous.filter((row) => row.status === "CONFIRMED"),
+    });
+
+    const areas = await tx.propertyArea.findMany({
+      where: {
+        organizationId: input.organizationId,
+        propertyId: walkthrough.project.propertyId,
+        archivedAt: null,
+      },
+      select: { id: true, name: true },
+    });
+    const areaByKey = new Map<string, string>();
+    for (const area of areas) {
+      const key = roomKey(area.name);
+      if (key && !areaByKey.has(key)) {
+        areaByKey.set(key, area.id);
+      }
+    }
+    let nextSort = areas.length;
+
+    for (const [index, room] of input.rooms.entries()) {
+      const ranges = mergeRanges(room.ranges);
+      const key = roomKey(room.name) || room.name.trim().toLowerCase();
+      let areaId = areaByKey.get(key);
+      if (!areaId) {
+        areaId = createId();
+        await tx.propertyArea.create({
+          data: {
+            id: areaId,
+            organizationId: input.organizationId,
+            propertyId: walkthrough.project.propertyId,
+            name: room.name,
+            sortOrder: nextSort,
+          },
+        });
+        nextSort += 1;
+        areaByKey.set(key, areaId);
+      }
+      const prior = mine.get(room.id);
+      if (prior) {
+        await tx.roomProposal.update({
+          where: { id: prior.id },
+          data: { name: room.name, ranges, sortOrder: index, status: "CONFIRMED", areaId },
+        });
+      } else {
+        await tx.roomProposal.create({
+          data: {
+            id: room.id,
+            organizationId: input.organizationId,
+            walkthroughId: input.walkthroughId,
+            generation: input.generation,
+            sortOrder: index,
+            name: room.name,
+            modelName: room.name,
+            confidence: 100,
+            announcedByVoice: false,
+            needsReview: false,
+            status: "CONFIRMED",
+            ranges,
+            citedSegmentIds: [],
+            citedEvidenceIds: [],
+            areaId,
+          },
+        });
+      }
+      await tx.walkthroughAreaChange.create({
+        data: {
+          id: createId(),
+          organizationId: input.organizationId,
+          walkthroughId: input.walkthroughId,
+          areaId,
+          label: room.name,
+          createdAt: markerTime(walkthrough.startedAt, ranges),
+        },
+      });
+    }
+
+    const dropped = input.previous.filter(
+      (row) => (row.status === "PROPOSED" || row.status === "CONFIRMED") && !submitted.has(row.id),
+    );
+    if (dropped.length > 0) {
+      await tx.roomProposal.updateMany({
+        where: { organizationId: input.organizationId, id: { in: dropped.map((row) => row.id) } },
+        data: { status: "REJECTED" },
+      });
+    }
+  });
+}
+
+/** Accepts leftover or freshly proposed rooms so scope can draft without a person. */
+export async function acceptProposedRooms(input: {
+  organizationId: string;
+  walkthroughId: string;
+}): Promise<boolean> {
+  const db = getDb();
+  const proposals = await db.roomProposal.findMany({
+    where: { organizationId: input.organizationId, walkthroughId: input.walkthroughId },
+    orderBy: { sortOrder: "asc" },
+  });
+  const proposed = proposals.filter((row) => row.status === "PROPOSED");
+  if (proposed.length === 0) {
+    return false;
+  }
+  const generation = proposals.reduce((highest, row) => Math.max(highest, row.generation), 1);
+  await applyAcceptedRooms({
+    organizationId: input.organizationId,
+    walkthroughId: input.walkthroughId,
+    generation,
+    rooms: proposed.map((row) => ({
+      id: row.id,
+      name: row.name,
+      ranges: parseRanges(row.ranges),
+    })),
+    previous: proposals,
+  });
+  await writeAudit({
+    organizationId: input.organizationId,
+    actorUserId: null,
+    action: "rooms.accept",
+    resourceType: "Walkthrough",
+    resourceId: input.walkthroughId,
+  });
+  return true;
+}
+
 export async function getRoomsReview(actor: Actor, walkthroughId: string): Promise<RoomsReview> {
   const db = getDb();
   const walkthrough = await db.walkthrough.findFirst({
@@ -40,9 +227,10 @@ export async function getRoomsReview(actor: Actor, walkthroughId: string): Promi
     where: { organizationId: actor.organizationId, walkthroughId, status: { in: ["PROPOSED", "CONFIRMED"] } },
     orderBy: [{ generation: "desc" }, { sortOrder: "asc" }],
   });
-  const awaiting = rows.some((row) => row.status === "PROPOSED");
-  const shown = rows.filter((row) => row.status === (awaiting ? "PROPOSED" : "CONFIRMED"));
-  const state = awaiting ? "awaiting_confirmation" : shown.length > 0 ? "confirmed" : "none";
+  const confirmed = rows.filter((row) => row.status === "CONFIRMED");
+  const proposed = rows.filter((row) => row.status === "PROPOSED");
+  const shown = confirmed.length > 0 ? confirmed : proposed;
+  const state = confirmed.length > 0 ? "confirmed" : proposed.length > 0 ? "awaiting_confirmation" : "none";
 
   const startedAt = walkthrough.startedAt.getTime();
   const segmentOffset = new Map(
@@ -130,8 +318,8 @@ export async function getRoomsReview(actor: Actor, walkthroughId: string): Promi
 }
 
 /**
- * Turns the person's final room list into property areas and queues the rest of the pipeline.
- * A room that is not in the list is rejected. A room with a new id is one the person added.
+ * Revises the accepted room list and redrafts suggested scope. A leftover proposed list is
+ * accepted the same way. A room that is not in the list is rejected. A new id adds a room.
  */
 export async function confirmRooms(
   actor: Actor,
@@ -158,12 +346,16 @@ export async function confirmRooms(
     badRequest("Two rooms cover the same moment. Adjust their times.");
   }
 
+  const pending = await db.aiRun.count({
+    where: { organizationId: actor.organizationId, walkthroughId: input.walkthroughId, status: "PENDING" },
+  });
+  if (pending > 0) {
+    badRequest("Scope is still drafting. Wait until review is ready before changing rooms.");
+  }
+
   const proposals = await db.roomProposal.findMany({
     where: { organizationId: actor.organizationId, walkthroughId: input.walkthroughId },
   });
-  if (!proposals.some((row) => row.status === "PROPOSED")) {
-    badRequest("These rooms were already confirmed.");
-  }
   const mine = new Map(proposals.map((row) => [row.id, row]));
   const foreign = await db.roomProposal.findMany({
     where: {
@@ -176,86 +368,12 @@ export async function confirmRooms(
   }
   const generation = proposals.reduce((highest, row) => Math.max(highest, row.generation), 1);
 
-  await db.$transaction(async (tx) => {
-    const areas = await tx.propertyArea.findMany({
-      where: { organizationId: actor.organizationId, propertyId: walkthrough.project.propertyId, archivedAt: null },
-      select: { id: true, name: true },
-    });
-    const areaByKey = new Map<string, string>();
-    for (const area of areas) {
-      const key = roomKey(area.name);
-      if (key && !areaByKey.has(key)) {
-        areaByKey.set(key, area.id);
-      }
-    }
-    let nextSort = areas.length;
-    const submitted = new Set(input.rooms.map((room) => room.id));
-
-    for (const [index, room] of input.rooms.entries()) {
-      const ranges = mergeRanges(room.ranges);
-      const key = roomKey(room.name) || room.name.trim().toLowerCase();
-      let areaId = areaByKey.get(key);
-      if (!areaId) {
-        areaId = createId();
-        await tx.propertyArea.create({
-          data: {
-            id: areaId,
-            organizationId: actor.organizationId,
-            propertyId: walkthrough.project.propertyId,
-            name: room.name,
-            sortOrder: nextSort,
-          },
-        });
-        nextSort += 1;
-        areaByKey.set(key, areaId);
-      }
-      const prior = mine.get(room.id);
-      if (prior) {
-        await tx.roomProposal.update({
-          where: { id: prior.id },
-          data: { name: room.name, ranges, sortOrder: index, status: "CONFIRMED", areaId },
-        });
-      } else {
-        await tx.roomProposal.create({
-          data: {
-            id: room.id,
-            organizationId: actor.organizationId,
-            walkthroughId: input.walkthroughId,
-            generation,
-            sortOrder: index,
-            name: room.name,
-            modelName: room.name,
-            confidence: 100,
-            announcedByVoice: false,
-            needsReview: false,
-            status: "CONFIRMED",
-            ranges,
-            citedSegmentIds: [],
-            citedEvidenceIds: [],
-            areaId,
-          },
-        });
-      }
-      // The room marker the phone would have written by hand, placed where the room starts.
-      await tx.walkthroughAreaChange.create({
-        data: {
-          id: createId(),
-          organizationId: actor.organizationId,
-          walkthroughId: input.walkthroughId,
-          areaId,
-          label: room.name,
-          createdAt: new Date(walkthrough.startedAt.getTime() + (ranges[0]?.startMs ?? 0)),
-        },
-      });
-    }
-
-    const dropped = proposals.filter((row) => row.status === "PROPOSED" && !submitted.has(row.id));
-    if (dropped.length > 0) {
-      await tx.roomProposal.updateMany({
-        where: { organizationId: actor.organizationId, id: { in: dropped.map((row) => row.id) } },
-        data: { status: "REJECTED" },
-      });
-    }
+  await applyAcceptedRooms({
+    organizationId: actor.organizationId,
+    walkthroughId: input.walkthroughId,
+    generation,
+    rooms: input.rooms,
+    previous: proposals,
   });
 
   await writeAudit({

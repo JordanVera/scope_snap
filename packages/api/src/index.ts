@@ -5,5 +5,15 @@ export { membershipNotMirroredMessage } from "./trpc";
 export { completeMediaUpload } from "./services/media";
 export { autoPrepareScope } from "./services/scope";
 export type { AutoPrepareResult, ScopeQueueState } from "./services/scope";
+export { acceptProposedRooms } from "./services/rooms";
+export {
+  visitAudioFailed,
+  visitAudioReady,
+  visitFramesFailed,
+  visitFramesReady,
+  visitMediaFailed,
+  visitPhotosFailed,
+  visitPhotosReady,
+} from "./services/media-ready";
 export { buildEstimateDraft, estimateDraftTaskId } from "./services/estimate";
 export type { PriceBookItemView, PriceBookView } from "./services/price-book";

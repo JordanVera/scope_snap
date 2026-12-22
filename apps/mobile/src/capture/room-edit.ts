@@ -1,6 +1,6 @@
 /**
- * Editing a proposed room list on the phone. The AI proposes rooms; a person fixes them before
- * anything is saved. Every function returns a new list and leaves its input alone. Nothing here
+ * Editing an accepted room list on the phone. Code accepts the model's rooms; a person can
+ * revise them later. Every function returns a new list and leaves its input alone. Nothing here
  * calls the network or a model.
  */
 export type TimeRange = { startMs: number; endMs: number };

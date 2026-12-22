@@ -91,6 +91,67 @@ async function ensureDerived(input: {
   });
 }
 
+async function ensureSpeechWav(input: {
+  organizationId: string;
+  walkthroughId: string;
+  parentAssetId: string;
+  segmentId: string | null;
+  sourcePath: string;
+  directory: string;
+}): Promise<void> {
+  const db = getDb();
+  const audio = await db.mediaAsset.findFirst({
+    where: {
+      organizationId: input.organizationId,
+      parentAssetId: input.parentAssetId,
+      kind: "AUDIO",
+      contentType: "audio/mp4",
+    },
+    select: { id: true },
+  });
+  if (!audio) {
+    throw new Error("Extracted audio was not stored.");
+  }
+  const existing = await db.mediaAsset.findFirst({
+    where: {
+      organizationId: input.organizationId,
+      parentAssetId: audio.id,
+      contentType: "audio/wav",
+    },
+    select: { id: true },
+  });
+  if (existing) {
+    return;
+  }
+  const output = path.join(input.directory, "speech.wav");
+  await runCommand(ffmpegBinary(), ["-y", "-i", input.sourcePath, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", output]);
+  const assetId = createId();
+  const objectKey = derivedObjectKey({
+    organizationId: input.organizationId,
+    walkthroughId: input.walkthroughId,
+    assetId,
+  });
+  const uploaded = await getStorageClient().uploadFile({
+    key: objectKey,
+    contentType: "audio/wav",
+    filePath: output,
+  });
+  await db.mediaAsset.create({
+    data: {
+      id: assetId,
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      segmentId: input.segmentId,
+      parentAssetId: audio.id,
+      kind: "AUDIO",
+      objectKey,
+      contentType: "audio/wav",
+      byteSize: uploaded.byteSize,
+      checksumSha256: uploaded.sha256,
+    },
+  });
+}
+
 export async function processMediaAsset(input: {
   organizationId: string;
   mediaAssetId: string;
@@ -106,6 +167,16 @@ export async function processMediaAsset(input: {
   if (asset.kind !== "VIDEO" && asset.kind !== "VOICE" && asset.kind !== "PHOTO") {
     return;
   }
+
+  // Touch pending checkpoints so a review poll does not queue a second run while this one works.
+  await db.processingJob.updateMany({
+    where: {
+      organizationId: asset.organizationId,
+      mediaAssetId: asset.id,
+      status: "PENDING",
+    },
+    data: { lastError: null },
+  });
 
   const kind: UploadKindName =
     asset.kind === "VIDEO" ? "video" : asset.kind === "VOICE" ? "voice" : "photo";
@@ -187,6 +258,14 @@ export async function processMediaAsset(input: {
             kind: "AUDIO",
             contentType: "audio/mp4",
             filePath: output,
+          });
+          await ensureSpeechWav({
+            organizationId: asset.organizationId,
+            walkthroughId: asset.walkthroughId,
+            parentAssetId: asset.id,
+            segmentId: asset.segmentId,
+            sourcePath: output,
+            directory,
           });
         }
 

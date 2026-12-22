@@ -11,14 +11,17 @@ it("puts phone uploads ahead of even a completed server run", () => {
   expect(steps.slice(1).every((step) => step.state === "upcoming")).toBe(true);
 });
 
-it("shows the first pending stage in pipeline order, not the overall drafting phase", () => {
+it("shows drafting as one step after rooms, not four serial labels", () => {
   const steps = pipelineSteps({
     remaining: 0,
     phase: "drafting_scope",
     stages: [
-      { stage: "scope", status: "pending" },
+      { stage: "transcribe", status: "succeeded" },
       { stage: "rooms", status: "succeeded" },
       { stage: "observe", status: "pending" },
+      { stage: "scope", status: "pending" },
+      { stage: "clarify", status: "pending" },
+      { stage: "gaps", status: "pending" },
     ],
   });
   expect(steps.map((step) => step.label)).toEqual([
@@ -26,32 +29,28 @@ it("shows the first pending stage in pipeline order, not the overall drafting ph
     "Preparing media",
     "Transcribing",
     "Finding rooms",
-    "Identifying work",
-    "Organizing scope",
-    "Preparing questions",
-    "Finding gaps",
+    "Drafting scope",
     "Ready for review",
   ]);
   expect(steps.filter((step) => step.state === "active")).toEqual([
-    expect.objectContaining({ label: "Identifying work" }),
+    expect.objectContaining({ label: "Drafting scope" }),
   ]);
-  expect(steps[3]?.state).toBe("done");
+  expect(steps.some((step) => step.label === "Confirm rooms")).toBe(false);
 });
 
-it("parks on a human confirmation without spinning", () => {
-  const steps = pipelineSteps({ remaining: 0, phase: "awaiting_rooms", stages: [] });
-  expect(steps[4]).toMatchObject({ label: "Confirm rooms", state: "waiting" });
-  expect(steps.some((step) => step.state === "active")).toBe(false);
-});
-
-it("marks the failed step and leaves later stages upcoming", () => {
+it("marks the failed drafting step and leaves later stages upcoming", () => {
   const steps = pipelineSteps({
     remaining: 0,
     phase: "failed",
-    stages: [{ stage: "clarify", status: "failed" }],
+    stages: [
+      { stage: "transcribe", status: "succeeded" },
+      { stage: "rooms", status: "succeeded" },
+      { stage: "observe", status: "succeeded" },
+      { stage: "scope", status: "failed" },
+    ],
   });
-  expect(steps[6]).toMatchObject({ label: "Preparing questions", state: "failed" });
-  expect(steps[7]?.state).toBe("upcoming");
+  expect(steps[4]).toMatchObject({ label: "Drafting scope", state: "failed" });
+  expect(steps[5]?.state).toBe("upcoming");
 });
 
 it("completes the rail when checks succeed", () => {
@@ -97,9 +96,9 @@ it("shows one step at a time, with uploads ahead of server stages", () => {
   );
   expect(drafting).toMatchObject({
     index: 4,
-    total: 9,
+    total: 6,
     completed: 4,
-    step: { label: "Identifying work", state: "active" },
+    step: { label: "Drafting scope", state: "active" },
   });
 });
 

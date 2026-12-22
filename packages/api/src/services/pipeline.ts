@@ -6,6 +6,8 @@ type StageStatus = "pending" | "succeeded" | "failed" | "not_started";
 export type PipelineInput = {
   /** Media processing has not finished for every file on the visit. */
   mediaPending: boolean;
+  /** A media checkpoint failed, so the visit cannot start or continue. */
+  mediaFailed?: boolean;
   /** Latest status of each stage across generations. */
   stages: Partial<Record<AiStageName, StageStatus>>;
   run: { status: "pending" | "succeeded" | "failed" } | null;
@@ -28,10 +30,7 @@ const labels: Record<PipelinePhase, string> = {
  */
 export function derivePipeline(input: PipelineInput): { phase: PipelinePhase; label: string } {
   const phase = ((): PipelinePhase => {
-    if (input.roomsState === "awaiting_confirmation") {
-      return "awaiting_rooms";
-    }
-    if (input.run?.status === "failed") {
+    if (input.run?.status === "failed" || input.mediaFailed) {
       return "failed";
     }
     if (!input.run) {

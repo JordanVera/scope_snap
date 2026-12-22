@@ -13,6 +13,8 @@ import { deriveArea } from "@scopesnap/estimating";
 import { scopeReviewSchema, type ScopeReview } from "@scopesnap/validators";
 import { TRPCError } from "@trpc/server";
 import { buildEstimateDraft } from "./estimate";
+import { resumePendingMedia, retryFailedVisitMedia } from "./media";
+import { visitAudioReady, visitMediaFailed, type MediaJobSnapshot } from "./media-ready";
 import { derivePipeline } from "./pipeline";
 import type { Actor } from "./records";
 import { badRequest, isUniqueViolation, notFound, writeAudit } from "./records";
@@ -61,6 +63,7 @@ async function walkthroughOrNotFound(actor: Actor, walkthroughId: string) {
 
 export async function getScopeReview(actor: Actor, walkthroughId: string): Promise<ScopeReview> {
   const walkthrough = await walkthroughOrNotFound(actor, walkthroughId);
+  await autoPrepareScope({ organizationId: actor.organizationId, walkthroughId });
   const db = getDb();
   const [runs, scope, transcripts] = await Promise.all([
     db.aiRun.findMany({
@@ -84,7 +87,7 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
     }),
   ]);
   const latest = runs[0] ?? null;
-  // A stage that ran in an earlier generation still counts. Confirming rooms starts a new
+  // A stage that ran in an earlier generation still counts. Revising rooms starts a new
   // generation at the observation stage, and transcription is not repeated.
   const stages = aiStages.map((stage) => {
     const rows = runs
@@ -101,20 +104,21 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
       : "not_started";
     return { stage, label: stageLabels[stage], status } as const;
   });
-  const [proposed, confirmed, pendingJobs] = await Promise.all([
+  const [proposed, confirmed, mediaAssets] = await Promise.all([
     db.roomProposal.count({ where: { organizationId: actor.organizationId, walkthroughId, status: "PROPOSED" } }),
     db.roomProposal.count({ where: { organizationId: actor.organizationId, walkthroughId, status: "CONFIRMED" } }),
-    db.processingJob.count({
-      where: {
-        organizationId: actor.organizationId,
-        status: { not: "SUCCEEDED" },
-        mediaAsset: { walkthroughId },
-      },
+    db.mediaAsset.findMany({
+      where: { organizationId: actor.organizationId, walkthroughId, parentAssetId: null },
+      select: { kind: true, parentAssetId: true, jobs: { select: { stage: true, status: true } } },
     }),
   ]);
   const roomsState = proposed > 0 ? "awaiting_confirmation" : confirmed > 0 ? "confirmed" : "none";
+  const mediaSnapshots = mediaAssets as MediaJobSnapshot[];
+  const mediaFailed = visitMediaFailed(mediaSnapshots);
   const pipeline = derivePipeline({
-    mediaPending: walkthrough.status !== "REVIEW" || pendingJobs > 0,
+    mediaPending:
+      walkthrough.status !== "REVIEW" || (!visitAudioReady(mediaSnapshots) && !mediaFailed),
+    mediaFailed,
     stages: Object.fromEntries(stages.map((item) => [item.stage, item.status])),
     run: latest
       ? { status: latest.status === "SUCCEEDED" ? "succeeded" : latest.status === "FAILED" ? "failed" : "pending" }
@@ -226,6 +230,11 @@ export async function retryScope(
 ): Promise<{ state: ScopeQueueState; generation: number | null }> {
   assertCapture(actor);
   await walkthroughOrNotFound(actor, walkthroughId);
+  await retryFailedVisitMedia({ organizationId: actor.organizationId, walkthroughId });
+  const assets = await loadMediaSnapshots(actor.organizationId, walkthroughId);
+  if (!visitAudioReady(assets) || visitMediaFailed(assets)) {
+    return { state: "running", generation: null };
+  }
   return queueScopeRun({ organizationId: actor.organizationId, walkthroughId, requestedStart: null });
 }
 
@@ -246,17 +255,19 @@ export async function queueScopeRun(input: {
     include: { stages: true },
   });
   const latest = runs[0] ?? null;
-  const failed = latest?.stages.find((stage) => stage.status === "FAILED");
+  const failedStage = latest
+    ? (aiStages.find((stage) =>
+        latest.stages.some((row) => enumToStage[row.stage] === stage && row.status === "FAILED"),
+      ) ?? null)
+    : null;
   const plan = planAiRun({
     hasPending: runs.some((run) => run.status === "PENDING"),
     latestGeneration: latest?.generation ?? 0,
     requestedStart,
     // A run that failed while queueing has no failed stage. Start it again from where it began.
-    failedStage: failed
-      ? enumToStage[failed.stage]
-      : latest?.status === "FAILED"
-        ? enumToStage[latest.startStage]
-        : null,
+    failedStage:
+      failedStage ??
+      (latest?.status === "FAILED" ? enumToStage[latest.startStage] : null),
   });
   if (plan.kind === "busy") {
     return { state: "running", generation: latest?.generation ?? null };
@@ -313,10 +324,57 @@ export async function queueScopeRun(input: {
 
 export type AutoPrepareResult = "queued" | "waiting" | "exists" | "not_configured" | "failed";
 
+const scopeResumeAfterMs = 90_000;
+
+async function resumeStaleScopeRun(input: {
+  organizationId: string;
+  walkthroughId: string;
+}): Promise<void> {
+  const db = getDb();
+  const run = await db.aiRun.findFirst({
+    where: {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      status: "PENDING",
+    },
+    orderBy: { generation: "desc" },
+    include: { stages: true },
+  });
+  if (!run) {
+    return;
+  }
+  const touchedAt = Math.max(run.updatedAt.getTime(), ...run.stages.map((stage) => stage.updatedAt.getTime()), 0);
+  if (Date.now() - touchedAt < scopeResumeAfterMs) {
+    return;
+  }
+  try {
+    const { tasks } = await import("@trigger.dev/sdk");
+    await tasks.trigger(aiScopeTaskId, {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      generation: run.generation,
+      startStage: enumToStage[run.startStage],
+    });
+    await db.aiRun.update({
+      where: { id: run.id },
+      data: { status: "PENDING" },
+    });
+  } catch {
+    // The next review poll tries again.
+  }
+}
+
+async function loadMediaSnapshots(organizationId: string, walkthroughId: string): Promise<MediaJobSnapshot[]> {
+  return getDb().mediaAsset.findMany({
+    where: { organizationId, walkthroughId, parentAssetId: null },
+    select: { kind: true, parentAssetId: true, jobs: { select: { stage: true, status: true } } },
+  });
+}
+
 /**
- * Starts the pipeline without a button press once everything it needs is in place: the visit is
- * finished, the phone says its uploads are done, and every media file is processed. It starts at
- * most one run. A visit that already has a run is left alone.
+ * Starts the pipeline without a button press once the visit is finished, uploads are marked
+ * complete, and every audio source is ready. Photos and frames may still be processing.
+ * A leftover proposed room list is accepted and scope drafting is queued.
  */
 export async function autoPrepareScope(input: {
   organizationId: string;
@@ -333,14 +391,32 @@ export async function autoPrepareScope(input: {
   if (!process.env.TRIGGER_SECRET_KEY) {
     return "not_configured";
   }
-  const unfinished = await db.processingJob.count({
-    where: {
-      organizationId: input.organizationId,
-      status: { not: "SUCCEEDED" },
-      mediaAsset: { walkthroughId: input.walkthroughId },
-    },
+  await resumePendingMedia(input);
+  const pending = await db.aiRun.count({
+    where: { organizationId: input.organizationId, walkthroughId: input.walkthroughId, status: "PENDING" },
   });
-  if (unfinished > 0) {
+  if (pending > 0) {
+    await resumeStaleScopeRun(input);
+    return "exists";
+  }
+  const proposed = await db.roomProposal.count({
+    where: { organizationId: input.organizationId, walkthroughId: input.walkthroughId, status: "PROPOSED" },
+  });
+  if (proposed > 0) {
+    try {
+      const { acceptProposedRooms } = await import("./rooms");
+      await acceptProposedRooms(input);
+      const queued = await queueScopeRun({ ...input, requestedStart: "observe" });
+      return queued.state === "queued" ? "queued" : "exists";
+    } catch (error) {
+      if (error instanceof TRPCError) {
+        return "failed";
+      }
+      throw error;
+    }
+  }
+  const assets = await loadMediaSnapshots(input.organizationId, input.walkthroughId);
+  if (visitMediaFailed(assets) || !visitAudioReady(assets)) {
     return "waiting";
   }
   const existing = await db.aiRun.count({

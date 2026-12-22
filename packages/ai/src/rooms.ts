@@ -5,7 +5,7 @@ import type { RoomOutput } from "./schemas";
 
 export type TimeRange = { startMs: number; endMs: number };
 
-/** A room the model proposed, after deterministic checks. It is a suggestion until a person confirms it. */
+/** A room the model proposed, after deterministic checks. Code accepts the list; a person may revise it later. */
 export type DetectedRoom = {
   /** The name shown to the person. Unnamed spaces are "Room N". */
   name: string;
