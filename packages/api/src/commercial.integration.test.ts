@@ -8,7 +8,10 @@ const db = getDb();
 const createdOrganizationIds: string[] = [];
 const createdUserIds: string[] = [];
 
-async function createCompany(name: string, role: "OWNER" | "ESTIMATOR" | "VIEWER" = "OWNER") {
+async function createCompany(
+  name: string,
+  role: "OWNER" | "ESTIMATOR" | "VIEWER" = "OWNER",
+) {
   const organizationId = createId();
   const userId = createId();
   createdOrganizationIds.push(organizationId);
@@ -58,7 +61,9 @@ describe("price book and estimate versions", () => {
       membership: { organizationId: north.organizationId, role: "ESTIMATOR" },
     });
 
-    const customer = await north.caller.customers.create({ displayName: "North customer" });
+    const customer = await north.caller.customers.create({
+      displayName: "North customer",
+    });
     const property = await north.caller.properties.create({
       customerId: customer.id,
       name: "North property",
@@ -96,7 +101,9 @@ describe("price book and estimate versions", () => {
     expect(versions).toBe(2);
 
     await expect(
-      estimator.priceBook.csvCommit({ csv: `${header}\nPlumbing,Install toilet,ea,100,400,unit,,exempt,` }),
+      estimator.priceBook.csvCommit({
+        csv: `${header}\nPlumbing,Install toilet,ea,100,400,unit,,exempt,`,
+      }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     const walkthroughId = createId();
@@ -116,7 +123,12 @@ describe("price book and estimate versions", () => {
       data: { id: scopeId, organizationId: north.organizationId, walkthroughId },
     });
     await db.scopeSection.create({
-      data: { id: sectionId, organizationId: north.organizationId, scopeId, name: "Bath" },
+      data: {
+        id: sectionId,
+        organizationId: north.organizationId,
+        scopeId,
+        name: "Bath",
+      },
     });
     await db.scopeItem.create({
       data: {
@@ -135,8 +147,12 @@ describe("price book and estimate versions", () => {
       },
     });
 
-    await expect(south.caller.scope.review({ walkthroughId })).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(south.caller.estimates.forProject({ projectId: project.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(south.caller.scope.review({ walkthroughId })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(
+      south.caller.estimates.forProject({ projectId: project.id }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
 
     await north.caller.priceBook.saveItem({
       category: "Plumbing",
@@ -176,20 +192,113 @@ describe("price book and estimate versions", () => {
       optional: false,
     });
 
-    const saved = await north.caller.estimates.forProject({ projectId: project.id, versionId: draftId });
+    const saved = await north.caller.estimates.forProject({
+      projectId: project.id,
+      versionId: draftId,
+    });
     expect(saved.version?.status).toBe("SAVED");
     expect(saved.version?.lines[0]?.customerAmount).toBe("500.00");
     expect(saved.version?.total).toBe("500.00");
 
     await north.caller.estimates.refresh({ id: draftId });
     const after = await north.caller.estimates.forProject({ projectId: project.id });
-    const stillSaved = await north.caller.estimates.forProject({ projectId: project.id, versionId: draftId });
+    const stillSaved = await north.caller.estimates.forProject({
+      projectId: project.id,
+      versionId: draftId,
+    });
     expect(stillSaved.version?.lines[0]?.customerAmount).toBe("500.00");
     expect(after.version?.status).toBe("DRAFT");
     expect(after.version?.lines[0]?.customerAmount).toBe("1800.00");
     expect(after.canViewFinancials).toBe(true);
-    const hidden = await estimator.estimates.forProject({ projectId: project.id, versionId: draftId });
+    const hidden = await estimator.estimates.forProject({
+      projectId: project.id,
+      versionId: draftId,
+    });
     expect(hidden.version?.lines[0]?.customerAmount).toBe("500.00");
     expect(hidden.canViewFinancials).toBe(true);
+  });
+
+  it("prices suggested scope as unapproved and moves it into the confirmed total after approval", async () => {
+    const north = await createCompany("North suggested");
+    const customer = await north.caller.customers.create({
+      displayName: "Suggested customer",
+    });
+    const property = await north.caller.properties.create({
+      customerId: customer.id,
+      name: "Suggested property",
+      line1: "2 Test Street",
+      city: "Austin",
+      region: "TX",
+      postalCode: "78701",
+    });
+    const project = await north.caller.projects.create({
+      customerId: customer.id,
+      propertyId: property.id,
+      name: "Suggested project",
+    });
+    await north.caller.priceBook.saveItem({
+      category: "Plumbing",
+      name: "Install toilet",
+      unit: "ea",
+      unitCost: "100",
+      unitPrice: "250",
+      method: "unit",
+      markupRate: null,
+      marginRate: null,
+      taxClass: "exempt",
+      minimumCharge: null,
+      optional: false,
+    });
+    const walkthroughId = createId();
+    const scopeId = createId();
+    const sectionId = createId();
+    const scopeItemId = createId();
+    await db.walkthrough.create({
+      data: {
+        id: walkthroughId,
+        organizationId: north.organizationId,
+        projectId: project.id,
+        status: "REVIEW",
+        startedAt: new Date(),
+      },
+    });
+    await db.scope.create({
+      data: { id: scopeId, organizationId: north.organizationId, walkthroughId },
+    });
+    await db.scopeSection.create({
+      data: {
+        id: sectionId,
+        organizationId: north.organizationId,
+        scopeId,
+        name: "Bath",
+      },
+    });
+    await db.scopeItem.create({
+      data: {
+        id: scopeItemId,
+        organizationId: north.organizationId,
+        scopeId,
+        sectionId,
+        title: "Install toilet",
+        modelTitle: "Install toilet",
+        reviewState: "SUGGESTED",
+        requiresReview: true,
+        quantity: "2",
+        unit: "ea",
+        quantityOrigin: "STATED",
+        generation: 1,
+      },
+    });
+
+    const draft = await north.caller.estimates.build({ projectId: project.id });
+    expect(draft.version?.lines).toHaveLength(1);
+    expect(draft.version?.lines[0]?.unapproved).toBe(true);
+    expect(draft.version?.lines[0]?.customerAmount).toBe("500.00");
+    expect(draft.version?.total).toBe("0.00");
+
+    await north.caller.scope.approveItem({ id: scopeItemId });
+    const approved = await north.caller.estimates.forProject({ projectId: project.id });
+    expect(approved.version?.lines[0]?.unapproved).toBe(false);
+    expect(approved.version?.total).toBe("500.00");
   });
 });

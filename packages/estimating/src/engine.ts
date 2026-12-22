@@ -53,6 +53,8 @@ export type PricedLineInput = {
   taxRate: string;
   optional: boolean;
   selected: boolean;
+  /** Suggested scope stays visible and priced, but it is not confirmed work. */
+  unapproved?: boolean;
 };
 
 export type PricedLine = {
@@ -109,7 +111,7 @@ function sellingPrice(line: PricedLineInput, extendedCost: Decimal, quantity: De
 }
 
 export function priceLine(line: PricedLineInput, currencyScale: number): PricedLine {
-  const included = !line.optional || line.selected;
+  const included = (!line.optional || line.selected) && !line.unapproved;
   const quantity = parse(line.quantity, "Quantity");
   const unitCost = parse(line.unitCost, "Unit cost");
   const extendedCost = quantity.mul(unitCost).toDecimalPlaces(8, Decimal.ROUND_HALF_UP);
@@ -125,7 +127,8 @@ export function priceLine(line: PricedLineInput, currencyScale: number): PricedL
       sell = minimum;
     }
   }
-  const customerAmount = included ? money(sell, currencyScale) : new Decimal(0);
+  const showAmount = included || Boolean(line.unapproved);
+  const customerAmount = showAmount ? money(sell, currencyScale) : new Decimal(0);
   const taxRate = parse(line.taxRate, "Tax");
   const taxAmount = included ? money(customerAmount.mul(taxRate), currencyScale) : new Decimal(0);
   return {

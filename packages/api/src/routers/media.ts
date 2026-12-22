@@ -1,7 +1,7 @@
-import { idInputSchema, uploadCreateSchema } from "@scopesnap/validators";
+import { idInputSchema, submitEvidenceRevisionSchema, uploadCreateSchema } from "@scopesnap/validators";
 import { requirePermission, router, tenantProcedure } from "../trpc";
 import { galleryForProject } from "../services/gallery";
-import { markUploadsComplete } from "../services/scope";
+import { markUploadsComplete, submitEvidenceRevision } from "../services/scope";
 import { createMediaUpload, ensureProcessing, retryProcessing } from "../services/media";
 import type { Actor } from "../services/records";
 
@@ -32,6 +32,9 @@ export const syncMediaRouter = router({
 });
 
 export const walkthroughsRouter = router({
+  submitEvidenceRevision: requirePermission("estimate:edit")
+    .input(submitEvidenceRevisionSchema)
+    .mutation(({ ctx, input }) => submitEvidenceRevision(actorOf(ctx), input)),
   uploadsComplete: capture
     .input(idInputSchema)
     .mutation(({ ctx, input }) => markUploadsComplete(actorOf(ctx), input.id)),

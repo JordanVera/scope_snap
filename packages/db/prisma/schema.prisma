@@ -344,6 +344,8 @@ model Walkthrough {
   interrupted    Boolean           @default(false)
   /// Set when the phone has uploaded everything it will upload for this visit. The scope pipeline starts after this and media processing.
   uploadsCompletedAt DateTime?
+  evidenceRevision Int @default(0)
+  processedEvidenceRevision Int @default(0)
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
 
@@ -378,6 +380,7 @@ model WalkthroughSegment {
   durationMs     Int?
   startedAt      DateTime
   createdAt      DateTime    @default(now())
+  deletedAt      DateTime?
 
   organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   walkthrough  Walkthrough         @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
@@ -421,6 +424,7 @@ model MediaAsset {
   multipartEtag        String?
   processingEnqueuedAt DateTime?
   createdAt            DateTime  @default(now())
+  deletedAt            DateTime?
 
   organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   walkthrough  Walkthrough         @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
@@ -462,6 +466,20 @@ model MediaUpload {
   @@unique([id, organizationId])
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, walkthroughId])
+}
+
+/// Durable, idempotent object cleanup; intentionally survives deletion of the owning records.
+model MediaStorageCleanup {
+  objectKey      String   @id
+  organizationId String   @db.Uuid
+  walkthroughId  String   @db.Uuid
+  sourceAssetId  String?  @db.Uuid
+  multipart      Boolean  @default(false)
+  runAfter       DateTime
+  finalSweepAt   DateTime
+
+  @@index([organizationId, walkthroughId])
+  @@index([runAfter])
 }
 
 model Observation {
@@ -513,6 +531,7 @@ model EvidenceReference {
   kind           EvidenceKind
   offsetMs       Int?
   createdAt      DateTime     @default(now())
+  deletedAt      DateTime?
 
   organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   walkthrough  Walkthrough         @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
@@ -659,6 +678,7 @@ model AiRun {
   organizationId String      @db.Uuid
   walkthroughId  String      @db.Uuid
   generation     Int
+  evidenceRevision Int       @default(0)
   status         AiRunStatus
   startStage     AiStage
   mock           Boolean     @default(false)
@@ -711,7 +731,7 @@ enum RoomProposalStatus {
   REJECTED
 }
 
-/// A room the AI proposed from the narration. It is a suggestion. It becomes a PropertyArea only when a person confirms it.
+/// A room the AI proposed from photos, frames, and optional narration. Code accepts the normalized list.
 /// `ranges` is a JSON array of { startMs, endMs } on the walkthrough timeline. Cited ids were grounded against the evidence packet.
 model RoomProposal {
   id               String             @id @db.Uuid
@@ -1256,6 +1276,8 @@ model EstimateLineItem {
   customerAmount         Decimal?         @db.Decimal(14, 4)
   taxAmount              Decimal?         @db.Decimal(14, 4)
   requiresReview         Boolean          @default(false)
+  /// True when the line comes from suggested scope. It is visible on the draft and stays out of the confirmed total.
+  unapproved             Boolean          @default(false)
   sortOrder              Int              @default(0)
 
   organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)

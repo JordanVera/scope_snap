@@ -33,6 +33,7 @@ export default tseslint.config(
   {
     files: [
       "scripts/**/*.mjs",
+      "apps/worker/dev.mjs",
       "apps/mobile/babel.config.js",
       "apps/mobile/metro.config.js",
     ],
@@ -43,6 +44,7 @@ export default tseslint.config(
         module: "readonly",
         process: "readonly",
         require: "readonly",
+        setInterval: "readonly",
       },
     },
     rules: {
@@ -62,7 +64,8 @@ export default tseslint.config(
             },
             {
               name: "@scopesnap/storage",
-              message: "The phone receives presigned URLs. It does not import object storage credentials.",
+              message:
+                "The phone receives presigned URLs. It does not import object storage credentials.",
             },
             {
               name: "@scopesnap/ai",
@@ -70,11 +73,13 @@ export default tseslint.config(
             },
             {
               name: "@scopesnap/estimating",
-              message: "Money is calculated on the server. The phone displays decimal strings.",
+              message:
+                "Money is calculated on the server. The phone displays decimal strings.",
             },
             {
               name: "@scopesnap/api",
-              message: "Import AppRouter as a type only: import type { AppRouter } from \"@scopesnap/api\".",
+              message:
+                'Import AppRouter as a type only: import type { AppRouter } from "@scopesnap/api".',
               allowTypeImports: true,
             },
           ],

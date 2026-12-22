@@ -36,6 +36,7 @@ const draft = {
         optional: false,
         selected: true,
         requiresReview: false,
+        unapproved: false,
         priceBookItemId: null,
         unitCost: "12.34",
         extendedCost: "15.43",
@@ -100,6 +101,7 @@ describe("customer pricing projection", () => {
           optional: false,
           selected: true,
           requiresReview: false,
+          unapproved: false,
         },
       ],
     });

@@ -48,10 +48,13 @@ import {
 } from "@scopesnap/ai";
 import {
   acceptProposedRooms,
-  visitFramesFailed,
-  visitFramesReady,
+  buildEstimateDraft,
+  errorName,
+  logPipeline,
   visitPhotosFailed,
   visitPhotosReady,
+  visitVisualFailed,
+  visitVisualReady,
 } from "@scopesnap/api";
 import { createId } from "@scopesnap/domain";
 import { getDb, Prisma } from "@scopesnap/db";
@@ -111,11 +114,25 @@ async function stageRow(input: {
   if (
     existing &&
     shouldSkipStage({
-      status: existing.status === "SUCCEEDED" ? "succeeded" : existing.status === "FAILED" ? "failed" : "pending",
+      status:
+        existing.status === "SUCCEEDED"
+          ? "succeeded"
+          : existing.status === "FAILED"
+            ? "failed"
+            : "pending",
       inputHash: existing.inputHash,
       nextHash: input.nextHash,
     })
   ) {
+    logPipeline("scope.stage.skip", {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      runId: input.runId,
+      generation: input.generation,
+      stage: input.stage,
+      status: "succeeded",
+      reason: "same_input_hash",
+    });
     return { skip: true, id: existing.id };
   }
   if (existing) {
@@ -150,7 +167,9 @@ async function finishStage(input: {
   outputTokens: number;
   coverage?: string | null;
 }): Promise<void> {
-  const cost = input.modelId ? estimateTokenCost(input.modelId, input.inputTokens, input.outputTokens) : "0";
+  const cost = input.modelId
+    ? estimateTokenCost(input.modelId, input.inputTokens, input.outputTokens)
+    : "0";
   await getDb().aiStageRun.update({
     where: { id: input.id },
     data: {
@@ -174,9 +193,16 @@ async function failStage(id: string, error: unknown): Promise<void> {
   });
 }
 
-function latestRevision<T extends { revision: number; sequence: number }>(segments: T[]): T[] {
-  const max = segments.reduce((highest, segment) => Math.max(highest, segment.revision), 0);
-  return segments.filter((segment) => segment.revision === max).sort((left, right) => left.sequence - right.sequence);
+function latestRevision<T extends { revision: number; sequence: number }>(
+  segments: T[],
+): T[] {
+  const max = segments.reduce(
+    (highest, segment) => Math.max(highest, segment.revision),
+    0,
+  );
+  return segments
+    .filter((segment) => segment.revision === max)
+    .sort((left, right) => left.sequence - right.sequence);
 }
 
 export async function processScope(payload: {
@@ -194,8 +220,22 @@ export async function processScope(payload: {
     },
   });
   if (!run || run.status === "SUCCEEDED") {
+    logPipeline("scope.run.skip", {
+      organizationId: payload.organizationId,
+      walkthroughId: payload.walkthroughId,
+      generation: payload.generation,
+      startStage: payload.startStage,
+      reason: !run ? "missing_run" : "already_succeeded",
+    });
     return;
   }
+  logPipeline("scope.run.start", {
+    organizationId: payload.organizationId,
+    walkthroughId: payload.walkthroughId,
+    runId: run.id,
+    generation: payload.generation,
+    startStage: payload.startStage,
+  });
 
   // Touch the run so a review poll does not queue a second generation while this one works.
   await db.aiRun.update({
@@ -207,7 +247,11 @@ export async function processScope(payload: {
     where: { organizationId: payload.organizationId },
   });
   const preset =
-    settings?.preset === "BALANCED" ? "balanced" : settings?.preset === "FAST" ? "fast" : "accuracy";
+    settings?.preset === "BALANCED"
+      ? "balanced"
+      : settings?.preset === "FAST"
+        ? "fast"
+        : "accuracy";
   let models;
   try {
     models = resolveModels({
@@ -217,15 +261,38 @@ export async function processScope(payload: {
       allowNonZdr: settings?.allowNonZdr ?? false,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "The model choice was rejected.";
+    const message =
+      error instanceof Error ? error.message : "The model choice was rejected.";
     await db.aiRun.update({
       where: { id: run.id },
       data: { status: "FAILED", finishedAt: new Date() },
     });
+    logPipeline(
+      "scope.run.fail",
+      {
+        organizationId: payload.organizationId,
+        walkthroughId: payload.walkthroughId,
+        runId: run.id,
+        generation: payload.generation,
+        errorName: errorName(error),
+        reason: "model_choice_rejected",
+      },
+      "warn",
+    );
     throw new Error(message);
   }
 
   const mock = !process.env.AI_GATEWAY_API_KEY;
+  logPipeline("scope.run.models", {
+    organizationId: payload.organizationId,
+    walkthroughId: payload.walkthroughId,
+    runId: run.id,
+    generation: payload.generation,
+    mock,
+    transcriptionModelId: models.transcriptionModelId,
+    generatorModelId: models.generatorModelId,
+    promptVersion,
+  });
   const keys = decryptKeys(settings);
   const phrases = phraseList(settings?.extraPhrases ?? "");
   const stages = new Set(stagesFrom(payload.startStage));
@@ -250,7 +317,7 @@ export async function processScope(payload: {
     const byok = byokForModel(models.generatorModelId, keys);
 
     if (stages.has("rooms")) {
-      await waitForVisitMedia(payload.organizationId, payload.walkthroughId, "frames");
+      await waitForVisitMedia(payload.organizationId, payload.walkthroughId, "visual");
       packet = await loadPacket(payload.organizationId, payload.walkthroughId);
       await runRooms({
         payload,
@@ -264,12 +331,19 @@ export async function processScope(payload: {
       packet = await loadPacket(payload.organizationId, payload.walkthroughId);
     }
 
-    if (stages.has("observe") || stages.has("scope") || stages.has("clarify") || stages.has("gaps")) {
+    if (
+      stages.has("observe") ||
+      stages.has("scope") ||
+      stages.has("clarify") ||
+      stages.has("gaps")
+    ) {
       await waitForVisitMedia(payload.organizationId, payload.walkthroughId, "photos");
       packet = await loadPacket(payload.organizationId, payload.walkthroughId);
     }
 
-    const images = mock ? [] : await loadImages(payload.organizationId, payload.walkthroughId);
+    const images = mock
+      ? []
+      : await loadImages(payload.organizationId, payload.walkthroughId);
     const note = coverageNote(Math.min(images.length, imageCap), packet.frameCount);
     const drafting = [
       stages.has("observe")
@@ -288,8 +362,12 @@ export async function processScope(payload: {
       stages.has("scope")
         ? runScopeStage({ payload, runId: run.id, packet, mock, provider, models, byok })
         : null,
-      stages.has("clarify") ? runQuestions({ payload, runId: run.id, packet, mock, provider, models, byok }) : null,
-      stages.has("gaps") ? runGaps({ payload, runId: run.id, packet, mock, provider, models, byok }) : null,
+      stages.has("clarify")
+        ? runQuestions({ payload, runId: run.id, packet, mock, provider, models, byok })
+        : null,
+      stages.has("gaps")
+        ? runGaps({ payload, runId: run.id, packet, mock, provider, models, byok })
+        : null,
     ].filter((task): task is Promise<void> => task !== null);
     if (drafting.length > 0) {
       const results = await Promise.allSettled(drafting);
@@ -307,15 +385,69 @@ export async function processScope(payload: {
       data: { status: "SUCCEEDED", mock, finishedAt: new Date() },
     });
     await db.scope.updateMany({
-      where: { organizationId: payload.organizationId, walkthroughId: payload.walkthroughId },
+      where: {
+        organizationId: payload.organizationId,
+        walkthroughId: payload.walkthroughId,
+      },
       data: { mock },
+    });
+    await draftEstimateAfterScope(payload.organizationId, payload.walkthroughId);
+    logPipeline("scope.run.succeed", {
+      organizationId: payload.organizationId,
+      walkthroughId: payload.walkthroughId,
+      runId: run.id,
+      generation: payload.generation,
+      mock,
     });
   } catch (error) {
     await db.aiRun.update({
       where: { id: run.id },
       data: { status: "FAILED", finishedAt: new Date() },
     });
+    logPipeline(
+      "scope.run.fail",
+      {
+        organizationId: payload.organizationId,
+        walkthroughId: payload.walkthroughId,
+        runId: run.id,
+        generation: payload.generation,
+        mock,
+        errorName: errorName(error),
+      },
+      "warn",
+    );
     throw error;
+  }
+}
+
+async function draftEstimateAfterScope(
+  organizationId: string,
+  walkthroughId: string,
+): Promise<void> {
+  const walkthrough = await getDb().walkthrough.findFirst({
+    where: { id: walkthroughId, organizationId },
+    select: { projectId: true },
+  });
+  if (!walkthrough) {
+    return;
+  }
+  try {
+    await buildEstimateDraft({
+      organizationId,
+      projectId: walkthrough.projectId,
+      actorUserId: null,
+    });
+  } catch (error) {
+    logPipeline(
+      "estimate.draft.fail",
+      {
+        organizationId,
+        walkthroughId,
+        projectId: walkthrough.projectId,
+        errorName: errorName(error),
+      },
+      "warn",
+    );
   }
 }
 
@@ -387,14 +519,44 @@ async function transcribeAssets(input: {
       nextHash: hash,
     });
     if (!stage.skip) {
-      await finishStage({ id: stage.id, modelId: input.mock ? "mock" : null, inputTokens: 0, outputTokens: 0, coverage: "No audio to transcribe." });
+      await finishStage({
+        id: stage.id,
+        modelId: input.mock ? "mock" : null,
+        inputTokens: 0,
+        outputTokens: 0,
+        coverage: "No audio to transcribe.",
+      });
     }
+    logPipeline("scope.transcribe", {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      runId: input.runId,
+      generation: input.generation,
+      status: "succeeded",
+      reason: "no_audio",
+      assetCount: 0,
+      mock: input.mock,
+    });
     return;
   }
+  logPipeline("scope.transcribe", {
+    organizationId: input.organizationId,
+    walkthroughId: input.walkthroughId,
+    runId: input.runId,
+    generation: input.generation,
+    status: "start",
+    assetCount: assets.length,
+    mock: input.mock,
+    modelId: input.modelId,
+  });
 
   const results = await Promise.allSettled(
     assets.map(async (asset) => {
-      const hash = inputHash({ assetId: asset.id, checksum: asset.checksumSha256, byteSize: asset.byteSize });
+      const hash = inputHash({
+        assetId: asset.id,
+        checksum: asset.checksumSha256,
+        byteSize: asset.byteSize,
+      });
       const stage = await stageRow({
         organizationId: input.organizationId,
         walkthroughId: input.walkthroughId,
@@ -410,7 +572,13 @@ async function transcribeAssets(input: {
       try {
         const draft = input.mock
           ? mockTranscript()
-          : await transcribeAsset(asset, input.needsWav, input.modelId, input.phrases, byokForModel(input.modelId, input.keys));
+          : await transcribeAsset(
+              asset,
+              input.needsWav,
+              input.modelId,
+              input.phrases,
+              byokForModel(input.modelId, input.keys),
+            );
         await saveTranscript({
           organizationId: input.organizationId,
           walkthroughId: input.walkthroughId,
@@ -420,7 +588,12 @@ async function transcribeAssets(input: {
           mock: input.mock,
           segments: draft.segments,
         });
-        await finishStage({ id: stage.id, modelId: draft.modelId, inputTokens: 0, outputTokens: 0 });
+        await finishStage({
+          id: stage.id,
+          modelId: draft.modelId,
+          inputTokens: 0,
+          outputTokens: 0,
+        });
       } catch (error) {
         await failStage(stage.id, error);
         throw error;
@@ -429,12 +602,40 @@ async function transcribeAssets(input: {
   );
   const failed = results.find((result) => result.status === "rejected");
   if (failed && failed.status === "rejected") {
+    logPipeline(
+      "scope.transcribe",
+      {
+        organizationId: input.organizationId,
+        walkthroughId: input.walkthroughId,
+        runId: input.runId,
+        generation: input.generation,
+        status: "failed",
+        assetCount: assets.length,
+        errorName: errorName(failed.reason),
+      },
+      "warn",
+    );
     throw failed.reason;
   }
+  logPipeline("scope.transcribe", {
+    organizationId: input.organizationId,
+    walkthroughId: input.walkthroughId,
+    runId: input.runId,
+    generation: input.generation,
+    status: "succeeded",
+    assetCount: assets.length,
+    mock: input.mock,
+  });
 }
 
 async function transcribeAsset(
-  asset: { id: string; organizationId: string; walkthroughId: string; objectKey: string; contentType: string },
+  asset: {
+    id: string;
+    organizationId: string;
+    walkthroughId: string;
+    objectKey: string;
+    contentType: string;
+  },
   needsWav: boolean,
   modelId: string,
   phrases: string[],
@@ -451,7 +652,13 @@ async function transcribeAsset(
       mediaType = "audio/wav";
     }
     const audio = new Uint8Array(await readFile(filePath));
-    return createGatewayTranscription().transcribe({ audio, mediaType, phrases, model: modelId, byok });
+    return createGatewayTranscription().transcribe({
+      audio,
+      mediaType,
+      phrases,
+      model: modelId,
+      byok,
+    });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -464,14 +671,32 @@ async function ensureWav(
 ): Promise<string> {
   const db = getDb();
   const existing = await db.mediaAsset.findFirst({
-    where: { organizationId: asset.organizationId, parentAssetId: asset.id, contentType: "audio/wav" },
+    where: {
+      organizationId: asset.organizationId,
+      parentAssetId: asset.id,
+      contentType: "audio/wav",
+    },
   });
   const output = path.join(directory, "speech.wav");
   if (existing) {
-    await getStorageClient().downloadToFile({ key: existing.objectKey, filePath: output });
+    await getStorageClient().downloadToFile({
+      key: existing.objectKey,
+      filePath: output,
+    });
     return output;
   }
-  await runCommand(ffmpegBinary(), ["-y", "-i", source, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", output]);
+  await runCommand(ffmpegBinary(), [
+    "-y",
+    "-i",
+    source,
+    "-ac",
+    "1",
+    "-ar",
+    "16000",
+    "-c:a",
+    "pcm_s16le",
+    output,
+  ]);
   const assetId = createId();
   const objectKey = derivedObjectKey({
     organizationId: asset.organizationId,
@@ -506,14 +731,21 @@ async function saveTranscript(input: {
   text: string;
   language: string | null;
   mock: boolean;
-  segments: { startMs: number; endMs: number; text: string; speakerLabel: string | null }[];
+  segments: {
+    startMs: number;
+    endMs: number;
+    text: string;
+    speakerLabel: string | null;
+  }[];
 }): Promise<void> {
   const db = getDb();
   const existing = await db.transcript.findFirst({
     where: { organizationId: input.organizationId, mediaAssetId: input.mediaAssetId },
     include: { segments: true },
   });
-  const revision = existing ? existing.segments.reduce((max, segment) => Math.max(max, segment.revision), 0) + 1 : 1;
+  const revision = existing
+    ? existing.segments.reduce((max, segment) => Math.max(max, segment.revision), 0) + 1
+    : 1;
   const transcriptId = existing?.id ?? createId();
   if (!existing) {
     await db.transcript.create({
@@ -546,41 +778,66 @@ async function saveTranscript(input: {
   });
 }
 
-async function loadPacket(organizationId: string, walkthroughId: string): Promise<EvidencePacket> {
+async function loadPacket(
+  organizationId: string,
+  walkthroughId: string,
+): Promise<EvidencePacket> {
   const db = getDb();
-  const [walkthrough, areas, transcripts, notes, measurements, evidence, questions, confirmedRooms] =
-    await Promise.all([
-      db.walkthrough.findFirst({
-        where: { id: walkthroughId, organizationId },
-        include: { segments: true },
-      }),
-      db.walkthroughAreaChange.findMany({ where: { organizationId, walkthroughId }, orderBy: { createdAt: "asc" } }),
-      db.transcript.findMany({
-        where: { organizationId, walkthroughId },
-        include: { segments: true, mediaAsset: { select: { segmentId: true } } },
-      }),
-      db.observation.findMany({ where: { organizationId, walkthroughId } }),
-      db.measurement.findMany({ where: { organizationId, walkthroughId } }),
-      db.evidenceReference.findMany({
-        where: { organizationId, walkthroughId, kind: { in: ["FRAME", "PHOTO"] } },
-        orderBy: { createdAt: "asc" },
-      }),
-      db.followUpQuestion.findMany({
-        where: { organizationId, walkthroughId, status: "ANSWERED" },
-        include: { answers: true },
-      }),
-      db.roomProposal.findMany({
-        where: { organizationId, walkthroughId, status: "CONFIRMED", areaId: { not: null } },
-      }),
-    ]);
+  const [
+    walkthrough,
+    areas,
+    transcripts,
+    notes,
+    measurements,
+    evidence,
+    questions,
+    confirmedRooms,
+  ] = await Promise.all([
+    db.walkthrough.findFirst({
+      where: { id: walkthroughId, organizationId },
+      include: { segments: true },
+    }),
+    db.walkthroughAreaChange.findMany({
+      where: { organizationId, walkthroughId },
+      orderBy: { createdAt: "asc" },
+    }),
+    db.transcript.findMany({
+      where: { organizationId, walkthroughId },
+      include: { segments: true, mediaAsset: { select: { segmentId: true } } },
+    }),
+    db.observation.findMany({ where: { organizationId, walkthroughId } }),
+    db.measurement.findMany({ where: { organizationId, walkthroughId } }),
+    db.evidenceReference.findMany({
+      where: { organizationId, walkthroughId, kind: { in: ["FRAME", "PHOTO"] } },
+      orderBy: { createdAt: "asc" },
+    }),
+    db.followUpQuestion.findMany({
+      where: { organizationId, walkthroughId, status: "ANSWERED" },
+      include: { answers: true },
+    }),
+    db.roomProposal.findMany({
+      where: {
+        organizationId,
+        walkthroughId,
+        status: "CONFIRMED",
+        areaId: { not: null },
+      },
+    }),
+  ]);
 
   // Each audio file starts at zero. The walkthrough timeline starts when recording began.
   const startedAt = walkthrough?.startedAt.getTime() ?? 0;
   const segmentOffset = new Map(
-    (walkthrough?.segments ?? []).map((segment) => [segment.id, Math.max(0, segment.startedAt.getTime() - startedAt)]),
+    (walkthrough?.segments ?? []).map((segment) => [
+      segment.id,
+      Math.max(0, segment.startedAt.getTime() - startedAt),
+    ]),
   );
   const timeline = transcripts.flatMap((transcript) => {
-    const offset = (transcript.mediaAsset.segmentId ? segmentOffset.get(transcript.mediaAsset.segmentId) : 0) ?? 0;
+    const offset =
+      (transcript.mediaAsset.segmentId
+        ? segmentOffset.get(transcript.mediaAsset.segmentId)
+        : 0) ?? 0;
     return latestRevision(transcript.segments).map((segment) => ({
       id: segment.id,
       text: segment.text,
@@ -591,11 +848,29 @@ async function loadPacket(organizationId: string, walkthroughId: string): Promis
   timeline.sort((left, right) => left.startMs - right.startMs);
 
   const recordedMs = (walkthrough?.segments ?? []).reduce(
-    (highest, segment) => Math.max(highest, (segmentOffset.get(segment.id) ?? 0) + (segment.durationMs ?? 0)),
+    (highest, segment) =>
+      Math.max(highest, (segmentOffset.get(segment.id) ?? 0) + (segment.durationMs ?? 0)),
     0,
   );
-  const wallClockMs = walkthrough?.endedAt ? Math.max(0, walkthrough.endedAt.getTime() - startedAt) : 0;
-  const spokenMs = timeline.reduce((highest, segment) => Math.max(highest, segment.endMs), 0);
+  const wallClockMs = walkthrough?.endedAt
+    ? Math.max(0, walkthrough.endedAt.getTime() - startedAt)
+    : 0;
+  const spokenMs = timeline.reduce(
+    (highest, segment) => Math.max(highest, segment.endMs),
+    0,
+  );
+  const visualMs = evidence.reduce((highest, item) => {
+    if (item.segmentId && typeof item.offsetMs === "number") {
+      return Math.max(
+        highest,
+        (segmentOffset.get(item.segmentId) ?? 0) + item.offsetMs + 1000,
+      );
+    }
+    if (item.kind === "PHOTO") {
+      return Math.max(highest, Math.max(0, item.createdAt.getTime() - startedAt) + 1000);
+    }
+    return highest;
+  }, 0);
 
   const rooms = confirmedRooms.flatMap((room) =>
     room.areaId ? [{ areaId: room.areaId, ranges: parseRanges(room.ranges) }] : [],
@@ -613,7 +888,7 @@ async function loadPacket(organizationId: string, walkthroughId: string): Promis
 
   return {
     walkthroughId,
-    durationMs: Math.max(recordedMs, wallClockMs, spokenMs),
+    durationMs: Math.max(recordedMs, wallClockMs, spokenMs, visualMs),
     areas: uniqueAreas.map((area) => ({ id: area.areaId, label: area.label })),
     markers: areas.map((area) => ({
       areaId: area.areaId,
@@ -622,11 +897,12 @@ async function loadPacket(organizationId: string, walkthroughId: string): Promis
     })),
     frames: evidence.map((item) => ({
       id: item.id,
-      offsetMs: item.segmentId && typeof item.offsetMs === "number"
-        ? (segmentOffset.get(item.segmentId) ?? 0) + item.offsetMs
-        : item.kind === "PHOTO"
-          ? Math.max(0, item.createdAt.getTime() - startedAt)
-          : null,
+      offsetMs:
+        item.segmentId && typeof item.offsetMs === "number"
+          ? (segmentOffset.get(item.segmentId) ?? 0) + item.offsetMs
+          : item.kind === "PHOTO"
+            ? Math.max(0, item.createdAt.getTime() - startedAt)
+            : null,
     })),
     segments,
     evidenceIds: evidence.map((item) => item.id),
@@ -649,7 +925,10 @@ async function loadRoomFrames(
   organizationId: string,
   walkthroughId: string,
   frames: EvidencePacket["frames"],
-): Promise<{ frames: EvidencePacket["frames"]; images: { mediaType: string; data: Uint8Array }[] }> {
+): Promise<{
+  frames: EvidencePacket["frames"];
+  images: { mediaType: string; data: Uint8Array }[];
+}> {
   const db = getDb();
   const references = await db.evidenceReference.findMany({
     where: {
@@ -660,20 +939,24 @@ async function loadRoomFrames(
     },
     include: { mediaAsset: true },
   });
-  const usable = frames
-    .flatMap((frame) => {
+  const usable = pickSpread(
+    frames.flatMap((frame) => {
       const reference = references.find((item) => item.id === frame.id);
       const asset = reference?.mediaAsset;
       return asset && asset.contentType === "image/jpeg" ? [{ frame, asset }] : [];
-    })
-    .slice(0, imageCap);
+    }),
+    imageCap,
+  );
   const directory = await mkdtemp(path.join(tmpdir(), "scopesnap-roomframes-"));
   try {
     const images = await Promise.all(
       usable.map(async ({ asset }) => {
         const filePath = path.join(directory, `${asset.id}.jpg`);
         await getStorageClient().downloadToFile({ key: asset.objectKey, filePath });
-        return { mediaType: "image/jpeg", data: await readVisionJpeg(filePath, directory, asset.id) };
+        return {
+          mediaType: "image/jpeg",
+          data: await readVisionJpeg(filePath, directory, asset.id),
+        };
       }),
     );
     return { frames: usable.map((item) => item.frame), images };
@@ -682,20 +965,33 @@ async function loadRoomFrames(
   }
 }
 
-async function loadImages(organizationId: string, walkthroughId: string): Promise<{ mediaType: string; data: Uint8Array }[]> {
+async function loadImages(
+  organizationId: string,
+  walkthroughId: string,
+): Promise<{ mediaType: string; data: Uint8Array }[]> {
   const db = getDb();
-  const frames = await db.mediaAsset.findMany({
-    where: { organizationId, walkthroughId, kind: { in: ["PHOTO", "FRAME"] }, contentType: "image/jpeg" },
-    orderBy: { createdAt: "asc" },
-    take: imageCap,
-  });
+  const frames = pickSpread(
+    await db.mediaAsset.findMany({
+      where: {
+        organizationId,
+        walkthroughId,
+        kind: { in: ["PHOTO", "FRAME"] },
+        contentType: "image/jpeg",
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+    imageCap,
+  );
   const directory = await mkdtemp(path.join(tmpdir(), "scopesnap-frames-"));
   try {
     return await Promise.all(
       frames.map(async (frame) => {
         const filePath = path.join(directory, `${frame.id}.jpg`);
         await getStorageClient().downloadToFile({ key: frame.objectKey, filePath });
-        return { mediaType: "image/jpeg", data: await readVisionJpeg(filePath, directory, frame.id) };
+        return {
+          mediaType: "image/jpeg",
+          data: await readVisionJpeg(filePath, directory, frame.id),
+        };
       }),
     );
   } finally {
@@ -703,7 +999,11 @@ async function loadImages(organizationId: string, walkthroughId: string): Promis
   }
 }
 
-async function readVisionJpeg(source: string, directory: string, id: string): Promise<Uint8Array> {
+async function readVisionJpeg(
+  source: string,
+  directory: string,
+  id: string,
+): Promise<Uint8Array> {
   const output = path.join(directory, `${id}-1280.jpg`);
   try {
     await runCommand(ffmpegBinary(), [
@@ -720,25 +1020,74 @@ async function readVisionJpeg(source: string, directory: string, id: string): Pr
   }
 }
 
+function pickSpread<T>(items: readonly T[], cap: number): T[] {
+  if (items.length <= cap) {
+    return [...items];
+  }
+  if (cap <= 1) {
+    return items[0] ? [items[0]] : [];
+  }
+  const picked: T[] = [];
+  const seen = new Set<number>();
+  for (let index = 0; index < cap; index += 1) {
+    const at = Math.round((index * (items.length - 1)) / (cap - 1));
+    if (!seen.has(at) && items[at]) {
+      seen.add(at);
+      picked.push(items[at]);
+    }
+  }
+  return picked;
+}
+
 async function loadVisitMedia(organizationId: string, walkthroughId: string) {
   return getDb().mediaAsset.findMany({
     where: { organizationId, walkthroughId, parentAssetId: null },
-    select: { kind: true, parentAssetId: true, jobs: { select: { stage: true, status: true } } },
+    select: {
+      kind: true,
+      parentAssetId: true,
+      jobs: { select: { stage: true, status: true } },
+    },
   });
 }
 
 async function waitForVisitMedia(
   organizationId: string,
   walkthroughId: string,
-  need: "frames" | "photos",
+  need: "visual" | "photos",
 ): Promise<void> {
+  const started = Date.now();
+  logPipeline(need === "visual" ? "scope.rooms.wait" : "scope.media.wait", {
+    organizationId,
+    walkthroughId,
+    need: need === "visual" ? "frames+photos" : "photos",
+    status: "waiting",
+  });
   for (;;) {
     const assets = await loadVisitMedia(organizationId, walkthroughId);
-    if (need === "frames") {
-      if (visitFramesFailed(assets)) {
-        throw new Error("Frame extraction failed.");
+    if (need === "visual") {
+      if (visitVisualFailed(assets)) {
+        logPipeline(
+          "scope.rooms.wait",
+          {
+            organizationId,
+            walkthroughId,
+            need: "frames+photos",
+            status: "failed",
+            durationMs: Date.now() - started,
+          },
+          "warn",
+        );
+        throw new Error("Visual media processing failed.");
       }
-      if (visitFramesReady(assets)) {
+      if (visitVisualReady(assets)) {
+        logPipeline("scope.rooms.wait", {
+          organizationId,
+          walkthroughId,
+          need: "frames+photos",
+          status: "ready",
+          durationMs: Date.now() - started,
+          assetCount: assets.length,
+        });
         return;
       }
     } else {
@@ -746,6 +1095,13 @@ async function waitForVisitMedia(
         throw new Error("Photo processing failed.");
       }
       if (visitPhotosReady(assets)) {
+        logPipeline("scope.media.wait", {
+          organizationId,
+          walkthroughId,
+          need: "photos",
+          status: "ready",
+          durationMs: Date.now() - started,
+        });
         return;
       }
     }
@@ -753,7 +1109,11 @@ async function waitForVisitMedia(
   }
 }
 
-async function ensureScope(organizationId: string, walkthroughId: string, mock: boolean): Promise<string> {
+async function ensureScope(
+  organizationId: string,
+  walkthroughId: string,
+  mock: boolean,
+): Promise<string> {
   const db = getDb();
   const existing = await db.scope.findFirst({ where: { organizationId, walkthroughId } });
   if (existing) {
@@ -772,7 +1132,11 @@ async function sectionId(input: {
 }): Promise<string> {
   const db = getDb();
   const existing = await db.scopeSection.findFirst({
-    where: { organizationId: input.organizationId, scopeId: input.scopeId, areaId: input.areaId },
+    where: {
+      organizationId: input.organizationId,
+      scopeId: input.scopeId,
+      areaId: input.areaId,
+    },
   });
   if (existing) {
     return existing.id;
@@ -794,7 +1158,12 @@ async function writeLinks(input: {
   organizationId: string;
   walkthroughId: string;
   cites: Cites;
-  owner: { ownerObservationId?: string; ownerScopeItemId?: string; ownerQuestionId?: string; ownerGapId?: string };
+  owner: {
+    ownerObservationId?: string;
+    ownerScopeItemId?: string;
+    ownerQuestionId?: string;
+    ownerGapId?: string;
+  };
 }): Promise<void> {
   const rows: Prisma.EvidenceLinkCreateManyInput[] = [];
   const base = {
@@ -829,7 +1198,10 @@ async function runRooms(input: {
   byok: Record<string, { apiKey: string }[]> | undefined;
 }): Promise<void> {
   const db = getDb();
-  const where = { organizationId: input.payload.organizationId, walkthroughId: input.payload.walkthroughId };
+  const where = {
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+  };
   const hash = inputHash({
     stage: "rooms",
     duration: input.packet.durationMs,
@@ -864,6 +1236,14 @@ async function runRooms(input: {
         outputTokens: 0,
         coverage: "Rooms were already accepted.",
       });
+      logPipeline("scope.rooms.result", {
+        organizationId: where.organizationId,
+        walkthroughId: where.walkthroughId,
+        runId: input.runId,
+        generation: input.payload.generation,
+        status: "skipped",
+        reason: "already_accepted",
+      });
       return;
     }
 
@@ -875,7 +1255,11 @@ async function runRooms(input: {
     if (input.mock || !input.provider) {
       output = mockRooms(input.packet);
     } else {
-      const seen = await loadRoomFrames(input.payload.organizationId, input.payload.walkthroughId, input.packet.frames);
+      const seen = await loadRoomFrames(
+        input.payload.organizationId,
+        input.payload.walkthroughId,
+        input.packet.frames,
+      );
       roomPacket = { ...input.packet, frames: seen.frames };
       const prompt = roomsPrompt(roomPacket);
       const live = await input.provider.generate({
@@ -893,6 +1277,26 @@ async function runRooms(input: {
       tokensOut = live.usage.outputTokens;
     }
     const detected = normalizeRooms(input.packet, output);
+    const photoCount = input.packet.frames.filter(
+      (frame) => frame.offsetMs !== null,
+    ).length;
+    logPipeline("scope.rooms.result", {
+      organizationId: where.organizationId,
+      walkthroughId: where.walkthroughId,
+      runId: input.runId,
+      generation: input.payload.generation,
+      mock: input.mock,
+      frameCount: input.packet.frameCount,
+      photoCount,
+      detectedCount: detected.length,
+      roomNames: detected.map((room) => room.name),
+      confidence: detected.map((room) => room.confidence),
+      needsReview: detected.map((room) => room.needsReview),
+      modelId,
+      promptVersion,
+      inputTokens: tokensIn,
+      outputTokens: tokensOut,
+    });
     await db.$transaction(async (tx) => {
       await tx.roomProposal.deleteMany({ where: { ...where, status: "PROPOSED" } });
       if (detected.length > 0) {
@@ -915,10 +1319,35 @@ async function runRooms(input: {
         });
       }
     });
-    await acceptProposedRooms(where);
-    await finishStage({ id: stage.id, modelId, inputTokens: tokensIn, outputTokens: tokensOut });
+    const accepted = await acceptProposedRooms(where);
+    await finishStage({
+      id: stage.id,
+      modelId,
+      inputTokens: tokensIn,
+      outputTokens: tokensOut,
+    });
+    logPipeline("scope.rooms.accept", {
+      organizationId: where.organizationId,
+      walkthroughId: where.walkthroughId,
+      runId: input.runId,
+      generation: input.payload.generation,
+      accepted,
+      acceptedCount: detected.length,
+    });
   } catch (error) {
     await failStage(stage.id, error);
+    logPipeline(
+      "scope.rooms.result",
+      {
+        organizationId: where.organizationId,
+        walkthroughId: where.walkthroughId,
+        runId: input.runId,
+        generation: input.payload.generation,
+        status: "failed",
+        errorName: errorName(error),
+      },
+      "warn",
+    );
     throw error;
   }
 }
@@ -934,7 +1363,11 @@ async function runObserve(input: {
   models: { generatorModelId: string; fallbackModelId: string };
   byok: Record<string, { apiKey: string }[]> | undefined;
 }): Promise<void> {
-  const hash = inputHash({ stage: "observe", segments: input.packet.segments, notes: input.packet.notes });
+  const hash = inputHash({
+    stage: "observe",
+    segments: input.packet.segments,
+    notes: input.packet.notes,
+  });
   const stage = await stageRow({
     organizationId: input.payload.organizationId,
     walkthroughId: input.payload.walkthroughId,
@@ -947,6 +1380,16 @@ async function runObserve(input: {
   if (stage.skip) {
     return;
   }
+  logPipeline("scope.stage.start", {
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+    runId: input.runId,
+    generation: input.payload.generation,
+    stage: "observe",
+    mock: input.mock,
+    imageCount: input.images.length,
+    segmentCount: input.packet.segments.length,
+  });
   try {
     const prompt = observePrompt(input.packet);
     let modelId = input.mock ? "mock" : input.models.generatorModelId;
@@ -976,10 +1419,18 @@ async function runObserve(input: {
       return live.value.observations;
     })();
     const ids = packetIds(input.packet);
-    const scopeId = await ensureScope(input.payload.organizationId, input.payload.walkthroughId, input.mock);
+    const scopeId = await ensureScope(
+      input.payload.organizationId,
+      input.payload.walkthroughId,
+      input.mock,
+    );
     const db = getDb();
     await db.extractedObservation.deleteMany({
-      where: { organizationId: input.payload.organizationId, scopeId, reviewState: "SUGGESTED" },
+      where: {
+        organizationId: input.payload.organizationId,
+        scopeId,
+        reviewState: "SUGGESTED",
+      },
     });
     for (const observation of observations) {
       const grounded = groundCites(observation.cites, ids);
@@ -994,7 +1445,13 @@ async function runObserve(input: {
           kind: observation.kind,
           body: observation.body,
           modelBody: observation.body,
-          requiresReview: observation.kind !== "FACT" || grounded.cites.transcriptSegmentIds.length + grounded.cites.evidenceIds.length + grounded.cites.measurementIds.length + grounded.cites.noteIds.length === 0,
+          requiresReview:
+            observation.kind !== "FACT" ||
+            grounded.cites.transcriptSegmentIds.length +
+              grounded.cites.evidenceIds.length +
+              grounded.cites.measurementIds.length +
+              grounded.cites.noteIds.length ===
+              0,
           generation: input.payload.generation,
         },
       });
@@ -1012,8 +1469,31 @@ async function runObserve(input: {
       outputTokens: tokensOut,
       coverage: input.note,
     });
+    logPipeline("scope.stage.succeed", {
+      organizationId: input.payload.organizationId,
+      walkthroughId: input.payload.walkthroughId,
+      runId: input.runId,
+      generation: input.payload.generation,
+      stage: "observe",
+      modelId,
+      inputTokens: tokensIn,
+      outputTokens: tokensOut,
+      observationCount: observations.length,
+    });
   } catch (error) {
     await failStage(stage.id, error);
+    logPipeline(
+      "scope.stage.fail",
+      {
+        organizationId: input.payload.organizationId,
+        walkthroughId: input.payload.walkthroughId,
+        runId: input.runId,
+        generation: input.payload.generation,
+        stage: "observe",
+        errorName: errorName(error),
+      },
+      "warn",
+    );
     throw error;
   }
 }
@@ -1027,7 +1507,12 @@ async function runScopeStage(input: {
   models: { generatorModelId: string; fallbackModelId: string };
   byok: Record<string, { apiKey: string }[]> | undefined;
 }): Promise<void> {
-  const hash = inputHash({ stage: "scope", segments: input.packet.segments, measurements: input.packet.measurements, answers: input.packet.answers });
+  const hash = inputHash({
+    stage: "scope",
+    segments: input.packet.segments,
+    measurements: input.packet.measurements,
+    answers: input.packet.answers,
+  });
   const stage = await stageRow({
     organizationId: input.payload.organizationId,
     walkthroughId: input.payload.walkthroughId,
@@ -1040,6 +1525,15 @@ async function runScopeStage(input: {
   if (stage.skip) {
     return;
   }
+  logPipeline("scope.stage.start", {
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+    runId: input.runId,
+    generation: input.payload.generation,
+    stage: "scope",
+    mock: input.mock,
+    areaCount: input.packet.areas.length,
+  });
   try {
     const prompt = scopePrompt(input.packet);
     let items = input.mock ? draftFromMock(input.packet).items : [];
@@ -1077,10 +1571,18 @@ async function runScopeStage(input: {
       });
     }
     const ids = packetIds(input.packet);
-    const scopeId = await ensureScope(input.payload.organizationId, input.payload.walkthroughId, input.mock);
+    const scopeId = await ensureScope(
+      input.payload.organizationId,
+      input.payload.walkthroughId,
+      input.mock,
+    );
     const db = getDb();
     await db.scopeItem.deleteMany({
-      where: { organizationId: input.payload.organizationId, scopeId, reviewState: "SUGGESTED" },
+      where: {
+        organizationId: input.payload.organizationId,
+        scopeId,
+        reviewState: "SUGGESTED",
+      },
     });
     const labels = new Map(input.packet.areas.map((area) => [area.id, area.label]));
     for (const item of items) {
@@ -1089,7 +1591,7 @@ async function runScopeStage(input: {
         organizationId: input.payload.organizationId,
         scopeId,
         areaId,
-        label: areaId ? labels.get(areaId) ?? "Area" : "General",
+        label: areaId ? (labels.get(areaId) ?? "Area") : "General",
       });
       const id = createId();
       await db.scopeItem.create({
@@ -1116,9 +1618,37 @@ async function runScopeStage(input: {
         owner: { ownerScopeItemId: id },
       });
     }
-    await finishStage({ id: stage.id, modelId, inputTokens: tokensIn, outputTokens: tokensOut });
+    await finishStage({
+      id: stage.id,
+      modelId,
+      inputTokens: tokensIn,
+      outputTokens: tokensOut,
+    });
+    logPipeline("scope.stage.succeed", {
+      organizationId: input.payload.organizationId,
+      walkthroughId: input.payload.walkthroughId,
+      runId: input.runId,
+      generation: input.payload.generation,
+      stage: "scope",
+      modelId,
+      inputTokens: tokensIn,
+      outputTokens: tokensOut,
+      itemCount: items.length,
+    });
   } catch (error) {
     await failStage(stage.id, error);
+    logPipeline(
+      "scope.stage.fail",
+      {
+        organizationId: input.payload.organizationId,
+        walkthroughId: input.payload.walkthroughId,
+        runId: input.runId,
+        generation: input.payload.generation,
+        stage: "scope",
+        errorName: errorName(error),
+      },
+      "warn",
+    );
     throw error;
   }
 }
@@ -1132,7 +1662,11 @@ async function runQuestions(input: {
   models: { generatorModelId: string; fallbackModelId: string };
   byok: Record<string, { apiKey: string }[]> | undefined;
 }): Promise<void> {
-  const hash = inputHash({ stage: "clarify", segments: input.packet.segments, answers: input.packet.answers });
+  const hash = inputHash({
+    stage: "clarify",
+    segments: input.packet.segments,
+    answers: input.packet.answers,
+  });
   const stage = await stageRow({
     organizationId: input.payload.organizationId,
     walkthroughId: input.payload.walkthroughId,
@@ -1145,8 +1679,17 @@ async function runQuestions(input: {
   if (stage.skip) {
     return;
   }
+  logPipeline("scope.stage.start", {
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+    runId: input.runId,
+    generation: input.payload.generation,
+    stage: "clarify",
+    mock: input.mock,
+  });
   try {
-    let questions: { body: string; reason: string; critical: boolean; cites: Cites }[] = [];
+    let questions: { body: string; reason: string; critical: boolean; cites: Cites }[] =
+      [];
     let modelId = input.mock ? "mock" : input.models.generatorModelId;
     let tokensIn = 0;
     let tokensOut = 0;
@@ -1169,7 +1712,11 @@ async function runQuestions(input: {
       tokensIn = live.usage.inputTokens;
       tokensOut = live.usage.outputTokens;
     }
-    const scopeId = await ensureScope(input.payload.organizationId, input.payload.walkthroughId, input.mock);
+    const scopeId = await ensureScope(
+      input.payload.organizationId,
+      input.payload.walkthroughId,
+      input.mock,
+    );
     const db = getDb();
     await db.followUpQuestion.deleteMany({
       where: { organizationId: input.payload.organizationId, scopeId, status: "OPEN" },
@@ -1195,9 +1742,35 @@ async function runQuestions(input: {
         owner: { ownerQuestionId: id },
       });
     }
-    await finishStage({ id: stage.id, modelId, inputTokens: tokensIn, outputTokens: tokensOut });
+    await finishStage({
+      id: stage.id,
+      modelId,
+      inputTokens: tokensIn,
+      outputTokens: tokensOut,
+    });
+    logPipeline("scope.stage.succeed", {
+      organizationId: input.payload.organizationId,
+      walkthroughId: input.payload.walkthroughId,
+      runId: input.runId,
+      generation: input.payload.generation,
+      stage: "clarify",
+      modelId,
+      questionCount: questions.length,
+    });
   } catch (error) {
     await failStage(stage.id, error);
+    logPipeline(
+      "scope.stage.fail",
+      {
+        organizationId: input.payload.organizationId,
+        walkthroughId: input.payload.walkthroughId,
+        runId: input.runId,
+        generation: input.payload.generation,
+        stage: "clarify",
+        errorName: errorName(error),
+      },
+      "warn",
+    );
     throw error;
   }
 }
@@ -1211,7 +1784,11 @@ async function runGaps(input: {
   models: { generatorModelId: string; fallbackModelId: string };
   byok: Record<string, { apiKey: string }[]> | undefined;
 }): Promise<void> {
-  const hash = inputHash({ stage: "gaps", segments: input.packet.segments, evidence: input.packet.evidenceIds });
+  const hash = inputHash({
+    stage: "gaps",
+    segments: input.packet.segments,
+    evidence: input.packet.evidenceIds,
+  });
   const stage = await stageRow({
     organizationId: input.payload.organizationId,
     walkthroughId: input.payload.walkthroughId,
@@ -1224,8 +1801,17 @@ async function runGaps(input: {
   if (stage.skip) {
     return;
   }
+  logPipeline("scope.stage.start", {
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+    runId: input.runId,
+    generation: input.payload.generation,
+    stage: "gaps",
+    mock: input.mock,
+  });
   try {
-    let gaps: { title: string; detail: string; areaId: string | null; cites: Cites }[] = [];
+    let gaps: { title: string; detail: string; areaId: string | null; cites: Cites }[] =
+      [];
     let modelId = input.mock ? "mock" : input.models.generatorModelId;
     let tokensIn = 0;
     let tokensOut = 0;
@@ -1250,7 +1836,11 @@ async function runGaps(input: {
       tokensIn = live.usage.inputTokens;
       tokensOut = live.usage.outputTokens;
     }
-    const scopeId = await ensureScope(input.payload.organizationId, input.payload.walkthroughId, input.mock);
+    const scopeId = await ensureScope(
+      input.payload.organizationId,
+      input.payload.walkthroughId,
+      input.mock,
+    );
     const db = getDb();
     await db.gapSuggestion.deleteMany({
       where: {
@@ -1281,9 +1871,35 @@ async function runGaps(input: {
         owner: { ownerGapId: id },
       });
     }
-    await finishStage({ id: stage.id, modelId, inputTokens: tokensIn, outputTokens: tokensOut });
+    await finishStage({
+      id: stage.id,
+      modelId,
+      inputTokens: tokensIn,
+      outputTokens: tokensOut,
+    });
+    logPipeline("scope.stage.succeed", {
+      organizationId: input.payload.organizationId,
+      walkthroughId: input.payload.walkthroughId,
+      runId: input.runId,
+      generation: input.payload.generation,
+      stage: "gaps",
+      modelId,
+      gapCount: gaps.length,
+    });
   } catch (error) {
     await failStage(stage.id, error);
+    logPipeline(
+      "scope.stage.fail",
+      {
+        organizationId: input.payload.organizationId,
+        walkthroughId: input.payload.walkthroughId,
+        runId: input.runId,
+        generation: input.payload.generation,
+        stage: "gaps",
+        errorName: errorName(error),
+      },
+      "warn",
+    );
     throw error;
   }
 }
@@ -1293,7 +1909,10 @@ async function runChecks(input: {
   runId: string;
   packet: EvidencePacket;
 }): Promise<void> {
-  const hash = inputHash({ stage: "checks", segments: input.packet.segments.map((segment) => segment.id) });
+  const hash = inputHash({
+    stage: "checks",
+    segments: input.packet.segments.map((segment) => segment.id),
+  });
   const stage = await stageRow({
     organizationId: input.payload.organizationId,
     walkthroughId: input.payload.walkthroughId,
@@ -1306,10 +1925,20 @@ async function runChecks(input: {
   if (stage.skip) {
     return;
   }
+  logPipeline("scope.stage.start", {
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+    runId: input.runId,
+    generation: input.payload.generation,
+    stage: "checks",
+  });
   try {
     const db = getDb();
     const scope = await db.scope.findFirst({
-      where: { organizationId: input.payload.organizationId, walkthroughId: input.payload.walkthroughId },
+      where: {
+        organizationId: input.payload.organizationId,
+        walkthroughId: input.payload.walkthroughId,
+      },
       include: { items: true, questions: true, observations: true },
     });
     const checks = reviewChecks({
@@ -1327,11 +1956,16 @@ async function runChecks(input: {
       })),
       assumptions: (scope?.observations ?? [])
         .filter((observation) => observation.kind === "ASSUMPTION")
-        .map((observation) => ({ body: observation.body, reviewState: observation.reviewState })),
+        .map((observation) => ({
+          body: observation.body,
+          reviewState: observation.reviewState,
+        })),
       droppedUnknown: 0,
     });
     if (scope) {
-      await db.scopeCheck.deleteMany({ where: { organizationId: input.payload.organizationId, scopeId: scope.id } });
+      await db.scopeCheck.deleteMany({
+        where: { organizationId: input.payload.organizationId, scopeId: scope.id },
+      });
       if (checks.length > 0) {
         await db.scopeCheck.createMany({
           data: checks.map((check) => ({
@@ -1345,8 +1979,28 @@ async function runChecks(input: {
       }
     }
     await finishStage({ id: stage.id, modelId: null, inputTokens: 0, outputTokens: 0 });
+    logPipeline("scope.stage.succeed", {
+      organizationId: input.payload.organizationId,
+      walkthroughId: input.payload.walkthroughId,
+      runId: input.runId,
+      generation: input.payload.generation,
+      stage: "checks",
+      checkCount: checks.length,
+    });
   } catch (error) {
     await failStage(stage.id, error);
+    logPipeline(
+      "scope.stage.fail",
+      {
+        organizationId: input.payload.organizationId,
+        walkthroughId: input.payload.walkthroughId,
+        runId: input.runId,
+        generation: input.payload.generation,
+        stage: "checks",
+        errorName: errorName(error),
+      },
+      "warn",
+    );
     throw error;
   }
 }

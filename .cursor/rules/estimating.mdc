@@ -12,6 +12,7 @@ This package does not exist until Phase 6. When it does:
 - Markup is profit over cost. Margin is profit over price. Do not treat them as the same rate.
 - Round half away from zero at the currency minor unit after the documented order of operations.
 - Unselected optional items stay out of the contract total.
+- Unapproved suggested lines stay out of the confirmed total.
 - Tax class comes from organization settings, not from a model.
 - Historical estimate rows are snapshots. Price book edits do not update them.
 - Tests must cover the 25% markup and 25% margin examples before the engine is used.

@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, CircleAlert, X } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Modal,

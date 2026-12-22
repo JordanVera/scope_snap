@@ -52,6 +52,7 @@ export function presentReviewEstimate(
       unit: line.unit,
       customerAmount: line.customerAmount,
       requiresReview: line.requiresReview,
+      unapproved: line.unapproved,
       optional: line.optional,
       selected: line.selected,
     })),

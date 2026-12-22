@@ -1,5 +1,4 @@
 import {
-  Banner,
   Button,
   ListRow,
   Screen,
@@ -10,13 +9,11 @@ import {
   useFieldTheme,
 } from "@scopesnap/ui-native";
 import { router } from "expo-router";
-import { FileText, MapPin, Mic, Ruler } from "lucide-react-native";
+import { FileText, Mic, Ruler } from "lucide-react-native";
 import { useState, type ReactNode } from "react";
 import { Text } from "react-native";
 import { measurementAccepted, measurementUnits, type MeasurementUnit } from "./decisions";
-import type { AreaChoice } from "./repository";
-
-export type RecorderPanel = "tools" | "note" | "measurement" | "room";
+export type RecorderPanel = "tools" | "note" | "measurement";
 
 export function leaveRecorder() {
   if (router.canGoBack()) {
@@ -59,26 +56,17 @@ export function RecorderTools({
   onVoice,
   onNote,
   onMeasurement,
-  onRoom,
-  onNewRoom,
-  areas,
-  activeRoom,
 }: {
   panel: RecorderPanel | null;
   onPanel: (panel: RecorderPanel | null) => void;
   onVoice: () => void;
   onNote: (note: string) => boolean;
   onMeasurement: (measurement: string, unit: MeasurementUnit) => boolean;
-  onRoom: (areaId: string, label: string) => boolean;
-  onNewRoom: (label: string) => boolean;
-  areas: AreaChoice[];
-  activeRoom: string | null;
 }) {
   const theme = useFieldTheme();
   const [note, setNote] = useState("");
   const [measurement, setMeasurement] = useState("");
   const [unit, setUnit] = useState<MeasurementUnit>("ft");
-  const [room, setRoom] = useState("");
   const [error, setError] = useState("");
   const savedError = "This entry couldn’t be saved on this phone.";
   const open = (next: RecorderPanel | null) => {
@@ -116,12 +104,6 @@ export function RecorderTools({
           title="Measurement"
           leading={<Ruler color={theme.ink} size={20} />}
           onPress={() => open("measurement")}
-        />
-        <ListRow
-          title="Room"
-          detail={activeRoom ?? "No room selected"}
-          leading={<MapPin color={theme.ink} size={20} />}
-          onPress={() => open("room")}
         />
       </Sheet>
     );
@@ -195,54 +177,6 @@ export function RecorderTools({
         />
         <Text className="font-sans text-sm text-foreground">Unit</Text>
         <Segmented value={unit} options={unitOptions} onChange={setUnit} />
-      </Sheet>
-    );
-  }
-
-  if (panel === "room") {
-    return (
-      <Sheet
-        title="Set the active room"
-        detail={activeRoom ? `Current room: ${activeRoom}` : undefined}
-        onClose={close}
-        footer={
-          <Button
-            label="Use this room"
-            onPress={() => {
-              if (!room.trim()) {
-                setError("Enter a room name.");
-                return;
-              }
-              save(
-                () => onNewRoom(room),
-                () => setRoom(""),
-              );
-            }}
-          />
-        }
-      >
-        {areas.map((area) => (
-          <ListRow
-            key={area.areaId}
-            title={area.name}
-            onPress={() =>
-              save(
-                () => onRoom(area.areaId, area.name),
-                () => setRoom(""),
-              )
-            }
-          />
-        ))}
-        <TextField
-          label="Or type a room"
-          value={room}
-          onChangeText={(text) => {
-            setRoom(text);
-            setError("");
-          }}
-          placeholder="Kitchen"
-        />
-        {error ? <Banner title={error} tone="danger" /> : null}
       </Sheet>
     );
   }

@@ -71,7 +71,7 @@ function EstimateRead({
     return (
       <EmptyState
         title="No priced estimate yet"
-        detail="Approve scope items above and the draft estimate builds itself, one section per room."
+        detail="The draft estimate appears here after scope is generated. Unapproved lines stay out of the confirmed total."
       />
     );
   }
@@ -103,7 +103,7 @@ function EstimateRead({
         title={estimate.draft ? "Draft estimate" : estimate.title}
         detail={
           estimate.draft
-            ? `Version ${estimate.number} · AI draft, needs your review. Built from the scope you approved. The app calculates every price from your price book.`
+            ? `Version ${estimate.number} · Unapproved draft. Suggested lines are priced for review and stay out of the confirmed total until you approve them. The app calculates every price from your price book.`
             : `Version ${estimate.number} · Existing project estimate, not generated in this review.`
         }
       />
@@ -136,8 +136,9 @@ function EstimateRead({
               ) : (
                 <MoneyText amount={line.customerAmount} currency={estimate.currencyCode} />
               )}
-              {line.requiresReview || line.optional || !line.selected ? (
+              {line.unapproved || line.requiresReview || line.optional || !line.selected ? (
                 <View className="flex-row flex-wrap gap-2">
+                  {line.unapproved ? <Chip label="Unapproved" tone="warning" /> : null}
                   {line.requiresReview ? <Chip label="Needs review" tone="warning" /> : null}
                   {line.optional ? <Chip label="Optional" /> : null}
                   {!line.selected ? <Chip label="Not included" /> : null}
@@ -172,7 +173,7 @@ function EstimateRead({
         />
         <AmountRow label="Tax" amount={estimate.tax} currency={estimate.currencyCode} />
         <AmountRow
-          label="Customer total"
+          label="Confirmed total"
           amount={estimate.total}
           currency={estimate.currencyCode}
           emphasis

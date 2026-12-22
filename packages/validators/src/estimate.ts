@@ -102,6 +102,7 @@ const estimateLineViewSchema = z.object({
   optional: z.boolean(),
   selected: z.boolean(),
   requiresReview: z.boolean(),
+  unapproved: z.boolean().default(false),
   priceBookItemId: z.string().nullable(),
   unitCost: z.string().nullable().optional(),
   markupRate: z.string().nullable().optional(),

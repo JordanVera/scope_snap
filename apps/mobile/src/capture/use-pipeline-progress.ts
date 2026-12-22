@@ -44,8 +44,8 @@ export type PipelineProgressInput = {
 
 /**
  * Reads server pipeline progress and decides when the full-screen loader owns
- * the review. The loader releases when the person has something to do (rooms),
- * when the review is ready, or when the phone is offline.
+ * the review. The loader stays up through all six steps until review is ready,
+ * the run fails, or the phone is offline.
  */
 export function usePipelineProgress({
   client,

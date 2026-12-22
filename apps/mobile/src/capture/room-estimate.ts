@@ -7,6 +7,7 @@ export type RoomEstimateLine = {
   sectionId: string;
   customerAmount: string | null;
   requiresReview: boolean;
+  unapproved?: boolean;
 };
 
 export type RoomEstimateGroup<Line extends RoomEstimateLine> = {
@@ -63,13 +64,15 @@ export function groupEstimateByRoom<Line extends RoomEstimateLine>(
       const own = lines.filter((line) =>
         group.id === "" ? !known.has(line.sectionId) : line.sectionId === group.id,
       );
-      const priced = own.flatMap((line) => (line.customerAmount === null ? [] : [line.customerAmount]));
+      const priced = own.flatMap((line) =>
+        line.customerAmount === null || line.unapproved ? [] : [line.customerAmount],
+      );
       return {
         id: group.id,
         name: group.name,
         lines: own,
         subtotal: sumDecimalStrings(priced),
-        unpricedCount: own.length - priced.length,
+        unpricedCount: own.filter((line) => line.customerAmount === null).length,
         reviewCount: own.filter((line) => line.requiresReview).length,
       };
     })

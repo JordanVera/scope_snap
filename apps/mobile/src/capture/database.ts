@@ -34,6 +34,10 @@ function migrate(db: SQLiteDatabase): void {
   addColumn(db, "outbox", "upload_id", "TEXT");
   addColumn(db, "outbox", "asset_id", "TEXT");
   addColumn(db, "walkthroughs", "uploads_marked", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "walkthroughs", "evidence_draft", "TEXT");
+  addColumn(db, "walkthroughs", "evidence_revision", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "walkthroughs", "processed_evidence_revision", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "walkthroughs", "revision_submit_requested", "INTEGER NOT NULL DEFAULT 0");
   if (version < schemaVersion) {
     db.execSync(
       `UPDATE outbox

@@ -15,8 +15,10 @@ import type { Property } from "@scopesnap/validators";
 import { TRPCClientError } from "@trpc/client";
 import { router } from "expo-router";
 import { Check, ChevronDown } from "lucide-react-native";
-import { useCallback, useRef, useState } from "react";
-import { Keyboard, Text, View } from "react-native";
+import { useAuth } from "@clerk/expo";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Keyboard, Platform, Text, View } from "react-native";
+import { isExpoGo } from "@/capture/runtime";
 import {
   backToProjects,
   projectProblem,
@@ -45,10 +47,69 @@ function propertyAddress(property: PropertyOption) {
 }
 
 export default function NewProjectScreen() {
+  if (Platform.OS === "ios") {
+    return (
+      <ProjectRoute title="Evidence" eyebrow="New project" onBack={backToProjects}>
+        {(scope) => <NewEvidenceProject scope={scope} />}
+      </ProjectRoute>
+    );
+  }
   return (
     <ProjectRoute title="New project" eyebrow="Project setup" onBack={backToProjects}>
       {(scope) => <NewProjectForm scope={scope} />}
     </ProjectRoute>
+  );
+}
+
+function NewEvidenceProject({ scope }: { scope: ProjectScope }) {
+  const { orgId } = useAuth();
+  const { client, connection, isCurrent } = scope;
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!orgId || isExpoGo()) return;
+    let active = true;
+    async function open() {
+      try {
+        const repo = await import("@/capture/repository");
+        if (!active || !isCurrent()) return;
+        if (!repo.readActiveOrganizationId(orgId!)) {
+          if (connection === "checking") return;
+          if (connection === "offline") throw new Error("Company is not cached.");
+          const workspace = await client.workspace.current.query();
+          if (!active || !isCurrent()) return;
+          repo.saveSession({
+            organizationId: workspace.organizationId,
+            clerkOrganizationId: orgId!,
+            role: workspace.role,
+          });
+        }
+        const id = repo.startQuickWalkthrough(null, true);
+        router.replace(`/review/${id}`);
+      } catch {
+        if (active && isCurrent()) setFailed(true);
+      }
+    }
+    void open();
+    return () => { active = false; };
+  }, [attempt, client, connection, isCurrent, orgId]);
+
+  return (
+    <Screen title="Evidence" onBack={backToProjects} safeBottom>
+      {isExpoGo() ? (
+        <EmptyState title="Development build required" detail="Open this project in a ScopeSnap development build." />
+      ) : failed ? (
+        <Banner
+          title="Could not open a new project"
+          detail="Check company access or reconnect to save this company on your phone."
+          tone="warning"
+          action={<Button label="Try again" onPress={() => { setFailed(false); setAttempt((n) => n + 1); }} />}
+        />
+      ) : (
+        <LoadingState label="Opening Evidence" />
+      )}
+    </Screen>
   );
 }
 

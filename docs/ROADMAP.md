@@ -38,9 +38,9 @@ In the repo. Company price book, CSV preview and commit, match order, the decima
 
 ## Phase 6.5 — One-video flow
 
-In the repo, as code and unit tests only. One tap starts a walkthrough, with an optional address label and a draft project made offline (`project.draft` sync op). The contractor says each room aloud. After upload, the pipeline starts by itself, accepts detected rooms, and drafts scope per room. A person may revise rooms after review. The draft estimate rebuilds as scope is approved. Details are in [AI-PIPELINE.md](AI-PIPELINE.md).
+In the repo, as code and unit tests only. One tap starts a walkthrough, with an optional address label and a draft project made offline (`project.draft` sync op). After evidence is submitted, the pipeline starts by itself, detects rooms from photos and video frames, accepts those rooms, and drafts scope per room. Room editing is not part of this flow. The draft estimate is built from suggested scope and labeled unapproved until items are approved. Details are in [AI-PIPELINE.md](AI-PIPELINE.md).
 
-Not run: the new migration `20261220000000_rooms_stage` against any database, a live model call, and a device. A live on-device "Got it, kitchen" acknowledgement during recording is not built. Rooms appear after upload.
+The local development database accepted migration `20261222000000_unapproved_estimate_lines`. Not run: a live model call, a Trigger.dev deploy, and a device check. A live on-device "Got it, kitchen" acknowledgement during recording is not built. Rooms appear after upload.
 
 ## Phase 7 — Proposals
 

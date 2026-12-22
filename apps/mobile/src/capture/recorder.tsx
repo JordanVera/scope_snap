@@ -29,17 +29,13 @@ import {
 } from "./recorder-presenter";
 import { formatElapsed, recorderPresentation, type Phase } from "./recorder-state";
 import {
-  addLocalArea,
   getCompanyWalkthrough,
-  listAreas,
   recoverInterruptedWalkthroughs,
   saveMeasurement,
   saveNote,
   savePhoto,
-  saveRoom,
   saveVideoSegment,
   saveVoiceSegment,
-  type AreaChoice,
   type WalkthroughView,
 } from "./repository";
 
@@ -95,7 +91,6 @@ export function Recorder({
     undefined,
   );
   const [loadFailed, setLoadFailed] = useState(false);
-  const [areas, setAreas] = useState<AreaChoice[]>([]);
   const [phase, setPhase] = useState<Phase>("idle");
   const [cameraStatus, setCameraStatus] = useState<"opening" | "ready" | "unavailable">(
     "opening",
@@ -111,7 +106,6 @@ export function Recorder({
   const interrupted = useRef(false);
   const video = useRef<VideoCapture | null>(null);
   const voiceStartedMs = useRef(0);
-  const pendingRoom = useRef<AreaChoice | null>(null);
   const interruptRef = useRef<(background: boolean) => void>(() => undefined);
 
   const presentation = recorderPresentation(phase);
@@ -153,7 +147,6 @@ export function Recorder({
         }
         const current = getCompanyWalkthrough(orgId, walkthroughId);
         setWalkthrough(current);
-        if (current) setAreas(listAreas(current.projectId));
         setLoadFailed(false);
       } catch {
         setLoadFailed(true);
@@ -450,35 +443,6 @@ export function Recorder({
     );
   }
 
-  function chooseRoom(areaId: string, label: string) {
-    return commitEntry(() => {
-      saveRoom(walkthroughId, areaId, label);
-      setWalkthrough((current) => current && { ...current, activeAreaName: label });
-    }, "Room updated on this phone.");
-  }
-
-  function commitTypedRoom(label: string) {
-    if (!walkthrough || !canStart()) return false;
-    try {
-      const name = label.trim();
-      const area =
-        pendingRoom.current?.name === name
-          ? pendingRoom.current
-          : { ...addLocalArea(walkthrough.projectId, name), parentAreaId: null };
-      pendingRoom.current = area;
-      setAreas((current) =>
-        current.some((item) => item.areaId === area.areaId)
-          ? current
-          : [...current, area],
-      );
-      if (!chooseRoom(area.areaId, area.name)) return false;
-      pendingRoom.current = null;
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   function navigate(action: () => void) {
     if (phaseRef.current !== "idle" || leaving.current) return;
     leaving.current = true;
@@ -648,7 +612,8 @@ export function Recorder({
                 {walkthrough.projectName}
               </Text>
               <Text className="font-sans text-sm text-stone-200" numberOfLines={2}>
-                {walkthrough.activeAreaName ?? "No room selected"}
+                {walkthrough.activeAreaName ??
+                  "Walk the space. Rooms are found from the photos and video."}
               </Text>
               {presentation.kind === "controls" ? (
                 presentation.mode === "idle" && statusText ? (
@@ -711,10 +676,6 @@ export function Recorder({
         onVoice={() => void startVoice()}
         onNote={commitNote}
         onMeasurement={commitMeasurement}
-        onRoom={chooseRoom}
-        onNewRoom={commitTypedRoom}
-        areas={areas}
-        activeRoom={walkthrough.activeAreaName}
       />
     </View>
   );

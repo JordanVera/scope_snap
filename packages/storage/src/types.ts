@@ -24,6 +24,8 @@ export type StorageClient = {
     parts: CompletedPart[];
   }): Promise<{ etag: string }>;
   abortMultipartUpload(input: { key: string; uploadId: string }): Promise<void>;
+  /** Remove bytes and optionally all incomplete multipart uploads for this exact key. */
+  purgeObject(input: { key: string; multipart: boolean }): Promise<void>;
   presignDownload(input: { key: string; expiresInSeconds: number }): Promise<SignedTarget>;
   downloadToFile(input: { key: string; filePath: string }): Promise<{ byteSize: number; sha256: string }>;
   uploadFile(input: {

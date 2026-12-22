@@ -26,9 +26,9 @@ Server limits: video `video/mp4` up to 1 GiB, voice `audio/mp4` up to 100 MiB, p
 1. Probe, including SHA-256
 2. Thumbnail for video and photo
 3. Audio extract for video. A voice original is the audio asset. No waveform image is invented.
-4. One JPEG at each bookmark offset
+4. Bookmark JPEGs plus evenly sampled interval frames, capped so the later model call stays within 24 images
 
-A failed later stage does not repeat a checkpoint that already succeeded. Transcription and scope stay Phase 5. `ffmpeg` is resolved from `FFMPEG_PATH` when the Trigger extension sets it. Unit tests cover the skip decision and do not run FFmpeg.
+A failed later stage does not repeat a checkpoint that already succeeded. Finding rooms waits until sampled frames and processed photos are ready. `ffmpeg` is resolved from `FFMPEG_PATH` when the Trigger extension sets it. Unit tests cover the skip decision and frame sampling and do not run FFmpeg.
 
 ## Stills during video
 

@@ -190,7 +190,7 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
         <Card selected={!home.openWalkthroughs.length}>
           <SectionHeader
             title="Record one walkthrough"
-            detail="Say each room out loud as you walk in, like “now entering the kitchen.” ScopeSnap finds the rooms and drafts the scope for you."
+            detail="Walk the space and capture photos and video. ScopeSnap finds the rooms from the images and drafts the scope for you."
           />
           <TextField
             label="Address or customer (optional)"

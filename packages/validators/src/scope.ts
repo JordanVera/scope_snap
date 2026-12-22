@@ -37,6 +37,12 @@ export const scopeReviewInputSchema = z.object({
   walkthroughId: idSchema,
 });
 
+const evidenceRevisionSchema = z.number().int().min(0).max(2_147_483_647);
+
+export const submitEvidenceRevisionSchema = scopeReviewInputSchema.extend({
+  expectedRevision: evidenceRevisionSchema,
+});
+
 export const scopePrepareSchema = z.object({
   walkthroughId: idSchema,
   startStage: aiStageSchema.nullable(),
@@ -135,6 +141,8 @@ const citeSchema = z.object({
 export const scopeReviewSchema = z.object({
   walkthroughId: idSchema,
   projectId: idSchema,
+  evidenceRevision: evidenceRevisionSchema,
+  processedEvidenceRevision: evidenceRevisionSchema,
   mock: z.boolean(),
   processingConfigured: z.boolean(),
   gatewayConfigured: z.boolean(),
@@ -146,6 +154,7 @@ export const scopeReviewSchema = z.object({
   run: z
     .object({
       generation: z.number().int(),
+      evidenceRevision: evidenceRevisionSchema,
       status: z.enum(["pending", "succeeded", "failed"]),
       mock: z.boolean(),
     })
@@ -178,6 +187,7 @@ export const scopeReviewSchema = z.object({
       kind: z.enum(["FACT", "ASSUMPTION", "SUGGESTION"]),
       reviewState: z.enum(["SUGGESTED", "APPROVED", "REJECTED", "EDITED"]),
       requiresReview: z.boolean(),
+      evidenceRemoved: z.boolean(),
       body: z.string(),
       modelBody: z.string(),
     }),
@@ -194,6 +204,7 @@ export const scopeReviewSchema = z.object({
           modelTitle: z.string(),
           reviewState: z.enum(["SUGGESTED", "APPROVED", "REJECTED", "EDITED"]),
           requiresReview: z.boolean(),
+          evidenceRemoved: z.boolean(),
           quantity: decimalStringSchema.nullable(),
           unit: z.string().nullable(),
           quantityOrigin: z.enum(["STATED", "MEASURED", "MISSING", "DERIVED"]),
@@ -210,6 +221,7 @@ export const scopeReviewSchema = z.object({
       critical: z.boolean(),
       status: z.enum(["OPEN", "ANSWERED", "DISMISSED"]),
       answer: z.string().nullable(),
+      evidenceRemoved: z.boolean(),
     }),
   ),
   gaps: z.array(
@@ -218,6 +230,7 @@ export const scopeReviewSchema = z.object({
       title: z.string(),
       detail: z.string(),
       reviewState: z.enum(["SUGGESTED", "APPROVED", "REJECTED", "EDITED"]),
+      evidenceRemoved: z.boolean(),
     }),
   ),
   checks: z.array(

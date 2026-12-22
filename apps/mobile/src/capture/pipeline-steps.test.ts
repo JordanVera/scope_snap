@@ -63,6 +63,25 @@ it("marks the failed drafting step and leaves later stages upcoming", () => {
   expect(steps[5]?.state).toBe("upcoming");
 });
 
+it("advances a photo-only visit through transcribe and rooms with no confirm step", () => {
+  const transcribing = pipelineSteps({
+    remaining: 0,
+    phase: "finding_rooms",
+    stages: [{ stage: "transcribe", status: "succeeded" }],
+  });
+  expect(transcribing.map((step) => step.label)).toEqual([
+    "Uploading",
+    "Preparing media",
+    "Transcribing",
+    "Finding rooms",
+    "Drafting scope",
+    "Ready for review",
+  ]);
+  expect(transcribing[2]).toMatchObject({ label: "Transcribing", state: "done" });
+  expect(transcribing[3]).toMatchObject({ label: "Finding rooms", state: "active" });
+  expect(transcribing.some((step) => step.label === "Confirm rooms")).toBe(false);
+});
+
 it("completes the rail when checks succeed", () => {
   const steps = pipelineSteps({
     remaining: 0,

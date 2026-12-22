@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { roleHasPermission } from "@scopesnap/auth";
-import { getDb, Prisma, type EstimateLineType, type PricingMethod as DbPricingMethod } from "@scopesnap/db";
+import {
+  getDb,
+  Prisma,
+  type EstimateLineType,
+  type PricingMethod as DbPricingMethod,
+} from "@scopesnap/db";
 import { createId } from "@scopesnap/domain";
 import {
   EstimateMathError,
@@ -12,6 +17,7 @@ import {
 import type { EstimateView } from "@scopesnap/validators";
 import { TRPCError } from "@trpc/server";
 import { companyMatchLists, matchCompanyItem } from "./price-book";
+import { errorName, logPipeline } from "./pipeline-log";
 import { badRequest, notFound, writeAudit, type Actor } from "./records";
 
 export const estimateDraftTaskId = "estimate.draft";
@@ -57,11 +63,15 @@ type LineRow = {
   customerAmount: Money | null;
   taxAmount: Money | null;
   requiresReview: boolean;
+  unapproved: boolean;
 };
 
 function assertEdit(actor: Actor) {
   if (!roleHasPermission(actor.role, "estimate:edit")) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "You do not have permission to do that." });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "You do not have permission to do that.",
+    });
   }
 }
 
@@ -69,9 +79,17 @@ function text(value: Money | null): string | null {
   return value === null ? null : value.toString();
 }
 
-function hashScope(rows: { id: string; title: string; quantity: string; unit: string }[]) {
+function hashScope(
+  rows: {
+    id: string;
+    title: string;
+    quantity: string;
+    unit: string;
+    reviewState: string;
+  }[],
+) {
   const body = rows
-    .map((row) => `${row.id}|${row.title}|${row.quantity}|${row.unit}`)
+    .map((row) => `${row.id}|${row.title}|${row.quantity}|${row.unit}|${row.reviewState}`)
     .sort()
     .join("\n");
   return createHash("sha256").update(body).digest("hex");
@@ -81,7 +99,14 @@ export function toEstimateView(
   input: {
     projectId: string;
     currencyCode: string;
-    versions: { id: string; number: number; status: "DRAFT" | "SAVED"; subtotal: Money; tax: Money; total: Money }[];
+    versions: {
+      id: string;
+      number: number;
+      status: "DRAFT" | "SAVED";
+      subtotal: Money;
+      tax: Money;
+      total: Money;
+    }[];
     version: {
       id: string;
       number: number;
@@ -104,14 +129,21 @@ export function toEstimateView(
       description: line.description,
       quantity: line.quantity.toString(),
       unit: line.unit,
-      unitPrice: text(line.unitPrice) === null ? null : formatMoney(line.unitPrice!.toString(), currency),
+      unitPrice:
+        text(line.unitPrice) === null
+          ? null
+          : formatMoney(line.unitPrice!.toString(), currency),
       customerAmount:
-        line.customerAmount === null ? null : formatMoney(line.customerAmount.toString(), currency),
-      taxAmount: line.taxAmount === null ? null : formatMoney(line.taxAmount.toString(), currency),
+        line.customerAmount === null
+          ? null
+          : formatMoney(line.customerAmount.toString(), currency),
+      taxAmount:
+        line.taxAmount === null ? null : formatMoney(line.taxAmount.toString(), currency),
       taxClass: line.taxClass,
       optional: line.optional,
       selected: line.selected,
       requiresReview: line.requiresReview,
+      unapproved: line.unapproved,
       priceBookItemId: line.priceBookItemId,
     };
     if (!viewFinancials) {
@@ -146,7 +178,10 @@ export function toEstimateView(
           subtotal: formatMoney(input.version.subtotal.toString(), currency),
           tax: formatMoney(input.version.tax.toString(), currency),
           total: formatMoney(input.version.total.toString(), currency),
-          sections: input.version.sections.map((section) => ({ id: section.id, name: section.name })),
+          sections: input.version.sections.map((section) => ({
+            id: section.id,
+            name: section.name,
+          })),
           lines: input.version.lines.map((line) => presentLine(line)),
           adjustments: input.version.adjustments.map((adjustment) => ({
             id: adjustment.id,
@@ -166,7 +201,9 @@ const versionInclude = {
 } satisfies Prisma.EstimateVersionInclude;
 
 async function projectOrNotFound(organizationId: string, projectId: string) {
-  const project = await getDb().project.findFirst({ where: { id: projectId, organizationId } });
+  const project = await getDb().project.findFirst({
+    where: { id: projectId, organizationId },
+  });
   if (!project) {
     notFound();
   }
@@ -182,7 +219,11 @@ async function loadEstimate(organizationId: string, projectId: string) {
   });
 }
 
-export async function getEstimate(actor: Actor, projectId: string, versionId?: string): Promise<EstimateView> {
+export async function getEstimate(
+  actor: Actor,
+  projectId: string,
+  versionId?: string,
+): Promise<EstimateView> {
   assertEdit(actor);
   await projectOrNotFound(actor.organizationId, projectId);
   const estimate = await loadEstimate(actor.organizationId, projectId);
@@ -204,7 +245,8 @@ export async function getEstimate(actor: Actor, projectId: string, versionId?: s
   const current =
     (versionId
       ? estimate.versions.find((version) => version.id === versionId)
-      : estimate.versions.find((version) => version.status === "DRAFT") ?? estimate.versions[0]) ?? null;
+      : (estimate.versions.find((version) => version.status === "DRAFT") ??
+        estimate.versions[0])) ?? null;
   if (versionId && !current) {
     notFound();
   }
@@ -233,19 +275,35 @@ async function currencyOf(tx: Prisma.TransactionClient, organizationId: string) 
   }
 }
 
-async function taxRate(tx: Prisma.TransactionClient, organizationId: string, taxClass: string) {
-  const rule = await tx.estimateTaxRule.findFirst({ where: { organizationId, taxClass } });
+async function taxRate(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  taxClass: string,
+) {
+  const rule = await tx.estimateTaxRule.findFirst({
+    where: { organizationId, taxClass },
+  });
   if (rule) {
     return rule.rate.toString();
   }
   return "0";
 }
 
-async function reprice(tx: Prisma.TransactionClient, organizationId: string, versionId: string) {
+async function reprice(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  versionId: string,
+) {
   const { currencyCode, scale } = await currencyOf(tx, organizationId);
-  const lines = await tx.estimateLineItem.findMany({ where: { organizationId, versionId } });
-  const adjustments = await tx.estimateAdjustment.findMany({ where: { organizationId, versionId } });
-  const priced = lines.filter((line) => line.unitCost !== null && line.pricingMethod !== null);
+  const lines = await tx.estimateLineItem.findMany({
+    where: { organizationId, versionId },
+  });
+  const adjustments = await tx.estimateAdjustment.findMany({
+    where: { organizationId, versionId },
+  });
+  const priced = lines.filter(
+    (line) => line.unitCost !== null && line.pricingMethod !== null,
+  );
   let result: ReturnType<typeof priceEstimate>;
   try {
     result = priceEstimate({
@@ -260,20 +318,26 @@ async function reprice(tx: Prisma.TransactionClient, organizationId: string, ver
           badRequest("That pricing method is not supported.");
         }
         return {
-        id: line.id,
-        quantity: line.quantity.toString(),
-        unitCost: line.unitCost!.toString(),
-        unitPrice: line.unitPrice?.toString() ?? null,
-        method,
-        markupRate: text(line.markupRate),
-        marginRate: text(line.marginRate),
-        discountKind: line.discountKind === "PERCENT" ? "percent" : line.discountKind === "FIXED" ? "fixed" : null,
-        discountValue: text(line.discountValue),
-        minimumCharge: text(line.minimumCharge),
-        taxRate: line.taxRate.toString(),
-        optional: line.optional,
-        selected: line.selected,
-      };
+          id: line.id,
+          quantity: line.quantity.toString(),
+          unitCost: line.unitCost!.toString(),
+          unitPrice: line.unitPrice?.toString() ?? null,
+          method,
+          markupRate: text(line.markupRate),
+          marginRate: text(line.marginRate),
+          discountKind:
+            line.discountKind === "PERCENT"
+              ? "percent"
+              : line.discountKind === "FIXED"
+                ? "fixed"
+                : null,
+          discountValue: text(line.discountValue),
+          minimumCharge: text(line.minimumCharge),
+          taxRate: line.taxRate.toString(),
+          optional: line.optional,
+          selected: line.selected,
+          unapproved: line.unapproved,
+        };
       }),
     });
   } catch (error) {
@@ -288,7 +352,12 @@ async function reprice(tx: Prisma.TransactionClient, organizationId: string, ver
     if (!computed) {
       await tx.estimateLineItem.update({
         where: { id: line.id },
-        data: { extendedCost: null, customerAmount: null, taxAmount: null, requiresReview: true },
+        data: {
+          extendedCost: null,
+          customerAmount: null,
+          taxAmount: null,
+          requiresReview: true,
+        },
       });
       continue;
     }
@@ -313,7 +382,11 @@ async function reprice(tx: Prisma.TransactionClient, organizationId: string, ver
   });
 }
 
-async function ensureDraft(tx: Prisma.TransactionClient, organizationId: string, projectId: string) {
+async function ensureDraft(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  projectId: string,
+) {
   const { currencyCode } = await currencyOf(tx, organizationId);
   let estimate = await tx.estimate.findFirst({ where: { organizationId, projectId } });
   if (!estimate) {
@@ -443,69 +516,111 @@ export async function buildEstimateDraft(input: {
 }) {
   const db = getDb();
   await projectOrNotFound(input.organizationId, input.projectId);
+  logPipeline("estimate.draft.start", {
+    organizationId: input.organizationId,
+    projectId: input.projectId,
+  });
   const approved = await db.scopeItem.findMany({
     where: {
       organizationId: input.organizationId,
-      reviewState: { in: ["APPROVED", "EDITED"] },
-      scope: { walkthrough: { projectId: input.projectId, organizationId: input.organizationId } },
+      reviewState: { in: ["SUGGESTED", "APPROVED", "EDITED"] },
+      scope: {
+        walkthrough: { projectId: input.projectId, organizationId: input.organizationId },
+      },
     },
     include: { section: true },
     orderBy: { createdAt: "asc" },
   });
+  const suggestedCount = approved.filter(
+    (item) => item.reviewState === "SUGGESTED",
+  ).length;
+  const approvedCount = approved.length - suggestedCount;
   const sourceHash = hashScope(
     approved.map((item) => ({
       id: item.id,
       title: item.title,
       quantity: item.quantity?.toString() ?? "",
       unit: item.unit ?? "",
+      reviewState: item.reviewState,
     })),
   );
   const lists = await companyMatchLists(input.organizationId);
-  await db.$transaction(async (tx) => {
-    const { draft } = await ensureDraft(tx, input.organizationId, input.projectId);
-    if (draft.sourceHash === sourceHash) {
-      return;
-    }
-    const existing = await tx.estimateLineItem.findMany({
-      where: { organizationId: input.organizationId, versionId: draft.id, scopeItemId: { not: null } },
-    });
-    const kept = new Map(existing.map((line) => [line.scopeItemId, line]));
-    await tx.estimateLineItem.deleteMany({
-      where: { organizationId: input.organizationId, versionId: draft.id, scopeItemId: { not: null } },
-    });
-    let sort = 0;
-    for (const item of approved) {
-      const prior = item.id ? kept.get(item.id) : undefined;
-      const embedding = input.embeddings?.find((row) => row.phrase.trim().toLowerCase() === item.title.trim().toLowerCase());
-      const match = matchCompanyItem({
-        query: item.title,
-        selectedItemId: prior?.priceBookItemId ?? null,
-        items: lists.items,
-        synonyms: lists.synonyms,
-        history: lists.history,
-        embeddingItemId: embedding?.itemId ?? null,
-      });
-      const unverified = match.kind === "suggestion";
-      const itemId = match.kind === "unpriced" ? null : match.itemId;
-      if (unverified && itemId) {
-        const already = await tx.pricingSuggestion.findFirst({
-          where: { organizationId: input.organizationId, phrase: item.title, itemId, status: "UNVERIFIED" },
+  let skipped = false;
+  try {
+    await db.$transaction(async (tx) => {
+      const { draft } = await ensureDraft(tx, input.organizationId, input.projectId);
+      if (draft.sourceHash === sourceHash) {
+        skipped = true;
+        logPipeline("estimate.draft.skip", {
+          organizationId: input.organizationId,
+          projectId: input.projectId,
+          reason: "same_source_hash",
+          suggestedCount,
+          approvedCount,
+          unapprovedCount: suggestedCount,
         });
-        if (!already) {
-          await tx.pricingSuggestion.create({
-            data: {
-              id: createId(),
+        return;
+      }
+      const existing = await tx.estimateLineItem.findMany({
+        where: {
+          organizationId: input.organizationId,
+          versionId: draft.id,
+          scopeItemId: { not: null },
+        },
+      });
+      const kept = new Map(existing.map((line) => [line.scopeItemId, line]));
+      await tx.estimateLineItem.deleteMany({
+        where: {
+          organizationId: input.organizationId,
+          versionId: draft.id,
+          scopeItemId: { not: null },
+        },
+      });
+      let sort = 0;
+      for (const item of approved) {
+        const prior = item.id ? kept.get(item.id) : undefined;
+        const embedding = input.embeddings?.find(
+          (row) => row.phrase.trim().toLowerCase() === item.title.trim().toLowerCase(),
+        );
+        const match = matchCompanyItem({
+          query: item.title,
+          selectedItemId: prior?.priceBookItemId ?? null,
+          items: lists.items,
+          synonyms: lists.synonyms,
+          history: lists.history,
+          embeddingItemId: embedding?.itemId ?? null,
+        });
+        const unverified = match.kind === "suggestion";
+        const itemId = match.kind === "unpriced" ? null : match.itemId;
+        if (unverified && itemId) {
+          const already = await tx.pricingSuggestion.findFirst({
+            where: {
               organizationId: input.organizationId,
-              itemId,
               phrase: item.title,
+              itemId,
               status: "UNVERIFIED",
             },
           });
+          if (!already) {
+            await tx.pricingSuggestion.create({
+              data: {
+                id: createId(),
+                organizationId: input.organizationId,
+                itemId,
+                phrase: item.title,
+                status: "UNVERIFIED",
+              },
+            });
+          }
         }
-      }
-      const section = await sectionFor(tx, input.organizationId, draft.id, item.section.name, item.section.sortOrder);
-      const priorSnapshot: Snapshot | null =
-        prior?.priceBookItemVersionId
+        const section = await sectionFor(
+          tx,
+          input.organizationId,
+          draft.id,
+          item.section.name,
+          item.section.sortOrder,
+        );
+        const priorSnapshot: Snapshot | null = prior?.priceBookItemVersionId
           ? {
               priceBookItemId: prior.priceBookItemId,
               priceBookItemVersionId: prior.priceBookItemVersionId,
@@ -524,31 +639,65 @@ export async function buildEstimateDraft(input: {
               requiresReview: prior.requiresReview,
             }
           : null;
-      const snapshot = priorSnapshot ?? (await snapshotForItem(tx, input.organizationId, itemId, unverified || match.kind === "unpriced"));
-      const quantity = item.quantity?.toString() ?? "0";
-      await tx.estimateLineItem.create({
-        data: {
-          id: createId(),
-          organizationId: input.organizationId,
-          versionId: draft.id,
-          sectionId: section.id,
-          scopeItemId: item.id,
-          description: item.title,
-          quantity,
-          ...snapshot,
-          unit: item.unit ?? snapshot.unit,
-          requiresReview: snapshot.requiresReview || item.quantity === null || item.quantityOrigin === "MISSING",
-          sortOrder: sort,
-        },
+        const snapshot =
+          priorSnapshot ??
+          (await snapshotForItem(
+            tx,
+            input.organizationId,
+            itemId,
+            unverified || match.kind === "unpriced",
+          ));
+        const quantity = item.quantity?.toString() ?? "0";
+        await tx.estimateLineItem.create({
+          data: {
+            id: createId(),
+            organizationId: input.organizationId,
+            versionId: draft.id,
+            sectionId: section.id,
+            scopeItemId: item.id,
+            description: item.title,
+            quantity,
+            ...snapshot,
+            unit: item.unit ?? snapshot.unit,
+            requiresReview:
+              snapshot.requiresReview ||
+              item.quantity === null ||
+              item.quantityOrigin === "MISSING" ||
+              item.reviewState === "SUGGESTED",
+            unapproved: item.reviewState === "SUGGESTED",
+            sortOrder: sort,
+          },
+        });
+        sort += 1;
+      }
+      await reprice(tx, input.organizationId, draft.id);
+      await tx.estimateVersion.update({
+        where: { id: draft.id },
+        data: { sourceHash },
       });
-      sort += 1;
-    }
-    await reprice(tx, input.organizationId, draft.id);
-    await tx.estimateVersion.update({
-      where: { id: draft.id },
-      data: { sourceHash },
     });
-  });
+  } catch (error) {
+    logPipeline(
+      "estimate.draft.fail",
+      {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        errorName: errorName(error),
+      },
+      "warn",
+    );
+    throw error;
+  }
+  if (!skipped) {
+    logPipeline("estimate.draft.succeed", {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      suggestedCount,
+      approvedCount,
+      unapprovedCount: suggestedCount,
+      lineCount: approved.length,
+    });
+  }
   if (input.actorUserId) {
     await writeAudit({
       organizationId: input.organizationId,
@@ -684,10 +833,18 @@ export async function refreshEstimatePrices(actor: Actor, versionId: string) {
   }
   await getDb().$transaction(async (tx) => {
     let draft = await tx.estimateVersion.findFirst({
-      where: { organizationId: actor.organizationId, estimateId: version.estimateId, status: "DRAFT" },
+      where: {
+        organizationId: actor.organizationId,
+        estimateId: version.estimateId,
+        status: "DRAFT",
+      },
     });
     if (!draft) {
-      const { draft: created } = await ensureDraft(tx, actor.organizationId, version.estimate.projectId);
+      const { draft: created } = await ensureDraft(
+        tx,
+        actor.organizationId,
+        version.estimate.projectId,
+      );
       draft = created;
       if (version.status === "SAVED") {
         const savedLines = await tx.estimateLineItem.findMany({
@@ -741,7 +898,12 @@ export async function refreshEstimatePrices(actor: Actor, versionId: string) {
       if (!line.priceBookItemId) {
         continue;
       }
-      const fresh = await snapshotForItem(tx, actor.organizationId, line.priceBookItemId, false);
+      const fresh = await snapshotForItem(
+        tx,
+        actor.organizationId,
+        line.priceBookItemId,
+        false,
+      );
       await tx.estimateLineItem.update({
         where: { id: line.id },
         data: {
@@ -793,7 +955,12 @@ export async function updateEstimateLine(
         unit: input.unit,
         selected: input.selected,
         optional: input.optional,
-        discountKind: input.discountKind === "percent" ? "PERCENT" : input.discountKind === "fixed" ? "FIXED" : null,
+        discountKind:
+          input.discountKind === "percent"
+            ? "PERCENT"
+            : input.discountKind === "fixed"
+              ? "FIXED"
+              : null,
         discountValue: input.discountValue,
         requiresReview: snapshot ? snapshot.requiresReview : line.requiresReview,
       },
@@ -816,13 +983,22 @@ export async function addEstimateLine(
   assertEdit(actor);
   await draftOrReject(actor.organizationId, input.versionId);
   const section = await getDb().estimateSection.findFirst({
-    where: { id: input.sectionId, organizationId: actor.organizationId, versionId: input.versionId },
+    where: {
+      id: input.sectionId,
+      organizationId: actor.organizationId,
+      versionId: input.versionId,
+    },
   });
   if (!section) {
     notFound();
   }
   await getDb().$transaction(async (tx) => {
-    const snapshot = await snapshotForItem(tx, actor.organizationId, input.priceBookItemId, false);
+    const snapshot = await snapshotForItem(
+      tx,
+      actor.organizationId,
+      input.priceBookItemId,
+      false,
+    );
     await tx.estimateLineItem.create({
       data: {
         id: createId(),

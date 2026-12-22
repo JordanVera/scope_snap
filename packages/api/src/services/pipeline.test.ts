@@ -12,6 +12,17 @@ describe("derivePipeline", () => {
     );
   });
 
+  it("lets a photo-only visit start without waiting on audio", () => {
+    expect(
+      derivePipeline({
+        mediaPending: false,
+        stages: {},
+        run: null,
+        roomsState: "none",
+      }).phase,
+    ).toBe("not_started");
+  });
+
   it("shows finding rooms until transcription and rooms are done", () => {
     const early = derivePipeline({
       mediaPending: false,

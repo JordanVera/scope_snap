@@ -22,6 +22,10 @@ export function canCapture(role: string | null): boolean {
   return roleHasPermission(role, "walkthrough:capture");
 }
 
+export function canEditEstimate(role: string | null): boolean {
+  return Boolean(role && isKnownRole(role) && roleHasPermission(role, "estimate:edit"));
+}
+
 /** One-tap capture starts a draft project, which the server only allows for roles that can create projects. */
 export function canCreateProject(role: string | null): boolean {
   if (!role || !isKnownRole(role)) {

@@ -53,6 +53,15 @@ export function visitFramesFailed(assets: readonly MediaJobSnapshot[]): boolean 
   return originals(assets).some((asset) => asset.kind === "VIDEO" && jobFailed(asset, "FRAMES"));
 }
 
+/** Room detection needs sampled video frames and processed photos. */
+export function visitVisualReady(assets: readonly MediaJobSnapshot[]): boolean {
+  return visitFramesReady(assets) && visitPhotosReady(assets);
+}
+
+export function visitVisualFailed(assets: readonly MediaJobSnapshot[]): boolean {
+  return visitFramesFailed(assets) || visitPhotosFailed(assets);
+}
+
 /** Observation needs photo probe and thumbnail jobs. A visit with no photos is ready. */
 export function visitPhotosReady(assets: readonly MediaJobSnapshot[]): boolean {
   return originals(assets)

@@ -1,5 +1,5 @@
 /** Versioned SQL for the on-device capture database. No ORM. */
-export const schemaVersion = 4;
+export const schemaVersion = 5;
 
 export const schemaV1 = `
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -92,5 +92,15 @@ CREATE TABLE IF NOT EXISTS outbox (
 CREATE TABLE IF NOT EXISTS consent (
   id TEXT PRIMARY KEY,
   accepted_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS evidence_removals (
+  walkthrough_id TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  organization_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('photo', 'video')),
+  acknowledged INTEGER NOT NULL DEFAULT 0,
+  relative_path TEXT,
+  PRIMARY KEY (walkthrough_id, entity_id)
 );
 `;

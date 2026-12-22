@@ -121,9 +121,9 @@ type Draft = DetectedRoom & { key: string };
 /**
  * Turns model output into room proposals the app can show.
  *
- * - A room with no transcript, frame, or manual marker behind it is dropped. A room is never invented.
+ * - A room with no transcript, frame, photo, or manual marker behind it is dropped. A room is never invented.
  * - A claim that a room was announced aloud is kept only when a real transcript segment is cited.
- * - A room that was seen but not announced always needs review.
+ * - A room grounded by a frame or photo can stand without speech.
  * - The same room named twice becomes one room with more than one time range.
  * - Time ranges stay inside the walkthrough and do not overlap between rooms.
  */
@@ -174,13 +174,14 @@ export function normalizeRooms(packet: EvidencePacket, output: RoomOutput): Dete
 
     const announcedByVoice = room.announcedByVoice && hasVoice;
     const unnamed = key.length === 0;
+    const voiceDowngraded = room.announcedByVoice && !hasVoice;
     drafts.push({
       key,
       name: room.name.replace(/\s+/g, " ").trim().slice(0, maxNameLength),
       modelName: room.name.replace(/\s+/g, " ").trim().slice(0, maxNameLength),
       confidence: Math.round(Math.min(1, Math.max(0, room.confidence)) * 100),
       announcedByVoice,
-      needsReview: room.needsReview || unnamed || derivedRanges || (!announcedByVoice && !marked),
+      needsReview: room.needsReview || unnamed || derivedRanges || voiceDowngraded,
       ranges,
       citedSegmentIds: grounded.transcriptSegmentIds,
       citedEvidenceIds: grounded.evidenceIds,
@@ -259,7 +260,8 @@ export function normalizeRooms(packet: EvidencePacket, output: RoomOutput): Dete
 
 /**
  * Sample rooms for the labeled mock provider. Manual room markers become rooms. Otherwise one
- * room covers the whole visit and needs review. This is not a finished room list.
+ * room covers the whole visit and needs review. Photos and frames can ground that sample room
+ * when there is no transcript. This is not a finished room list.
  */
 export function mockRooms(packet: EvidencePacket): RoomOutput {
   const duration = walkthroughDurationMs(packet);
@@ -278,19 +280,26 @@ export function mockRooms(packet: EvidencePacket): RoomOutput {
     };
   }
   const first = packet.segments[0];
+  const visualIds = packet.frames.map((frame) => frame.id);
+  if (!first && visualIds.length === 0) {
+    return { rooms: [] };
+  }
   return {
-    rooms: first
-      ? [
-          {
-            name: "Room 1",
-            confidence: 0.3,
-            announcedByVoice: false,
-            needsReview: true,
-            segments: [{ startMs: 0, endMs: end }],
-            cites: { transcriptSegmentIds: [first.id], evidenceIds: [], measurementIds: [], noteIds: [] },
-          },
-        ]
-      : [],
+    rooms: [
+      {
+        name: "Room 1",
+        confidence: 0.3,
+        announcedByVoice: false,
+        needsReview: true,
+        segments: [{ startMs: 0, endMs: end }],
+        cites: {
+          transcriptSegmentIds: first ? [first.id] : [],
+          evidenceIds: first ? [] : visualIds.slice(0, 4),
+          measurementIds: [],
+          noteIds: [],
+        },
+      },
+    ],
   };
 }
 

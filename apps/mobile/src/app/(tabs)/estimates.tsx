@@ -13,6 +13,7 @@ import {
 } from "@scopesnap/ui-native";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
+import { Platform } from "react-native";
 import { useLocalWorkspace } from "@/capture/use-local-workspace";
 import { useCompanySession } from "@/lib/use-company-client";
 import { useFieldConnection } from "@/lib/use-field-connection";
@@ -47,6 +48,11 @@ export default function EstimatesScreen() {
       const repo = await import("@/capture/repository");
       if (!orgId || !isCurrentCompany() || !repo.readActiveOrganizationId(orgId)) {
         starting.current = false;
+        return;
+      }
+      if (Platform.OS === "ios") {
+        const id = repo.startWalkthrough(projectId, true);
+        router.push(`/review/${id}`);
         return;
       }
       if (accepted) repo.acceptConsent();
@@ -105,7 +111,7 @@ export default function EstimatesScreen() {
         <Card>
           <SectionHeader
             title="Choose a saved project"
-            detail="Open Evidence without starting the camera."
+            detail={Platform.OS === "ios" ? "Start or resume an evidence draft." : "Open Evidence without starting the camera."}
           />
           {projects.map((project) => (
             <ListRow

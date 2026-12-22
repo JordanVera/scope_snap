@@ -4,6 +4,7 @@ import { getDatabase } from "./database";
 import {
   canCapture,
   canCreateProject,
+  canEditEstimate,
   draftProjectName,
   isDocumentRelativePath,
   isMeasurementUnit,
@@ -100,6 +101,11 @@ export type WalkthroughView = {
   interrupted: boolean;
   activeAreaName: string | null;
   canRecord: boolean;
+  evidenceDraft: boolean;
+  evidenceRevision: number;
+  processedEvidenceRevision: number;
+  revisionSubmitRequested: boolean;
+  canEditEstimate: boolean;
 };
 
 export type TimelineRow = {
@@ -457,7 +463,7 @@ export function recoverInterruptedWalkthroughs(): string[] {
   recoveredThisProcess = true;
   const db = getDatabase();
   const rows = db.getAllSync<{ id: string }>(
-    "SELECT id FROM walkthroughs WHERE status = 'recording'",
+    "SELECT id FROM walkthroughs WHERE status = 'recording' AND evidence_draft IS NULL",
   );
     const recoveredIds: string[] = [];
   for (const row of rows) {
@@ -494,14 +500,16 @@ function insertWalkthrough(
   session: SessionRow,
   project: ProjectRow,
   dependencyIds: string[],
+  evidenceDraft: "new_project" | "estimate" | null = null,
 ): string {
   const id = createId();
   const startedAt = now();
   db.runSync(
     `INSERT INTO walkthroughs (
       id, organization_id, project_id, project_name, customer_name, property_name,
-      status, started_at, ended_at, left_at, interrupted, active_area_id, active_area_name
-    ) VALUES (?, ?, ?, ?, ?, ?, 'recording', ?, NULL, NULL, 0, NULL, NULL)`,
+      status, started_at, ended_at, left_at, interrupted, active_area_id, active_area_name,
+      evidence_draft
+    ) VALUES (?, ?, ?, ?, ?, ?, 'recording', ?, NULL, NULL, 0, NULL, NULL, ?)`,
     [
       id,
       session.organization_id,
@@ -510,6 +518,7 @@ function insertWalkthrough(
       project.customer_name,
       project.property_name,
       startedAt,
+      evidenceDraft,
     ],
   );
   enqueue(db, {
@@ -741,13 +750,13 @@ export function rememberServerPhoto(input: {
   });
 }
 
-export function startWalkthrough(projectId: string): string {
+export function startWalkthrough(projectId: string, evidenceDraft = false): string {
   const db = getDatabase();
   const session = readSession(db);
   if (!session || !canCapture(session.role)) {
     throw new Error("Your role cannot record.");
   }
-  if (!hasConsent()) {
+  if (!evidenceDraft && !hasConsent()) {
     throw new Error("Accept the recording notice first.");
   }
   const project = db.getFirstSync<ProjectRow>(
@@ -760,7 +769,15 @@ export function startWalkthrough(projectId: string): string {
   }
   let id = "";
   db.withTransactionSync(() => {
-    id = insertWalkthrough(db, session, project, []);
+    const existing = evidenceDraft
+      ? db.getFirstSync<{ id: string }>(
+          `SELECT id FROM walkthroughs
+           WHERE organization_id = ? AND project_id = ? AND evidence_draft IS NOT NULL
+           ORDER BY started_at DESC LIMIT 1`,
+          [session.organization_id, projectId],
+        )
+      : null;
+    id = existing?.id ?? insertWalkthrough(db, session, project, [], evidenceDraft ? "estimate" : null);
   });
   return id;
 }
@@ -770,7 +787,7 @@ export function startWalkthrough(projectId: string): string {
  * project reaches the server first in the outbox, so a visit recorded offline still lands under
  * a real project. Customer and address are filled in later.
  */
-export function startQuickWalkthrough(label: string | null): string {
+export function startQuickWalkthrough(label: string | null, evidenceDraft = false): string {
   const db = getDatabase();
   const session = readSession(db);
   if (!session || !canCapture(session.role)) {
@@ -779,7 +796,7 @@ export function startQuickWalkthrough(label: string | null): string {
   if (!canCreateProject(session.role)) {
     throw new Error("Your role records on an existing project. Choose one below.");
   }
-  if (!hasConsent()) {
+  if (!evidenceDraft && !hasConsent()) {
     throw new Error("Accept the recording notice first.");
   }
   const projectId = createId();
@@ -794,6 +811,17 @@ export function startQuickWalkthrough(label: string | null): string {
   };
   let id = "";
   db.withTransactionSync(() => {
+    if (evidenceDraft) {
+      const existing = db.getFirstSync<{ id: string }>(
+        `SELECT id FROM walkthroughs WHERE organization_id = ? AND evidence_draft = 'new_project'
+         ORDER BY started_at DESC LIMIT 1`,
+        [session.organization_id],
+      );
+      if (existing) {
+        id = existing.id;
+        return;
+      }
+    }
     db.runSync(
       `INSERT INTO project_cache (
         project_id, organization_id, name, customer_name, property_name, role, cached_at
@@ -815,7 +843,7 @@ export function startQuickWalkthrough(label: string | null): string {
       payload: { customerId: createId(), propertyId: createId(), name },
       dependencyIds: [],
     });
-    id = insertWalkthrough(db, session, project, [projectId]);
+    id = insertWalkthrough(db, session, project, [projectId], evidenceDraft ? "new_project" : null);
   });
   return id;
 }
@@ -830,9 +858,16 @@ export function canStartQuick(clerkOrganizationId: string): boolean {
 
 export function getWalkthrough(walkthroughId: string): WalkthroughView | null {
   const db = getDatabase();
-  const row = db.getFirstSync<WalkthroughRow & { uploads_marked: number }>(
+  const row = db.getFirstSync<WalkthroughRow & {
+    uploads_marked: number;
+    evidence_draft: string | null;
+    evidence_revision: number;
+    processed_evidence_revision: number;
+    revision_submit_requested: number;
+  }>(
     `SELECT id, organization_id, project_id, project_name, customer_name, property_name,
-            status, interrupted, active_area_id, active_area_name, uploads_marked
+            status, interrupted, active_area_id, active_area_name, uploads_marked,
+            evidence_draft, evidence_revision, processed_evidence_revision, revision_submit_requested
      FROM walkthroughs WHERE id = ?`,
     [walkthroughId],
   );
@@ -852,6 +887,11 @@ export function getWalkthrough(walkthroughId: string): WalkthroughView | null {
     interrupted: row.interrupted === 1,
     activeAreaName: row.active_area_name,
     canRecord: sameCompany && canCapture(session?.role ?? null),
+    evidenceDraft: row.evidence_draft !== null,
+    evidenceRevision: row.evidence_revision,
+    processedEvidenceRevision: row.processed_evidence_revision,
+    revisionSubmitRequested: row.revision_submit_requested === 1,
+    canEditEstimate: sameCompany && canEditEstimate(session?.role ?? null),
   };
 }
 
@@ -932,7 +972,7 @@ export function finishWalkthrough(walkthroughId: string): void {
   const endedAt = now();
   db.withTransactionSync(() => {
     db.runSync(
-      "UPDATE walkthroughs SET status = 'review', ended_at = ? WHERE id = ?",
+      "UPDATE walkthroughs SET status = 'review', ended_at = ?, evidence_draft = NULL WHERE id = ?",
       [endedAt, walkthroughId],
     );
     enqueue(db, {

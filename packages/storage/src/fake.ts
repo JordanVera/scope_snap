@@ -67,6 +67,16 @@ export function createFakeStorage(): StorageClient {
         uploads.delete(input.uploadId);
       }
     },
+    async purgeObject(input) {
+      if (input.multipart) {
+        for (const [uploadId, upload] of uploads) {
+          if (upload.key === input.key) {
+            uploads.delete(uploadId);
+          }
+        }
+      }
+      objects.delete(input.key);
+    },
     async presignDownload(input) {
       if (!objects.has(input.key)) {
         throw new Error("The object is not in storage.");

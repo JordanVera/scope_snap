@@ -86,6 +86,7 @@ export {
   scopePrepareSchema,
   scopeReviewInputSchema,
   scopeReviewSchema,
+  submitEvidenceRevisionSchema,
   transcriptCorrectionSchema,
 } from "./scope";
 export type {

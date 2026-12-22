@@ -7,7 +7,9 @@ import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
   CreateMultipartUploadCommand,
+  DeleteObjectCommand,
   GetObjectCommand,
+  paginateListMultipartUploads,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -41,6 +43,7 @@ export function createR2Client(config: StorageConfig): StorageClient {
   const client = new S3Client({
     region: "auto",
     endpoint: config.endpoint,
+    requestHandler: { connectionTimeout: 5_000, requestTimeout: 15_000, throwOnRequestTimeout: true },
     credentials: {
       accessKeyId: config.accessKeyId,
       secretAccessKey: config.secretAccessKey,
@@ -94,13 +97,26 @@ export function createR2Client(config: StorageConfig): StorageClient {
       return { etag: completed.ETag ?? "" };
     },
     async abortMultipartUpload(input) {
-      await client.send(
-        new AbortMultipartUploadCommand({
-          Bucket: config.bucket,
-          Key: input.key,
-          UploadId: input.uploadId,
-        }),
-      );
+      await abortMultipartUpload(input);
+    },
+    async purgeObject(input) {
+      if (input.multipart) {
+        // A create response can be lost before the upload ID reaches the database.
+        // List by prefix, but never abort uploads belonging to another object.
+        for await (const page of paginateListMultipartUploads(
+          { client },
+          { Bucket: config.bucket, Prefix: input.key },
+        )) {
+          await Promise.all(
+            (page.Uploads ?? []).flatMap((upload) =>
+              upload.Key === input.key && upload.UploadId
+                ? [abortMultipartUpload({ key: input.key, uploadId: upload.UploadId })]
+                : [],
+            ),
+          );
+        }
+      }
+      await client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: input.key }));
     },
     async presignDownload(input) {
       const url = await getSignedUrl(
@@ -158,4 +174,20 @@ export function createR2Client(config: StorageConfig): StorageClient {
       return { byteSize: info.size, sha256: hash.digest("hex") };
     },
   };
+
+  async function abortMultipartUpload(input: { key: string; uploadId: string }) {
+    try {
+      await client.send(
+        new AbortMultipartUploadCommand({
+          Bucket: config.bucket,
+          Key: input.key,
+          UploadId: input.uploadId,
+        }),
+      );
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== "NoSuchUpload") {
+        throw error;
+      }
+    }
+  }
 }

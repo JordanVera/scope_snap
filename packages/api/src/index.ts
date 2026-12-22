@@ -14,6 +14,9 @@ export {
   visitMediaFailed,
   visitPhotosFailed,
   visitPhotosReady,
+  visitVisualFailed,
+  visitVisualReady,
 } from "./services/media-ready";
 export { buildEstimateDraft, estimateDraftTaskId } from "./services/estimate";
+export { errorName, logPipeline } from "./services/pipeline-log";
 export type { PriceBookItemView, PriceBookView } from "./services/price-book";

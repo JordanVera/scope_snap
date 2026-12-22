@@ -4,7 +4,9 @@ import { groupEstimateByRoom, sumDecimalStrings } from "./room-estimate";
 describe("exact decimal sums", () => {
   it("adds without float drift", () => {
     expect(sumDecimalStrings(["0.10", "0.20"])).toBe("0.30");
-    expect(sumDecimalStrings(["9007199254740993.10", "0.01"])).toBe("9007199254740993.11");
+    expect(sumDecimalStrings(["9007199254740993.10", "0.01"])).toBe(
+      "9007199254740993.11",
+    );
   });
 
   it("aligns different scales and handles signs and whole numbers", () => {
@@ -21,7 +23,12 @@ describe("exact decimal sums", () => {
 });
 
 describe("rooms in a draft", () => {
-  const line = (id: string, sectionId: string, customerAmount: string | null, requiresReview = false) => ({
+  const line = (
+    id: string,
+    sectionId: string,
+    customerAmount: string | null,
+    requiresReview = false,
+  ) => ({
     id,
     sectionId,
     customerAmount,
@@ -37,22 +44,43 @@ describe("rooms in a draft", () => {
       [line("1", "b", "100.00"), line("2", "k", "250.50"), line("3", "k", "49.50", true)],
     );
     expect(groups.map((group) => group.name)).toEqual(["Kitchen", "Bath"]);
-    expect(groups[0]).toMatchObject({ subtotal: "300.00", unpricedCount: 0, reviewCount: 1 });
+    expect(groups[0]).toMatchObject({
+      subtotal: "300.00",
+      unpricedCount: 0,
+      reviewCount: 1,
+    });
     expect(groups[1]).toMatchObject({ subtotal: "100.00" });
   });
 
   it("counts lines without a price and leaves the subtotal null when none is priced", () => {
-    const groups = groupEstimateByRoom([{ id: "k", name: "Kitchen" }], [line("1", "k", null)]);
+    const groups = groupEstimateByRoom(
+      [{ id: "k", name: "Kitchen" }],
+      [line("1", "k", null)],
+    );
     expect(groups[0]).toMatchObject({ subtotal: null, unpricedCount: 1 });
   });
 
   it("keeps a line whose section is unknown instead of dropping it", () => {
-    const groups = groupEstimateByRoom([{ id: "k", name: "Kitchen" }], [line("1", "gone", "5.00")]);
+    const groups = groupEstimateByRoom(
+      [{ id: "k", name: "Kitchen" }],
+      [line("1", "gone", "5.00")],
+    );
     expect(groups.map((group) => group.name)).toEqual(["Other"]);
     expect(groups[0]?.lines).toHaveLength(1);
   });
 
   it("hides a room with no lines", () => {
     expect(groupEstimateByRoom([{ id: "k", name: "Kitchen" }], [])).toEqual([]);
+  });
+
+  it("keeps unapproved preview amounts out of the room subtotal", () => {
+    const groups = groupEstimateByRoom(
+      [{ id: "k", name: "Kitchen" }],
+      [
+        { ...line("1", "k", "100.00"), unapproved: false },
+        { ...line("2", "k", "80.00"), unapproved: true },
+      ],
+    );
+    expect(groups[0]).toMatchObject({ subtotal: "100.00", unpricedCount: 0 });
   });
 });

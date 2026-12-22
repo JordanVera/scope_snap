@@ -7,6 +7,7 @@ import { roomsReviewSchema, type RoomsConfirm, type RoomsReview } from "@scopesn
 import { TRPCError } from "@trpc/server";
 import type { Actor } from "./records";
 import { badRequest, notFound, writeAudit } from "./records";
+import { logPipeline } from "./pipeline-log";
 import { duplicateRoomNames, roomsOverlap } from "./room-rules";
 import { queueScopeRun, type ScopeQueueState } from "./scope";
 
@@ -190,6 +191,13 @@ export async function acceptProposedRooms(input: {
   });
   const proposed = proposals.filter((row) => row.status === "PROPOSED");
   if (proposed.length === 0) {
+    logPipeline("rooms.accept", {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      status: "skipped",
+      reason: "no_proposed_rooms",
+      confirmedCount: proposals.filter((row) => row.status === "CONFIRMED").length,
+    });
     return false;
   }
   const generation = proposals.reduce((highest, row) => Math.max(highest, row.generation), 1);
@@ -210,6 +218,15 @@ export async function acceptProposedRooms(input: {
     action: "rooms.accept",
     resourceType: "Walkthrough",
     resourceId: input.walkthroughId,
+  });
+  logPipeline("rooms.accept", {
+    organizationId: input.organizationId,
+    walkthroughId: input.walkthroughId,
+    generation,
+    status: "accepted",
+    acceptedCount: proposed.length,
+    roomNames: proposed.map((row) => row.name),
+    needsReviewCount: proposed.filter((row) => row.needsReview).length,
   });
   return true;
 }

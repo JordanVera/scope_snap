@@ -36,7 +36,6 @@ import {
   storageNotConfiguredMessage,
 } from "./sync-engine";
 import { PipelineLoaderModal, PipelineStatus } from "./pipeline-status";
-import { RoomConfirmation } from "./room-confirmation";
 import { ScopeApprovalList } from "./scope-approval";
 import { useEvidence } from "./use-evidence";
 import { usePipelineProgress } from "./use-pipeline-progress";
@@ -171,12 +170,6 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
     lastPhase.current = next;
   }, []);
 
-  const roomsRevised = useCallback(() => {
-    lastPhase.current = "drafting_scope";
-    setPhase("drafting_scope");
-    setPollKey((value) => value + 1);
-  }, []);
-
   const refreshLocal = useCallback(() => {
     setLocal(readLocalReview(orgId, walkthroughId));
   }, [orgId, walkthroughId]);
@@ -303,6 +296,7 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
   const canGenerate =
     walkthrough.canRecord && !submitted && hasEvidence && waitingToStart;
   const showProgress = evidence.saving || !recording;
+  const showScopeFirst = phase === "ready_for_review" || phase === "failed";
   const showFooter =
     Boolean(actionError) ||
     evidence.saving ||
@@ -423,6 +417,38 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
             ) : null}
           </View>
         ) : null}
+        {showScopeFirst && !evidence.saving ? (
+          <View className="gap-3">
+            <SectionHeader
+              title={phase === "ready_for_review" ? "Ready for review" : "Scope"}
+              detail="Suggestions need approval before they enter the confirmed estimate total."
+            />
+            {connection === "checking" ? (
+              <LoadingState label="Checking connection for scope review" />
+            ) : connection === "offline" ? (
+              <Banner
+                title="Offline"
+                tone="offline"
+                detail="Evidence stays on this phone. Reconnect to load scope suggestions and check pricing."
+              />
+            ) : !remaining ? (
+              <ScopeApprovalList
+                key={generation}
+                client={client}
+                walkthroughId={walkthroughId}
+                projectId={walkthrough.projectId}
+                syncStatus={syncStatus}
+                isCurrentCompany={isCurrentCompany}
+                onRefresh={reload}
+              />
+            ) : (
+              <Banner
+                title="Scope will appear here when the run finishes"
+                detail="Saved evidence stays on this page while the server works."
+              />
+            )}
+          </View>
+        ) : null}
         <SectionHeader
           title={rows.length ? `Evidence (${rows.length})` : "Evidence"}
           detail="Add or review photos and videos, then generate scope."
@@ -482,11 +508,11 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
             />
           ))
         )}
-        {!evidence.saving ? (
+        {!showScopeFirst && !evidence.saving ? (
           <View className="gap-3">
             <SectionHeader
-              title={phase === "ready_for_review" ? "Ready for review" : "Scope"}
-              detail="Suggestions need approval before they enter the draft estimate."
+              title="Scope"
+              detail="Suggestions need approval before they enter the confirmed estimate total."
             />
             {connection === "checking" ? (
               <LoadingState label="Checking connection for scope review" />
@@ -498,27 +524,6 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
               />
             ) : recording ? (
               <Banner title="Generate scope or end the walkthrough to start scope review." />
-            ) : !remaining &&
-              (phase === "ready_for_review" || phase === "failed") ? (
-              <>
-                {phase === "ready_for_review" && connection === "available" ? (
-                  <RoomConfirmation
-                    client={client}
-                    walkthroughId={walkthroughId}
-                    isCurrentCompany={isCurrentCompany}
-                    onConfirmed={roomsRevised}
-                  />
-                ) : null}
-                <ScopeApprovalList
-                  key={generation}
-                  client={client}
-                  walkthroughId={walkthroughId}
-                  projectId={walkthrough.projectId}
-                  syncStatus={syncStatus}
-                  isCurrentCompany={isCurrentCompany}
-                  onRefresh={reload}
-                />
-              </>
             ) : (
               <Banner
                 title={

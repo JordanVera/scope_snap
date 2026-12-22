@@ -4,6 +4,7 @@ import {
   visitFramesReady,
   visitMediaFailed,
   visitPhotosReady,
+  visitVisualReady,
   type MediaJobSnapshot,
 } from "./media-ready";
 
@@ -67,6 +68,7 @@ describe("visit media readiness", () => {
     ];
     expect(visitFramesReady(assets)).toBe(false);
     expect(visitPhotosReady(assets)).toBe(false);
+    expect(visitVisualReady(assets)).toBe(false);
     expect(visitMediaFailed(assets)).toBe(false);
     expect(
       visitMediaFailed([
@@ -81,6 +83,25 @@ describe("visit media readiness", () => {
         asset("VIDEO", [
           { stage: "AUDIO", status: "SUCCEEDED" },
           { stage: "FRAMES", status: "SUCCEEDED" },
+        ]),
+      ]),
+    ).toBe(true);
+  });
+
+  it("does not treat a photo-only visit as visually ready until photos finish", () => {
+    expect(
+      visitVisualReady([
+        asset("PHOTO", [
+          { stage: "PROBE", status: "SUCCEEDED" },
+          { stage: "THUMBNAIL", status: "PENDING" },
+        ]),
+      ]),
+    ).toBe(false);
+    expect(
+      visitVisualReady([
+        asset("PHOTO", [
+          { stage: "PROBE", status: "SUCCEEDED" },
+          { stage: "THUMBNAIL", status: "SUCCEEDED" },
         ]),
       ]),
     ).toBe(true);

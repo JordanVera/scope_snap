@@ -51,7 +51,7 @@ export function EstimateEditor({
     <div className="mt-8 grid gap-10">
       <div className="flex flex-wrap gap-3">
         <button className={button} disabled={pending} type="button" onClick={() => void run(() => webApi.estimates.build.mutate({ projectId }))}>
-          Build from approved scope
+          Rebuild draft estimate
         </button>
         {version ? (
           <button className={button} disabled={pending} type="button" onClick={() => void run(() => webApi.estimates.refresh.mutate({ id: version.id }))}>
@@ -71,7 +71,7 @@ export function EstimateEditor({
           </Link>
         ))}
       </div>
-      {!version ? <p className="text-muted text-sm">No estimate yet. Approve scope, then build a draft.</p> : null}
+      {!version ? <p className="text-muted text-sm">No estimate yet. A draft appears after scope is generated. Suggested lines stay unapproved until you approve them.</p> : null}
       {version ? (
         <div className="grid gap-6">
           <p className="text-sm">
@@ -259,6 +259,7 @@ function LineEditor({
       </label>
       <p className="numeric text-sm">
         {line.customerAmount === null ? "Needs a price" : `${line.customerAmount} · tax ${line.taxAmount ?? "0"}`}
+        {line.unapproved ? " · unapproved" : ""}
         {line.requiresReview ? " · requires review" : ""}
       </p>
       {showCost ? (

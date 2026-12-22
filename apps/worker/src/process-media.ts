@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import "./load-env";
-import { autoPrepareScope } from "@scopesnap/api";
+import { autoPrepareScope, errorName, logPipeline } from "@scopesnap/api";
 import { createId } from "@scopesnap/domain";
 import { getDb } from "@scopesnap/db";
 import {
@@ -13,6 +13,7 @@ import {
   stagesForUploadKind,
   type UploadKindName,
 } from "@scopesnap/storage";
+import { planFrameOffsets, visitFrameCap } from "./frame-sample";
 
 const stageEnum = {
   probe: "PROBE",
@@ -42,6 +43,122 @@ function runCommand(command: string, args: readonly string[]): Promise<void> {
       }
     });
   });
+}
+
+function probeDurationMs(filePath: string): Promise<number> {
+  const probe = process.env.FFPROBE_PATH || "ffprobe";
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      probe,
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        filePath,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let stdout = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", () => {
+      // Probe errors can include file paths and must not be logged.
+    });
+    child.on("error", () => {
+      reject(new Error("ffprobe could not be started."));
+    });
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(`ffprobe exited ${code ?? "unknown"}.`));
+        return;
+      }
+      const seconds = Number(stdout.trim());
+      if (!Number.isFinite(seconds) || seconds <= 0) {
+        resolve(0);
+        return;
+      }
+      resolve(Math.round(seconds * 1000));
+    });
+  });
+}
+
+async function extractFrame(input: {
+  organizationId: string;
+  walkthroughId: string;
+  parentAssetId: string;
+  segmentId: string;
+  offsetMs: number;
+  sourcePath: string;
+  directory: string;
+  createdAt?: Date;
+}): Promise<boolean> {
+  const db = getDb();
+  const existing = await db.evidenceReference.findFirst({
+    where: {
+      organizationId: input.organizationId,
+      segmentId: input.segmentId,
+      kind: "FRAME",
+      offsetMs: input.offsetMs,
+    },
+    select: { id: true },
+  });
+  if (existing) {
+    return false;
+  }
+  const frameId = createId();
+  const output = path.join(input.directory, `${frameId}.jpg`);
+  const seconds = (input.offsetMs / 1000).toFixed(3);
+  await runCommand(ffmpegBinary(), [
+    "-y",
+    "-ss",
+    seconds,
+    "-i",
+    input.sourcePath,
+    "-frames:v",
+    "1",
+    output,
+  ]);
+  const objectKey = derivedObjectKey({
+    organizationId: input.organizationId,
+    walkthroughId: input.walkthroughId,
+    assetId: frameId,
+  });
+  const uploaded = await getStorageClient().uploadFile({
+    key: objectKey,
+    contentType: "image/jpeg",
+    filePath: output,
+  });
+  await db.mediaAsset.create({
+    data: {
+      id: frameId,
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      segmentId: input.segmentId,
+      parentAssetId: input.parentAssetId,
+      kind: "FRAME",
+      objectKey,
+      contentType: "image/jpeg",
+      byteSize: uploaded.byteSize,
+      checksumSha256: uploaded.sha256,
+    },
+  });
+  await db.evidenceReference.create({
+    data: {
+      id: createId(),
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      segmentId: input.segmentId,
+      mediaAssetId: frameId,
+      kind: "FRAME",
+      offsetMs: input.offsetMs,
+      createdAt: input.createdAt,
+    },
+  });
+  return true;
 }
 
 async function ensureDerived(input: {
@@ -125,7 +242,18 @@ async function ensureSpeechWav(input: {
     return;
   }
   const output = path.join(input.directory, "speech.wav");
-  await runCommand(ffmpegBinary(), ["-y", "-i", input.sourcePath, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", output]);
+  await runCommand(ffmpegBinary(), [
+    "-y",
+    "-i",
+    input.sourcePath,
+    "-ac",
+    "1",
+    "-ar",
+    "16000",
+    "-c:a",
+    "pcm_s16le",
+    output,
+  ]);
   const assetId = createId();
   const objectKey = derivedObjectKey({
     organizationId: input.organizationId,
@@ -168,6 +296,14 @@ export async function processMediaAsset(input: {
   if (asset.kind !== "VIDEO" && asset.kind !== "VOICE" && asset.kind !== "PHOTO") {
     return;
   }
+  logPipeline("media.process.start", {
+    organizationId: asset.organizationId,
+    walkthroughId: asset.walkthroughId,
+    mediaAssetId: asset.id,
+    kind: asset.kind,
+    byteSize: asset.byteSize,
+    jobCount: asset.jobs.length,
+  });
 
   // Touch pending checkpoints so a review poll does not queue a second run while this one works.
   await db.processingJob.updateMany({
@@ -191,7 +327,10 @@ export async function processMediaAsset(input: {
 
   async function sourceFile(): Promise<string> {
     if (!downloaded) {
-      const saved = await storage.downloadToFile({ key: sourceKey, filePath: sourcePath });
+      const saved = await storage.downloadToFile({
+        key: sourceKey,
+        filePath: sourcePath,
+      });
       if (saved.byteSize !== sourceBytes) {
         throw new Error("Object size does not match the upload.");
       }
@@ -210,11 +349,32 @@ export async function processMediaAsset(input: {
       if (!job) {
         continue;
       }
-      const status = job.status === "SUCCEEDED" ? "succeeded" : job.status === "FAILED" ? "failed" : "pending";
+      const status =
+        job.status === "SUCCEEDED"
+          ? "succeeded"
+          : job.status === "FAILED"
+            ? "failed"
+            : "pending";
       if (stageAction(status) === "skip") {
+        logPipeline("media.stage.skip", {
+          organizationId: asset.organizationId,
+          walkthroughId: asset.walkthroughId,
+          mediaAssetId: asset.id,
+          stage,
+          status: "succeeded",
+          reason: "already_succeeded",
+        });
         continue;
       }
 
+      const started = Date.now();
+      logPipeline("media.stage.start", {
+        organizationId: asset.organizationId,
+        walkthroughId: asset.walkthroughId,
+        mediaAssetId: asset.id,
+        stage,
+        kind: asset.kind,
+      });
       try {
         if (stage === "probe") {
           await sourceFile();
@@ -223,7 +383,16 @@ export async function processMediaAsset(input: {
         if (stage === "thumbnail") {
           const file = await sourceFile();
           const output = path.join(directory, "thumbnail.jpg");
-          await runCommand(ffmpegBinary(), ["-y", "-i", file, "-frames:v", "1", "-vf", "scale=640:-2", output]);
+          await runCommand(ffmpegBinary(), [
+            "-y",
+            "-i",
+            file,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=640:-2",
+            output,
+          ]);
           await ensureDerived({
             organizationId: asset.organizationId,
             walkthroughId: asset.walkthroughId,
@@ -271,69 +440,93 @@ export async function processMediaAsset(input: {
         }
 
         if (stage === "frames" && asset.segmentId) {
-          const bookmarks = await db.evidenceReference.findMany({
-            where: {
-              organizationId: asset.organizationId,
-              segmentId: asset.segmentId,
-              kind: "BOOKMARK",
-            },
-          });
-          if (bookmarks.length > 0) {
-            const file = await sourceFile();
-            for (const bookmark of bookmarks) {
-              const existing = await db.evidenceReference.findFirst({
-                where: {
-                  organizationId: asset.organizationId,
-                  segmentId: asset.segmentId,
-                  kind: "FRAME",
-                  offsetMs: bookmark.offsetMs,
-                },
-                select: { id: true },
-              });
-              if (existing) {
-                continue;
-              }
-              const frameId = createId();
-              const output = path.join(directory, `${frameId}.jpg`);
-              const seconds = ((bookmark.offsetMs ?? 0) / 1000).toFixed(3);
-              await runCommand(ffmpegBinary(), ["-y", "-ss", seconds, "-i", file, "-frames:v", "1", output]);
-              const objectKey = derivedObjectKey({
+          const [bookmarks, segment, existingFrames] = await Promise.all([
+            db.evidenceReference.findMany({
+              where: {
+                organizationId: asset.organizationId,
+                segmentId: asset.segmentId,
+                kind: "BOOKMARK",
+              },
+            }),
+            db.walkthroughSegment.findFirst({
+              where: { id: asset.segmentId, organizationId: asset.organizationId },
+              select: { durationMs: true },
+            }),
+            db.evidenceReference.count({
+              where: {
                 organizationId: asset.organizationId,
                 walkthroughId: asset.walkthroughId,
-                assetId: frameId,
-              });
-              const uploaded = await storage.uploadFile({
-                key: objectKey,
-                contentType: "image/jpeg",
-                filePath: output,
-              });
-              await db.mediaAsset.create({
-                data: {
-                  id: frameId,
-                  organizationId: asset.organizationId,
-                  walkthroughId: asset.walkthroughId,
-                  segmentId: asset.segmentId,
-                  parentAssetId: asset.id,
-                  kind: "FRAME",
-                  objectKey,
-                  contentType: "image/jpeg",
-                  byteSize: uploaded.byteSize,
-                  checksumSha256: uploaded.sha256,
-                },
-              });
-              await db.evidenceReference.create({
-                data: {
-                  id: createId(),
-                  organizationId: asset.organizationId,
-                  walkthroughId: asset.walkthroughId,
-                  segmentId: asset.segmentId,
-                  mediaAssetId: frameId,
-                  kind: "FRAME",
-                  offsetMs: bookmark.offsetMs,
-                  createdAt: bookmark.createdAt,
-                },
+                kind: "FRAME",
+              },
+            }),
+          ]);
+          const file = await sourceFile();
+          let durationMs = segment?.durationMs ?? 0;
+          if (durationMs <= 0) {
+            durationMs = await probeDurationMs(file);
+            if (durationMs > 0) {
+              await db.walkthroughSegment.update({
+                where: { id: asset.segmentId },
+                data: { durationMs },
               });
             }
+          }
+          const remainingCap = Math.max(0, visitFrameCap - existingFrames);
+          if (remainingCap === 0) {
+            logPipeline("media.frames.skip", {
+              organizationId: asset.organizationId,
+              walkthroughId: asset.walkthroughId,
+              mediaAssetId: asset.id,
+              durationMs,
+              bookmarkCount: bookmarks.length,
+              sampledCount: 0,
+              existingFrameCount: existingFrames,
+              reason: "visit_frame_cap",
+            });
+          } else {
+            const offsets = planFrameOffsets({
+              durationMs,
+              bookmarkOffsets: bookmarks.map((bookmark) => bookmark.offsetMs ?? 0),
+              cap: remainingCap,
+            });
+            logPipeline("media.frames.start", {
+              organizationId: asset.organizationId,
+              walkthroughId: asset.walkthroughId,
+              mediaAssetId: asset.id,
+              durationMs,
+              bookmarkCount: bookmarks.length,
+              plannedCount: offsets.length,
+              existingFrameCount: existingFrames,
+              offsetsMs: offsets,
+            });
+            let sampledCount = 0;
+            const bookmarkByOffset = new Map(
+              bookmarks.map((bookmark) => [bookmark.offsetMs ?? 0, bookmark]),
+            );
+            for (const offsetMs of offsets) {
+              const created = await extractFrame({
+                organizationId: asset.organizationId,
+                walkthroughId: asset.walkthroughId,
+                parentAssetId: asset.id,
+                segmentId: asset.segmentId,
+                offsetMs,
+                sourcePath: file,
+                directory,
+                createdAt: bookmarkByOffset.get(offsetMs)?.createdAt,
+              });
+              if (created) {
+                sampledCount += 1;
+              }
+            }
+            logPipeline("media.frames.succeed", {
+              organizationId: asset.organizationId,
+              walkthroughId: asset.walkthroughId,
+              mediaAssetId: asset.id,
+              durationMs,
+              bookmarkCount: bookmarks.length,
+              sampledCount,
+              plannedCount: offsets.length,
+            });
           }
         }
 
@@ -341,12 +534,32 @@ export async function processMediaAsset(input: {
           where: { id: job.id },
           data: { status: "SUCCEEDED", lastError: null },
         });
+        logPipeline("media.stage.succeed", {
+          organizationId: asset.organizationId,
+          walkthroughId: asset.walkthroughId,
+          mediaAssetId: asset.id,
+          stage,
+          durationMs: Date.now() - started,
+        });
       } catch (error) {
-        const message = error instanceof Error ? error.message : "The media stage failed.";
+        const message =
+          error instanceof Error ? error.message : "The media stage failed.";
         await db.processingJob.update({
           where: { id: job.id },
           data: { status: "FAILED", lastError: message.slice(0, 500) },
         });
+        logPipeline(
+          "media.stage.fail",
+          {
+            organizationId: asset.organizationId,
+            walkthroughId: asset.walkthroughId,
+            mediaAssetId: asset.id,
+            stage,
+            durationMs: Date.now() - started,
+            errorName: errorName(error),
+          },
+          "warn",
+        );
         throw error;
       }
     }
@@ -355,5 +568,14 @@ export async function processMediaAsset(input: {
   }
 
   // The last file to finish starts the pipeline. Nothing else needs to be pressed.
-  await autoPrepareScope({ organizationId: asset.organizationId, walkthroughId: asset.walkthroughId });
+  const pipeline = await autoPrepareScope({
+    organizationId: asset.organizationId,
+    walkthroughId: asset.walkthroughId,
+  });
+  logPipeline("media.process.done", {
+    organizationId: asset.organizationId,
+    walkthroughId: asset.walkthroughId,
+    mediaAssetId: asset.id,
+    pipeline,
+  });
 }

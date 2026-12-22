@@ -1,3 +1,4 @@
+import { useAuth } from "@clerk/expo";
 import {
   Banner,
   Button,
@@ -11,7 +12,8 @@ import {
 import { router } from "expo-router";
 import { ChevronRight, FolderClosed, Plus } from "lucide-react-native";
 import { useCallback } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
+import { useLocalWorkspace } from "@/capture/use-local-workspace";
 import {
   ProjectProblemBanner,
   ProjectRoute,
@@ -29,6 +31,8 @@ export default function ProjectsScreen() {
 
 function ProjectsBody({ scope }: { scope: ProjectScope }) {
   const { client, connection, isCurrent } = scope;
+  const { orgId } = useAuth();
+  const { current } = useLocalWorkspace(Platform.OS === "ios" ? orgId : null);
   const theme = useFieldTheme();
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -46,6 +50,7 @@ function ProjectsBody({ scope }: { scope: ProjectScope }) {
     "Couldn’t load projects",
   );
   const offline = connection === "offline";
+  const offlineCreate = Platform.OS === "ios" && current.kind === "ready" && current.canStartQuick;
 
   return (
     <Screen
@@ -54,10 +59,10 @@ function ProjectsBody({ scope }: { scope: ProjectScope }) {
       subtitle="Find jobs by customer and property."
       scroll
       action={
-        data?.canCreate ? (
+        (offline ? offlineCreate : data?.canCreate || offlineCreate) ? (
           <Button
             label="New"
-            disabled={offline || !!problem || loading}
+            disabled={Platform.OS !== "ios" && (offline || !!problem || loading)}
             icon={<Plus size={18} color={theme.onAction} />}
             onPress={() => {
               if (isCurrent()) router.push("/projects/new");
@@ -72,7 +77,7 @@ function ProjectsBody({ scope }: { scope: ProjectScope }) {
           tone="offline"
           detail={
             data?.projects.length
-              ? "Showing projects already loaded on this screen. Reconnect to refresh the list or create a project."
+              ? "Showing projects already loaded on this screen. Reconnect to refresh the list."
               : "Connect to the internet to load your company’s projects."
           }
         />
@@ -129,7 +134,9 @@ function ProjectsBody({ scope }: { scope: ProjectScope }) {
           title="No active projects"
           detail={
             data.canCreate
-              ? "Tap New to set up a project for a customer and property."
+              ? Platform.OS === "ios"
+                ? "Tap New to start with photos or videos."
+                : "Tap New to set up a project for a customer and property."
               : "Active projects will appear here when someone with access creates one."
           }
         />

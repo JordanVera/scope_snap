@@ -15,7 +15,9 @@ import { TRPCError } from "@trpc/server";
 import { buildEstimateDraft } from "./estimate";
 import { resumePendingMedia, retryFailedVisitMedia } from "./media";
 import { visitAudioReady, visitMediaFailed, type MediaJobSnapshot } from "./media-ready";
+import { decideAutoPrepare } from "./auto-prepare";
 import { derivePipeline } from "./pipeline";
+import { errorName, logPipeline } from "./pipeline-log";
 import type { Actor } from "./records";
 import { badRequest, isUniqueViolation, notFound, writeAudit } from "./records";
 
@@ -41,13 +43,19 @@ const enumToStage: Record<(typeof stageToEnum)[AiStageName], AiStageName> = {
 
 function assertEdit(actor: Actor): void {
   if (!roleHasPermission(actor.role, "estimate:edit")) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "You do not have permission to do that." });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "You do not have permission to do that.",
+    });
   }
 }
 
 function assertCapture(actor: Actor): void {
   if (!roleHasPermission(actor.role, "walkthrough:capture")) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "You do not have permission to do that." });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "You do not have permission to do that.",
+    });
   }
 }
 
@@ -61,7 +69,10 @@ async function walkthroughOrNotFound(actor: Actor, walkthroughId: string) {
   return walkthrough;
 }
 
-export async function getScopeReview(actor: Actor, walkthroughId: string): Promise<ScopeReview> {
+export async function getScopeReview(
+  actor: Actor,
+  walkthroughId: string,
+): Promise<ScopeReview> {
   const walkthrough = await walkthroughOrNotFound(actor, walkthroughId);
   await autoPrepareScope({ organizationId: actor.organizationId, walkthroughId });
   const db = getDb();
@@ -74,7 +85,12 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
     db.scope.findFirst({
       where: { organizationId: actor.organizationId, walkthroughId },
       include: {
-        sections: { orderBy: { sortOrder: "asc" }, include: { items: { orderBy: { createdAt: "asc" }, include: { evidenceLinks: true } } } },
+        sections: {
+          orderBy: { sortOrder: "asc" },
+          include: {
+            items: { orderBy: { createdAt: "asc" }, include: { evidenceLinks: true } },
+          },
+        },
         observations: { orderBy: { createdAt: "asc" } },
         questions: { include: { answers: true }, orderBy: { createdAt: "asc" } },
         gaps: { orderBy: { createdAt: "asc" } },
@@ -105,28 +121,68 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
     return { stage, label: stageLabels[stage], status } as const;
   });
   const [proposed, confirmed, mediaAssets] = await Promise.all([
-    db.roomProposal.count({ where: { organizationId: actor.organizationId, walkthroughId, status: "PROPOSED" } }),
-    db.roomProposal.count({ where: { organizationId: actor.organizationId, walkthroughId, status: "CONFIRMED" } }),
+    db.roomProposal.count({
+      where: { organizationId: actor.organizationId, walkthroughId, status: "PROPOSED" },
+    }),
+    db.roomProposal.count({
+      where: { organizationId: actor.organizationId, walkthroughId, status: "CONFIRMED" },
+    }),
     db.mediaAsset.findMany({
       where: { organizationId: actor.organizationId, walkthroughId, parentAssetId: null },
-      select: { kind: true, parentAssetId: true, jobs: { select: { stage: true, status: true } } },
+      select: {
+        kind: true,
+        parentAssetId: true,
+        jobs: { select: { stage: true, status: true } },
+      },
     }),
   ]);
-  const roomsState = proposed > 0 ? "awaiting_confirmation" : confirmed > 0 ? "confirmed" : "none";
+  const roomsState =
+    proposed > 0 ? "awaiting_confirmation" : confirmed > 0 ? "confirmed" : "none";
   const mediaSnapshots = mediaAssets as MediaJobSnapshot[];
   const mediaFailed = visitMediaFailed(mediaSnapshots);
   const pipeline = derivePipeline({
     mediaPending:
-      walkthrough.status !== "REVIEW" || (!visitAudioReady(mediaSnapshots) && !mediaFailed),
+      walkthrough.status !== "REVIEW" ||
+      (!visitAudioReady(mediaSnapshots) && !mediaFailed),
     mediaFailed,
     stages: Object.fromEntries(stages.map((item) => [item.stage, item.status])),
     run: latest
-      ? { status: latest.status === "SUCCEEDED" ? "succeeded" : latest.status === "FAILED" ? "failed" : "pending" }
+      ? {
+          status:
+            latest.status === "SUCCEEDED"
+              ? "succeeded"
+              : latest.status === "FAILED"
+                ? "failed"
+                : "pending",
+        }
       : null,
     roomsState,
   });
+  if (pipeline.phase === "ready_for_review") {
+    try {
+      await buildEstimateDraft({
+        organizationId: actor.organizationId,
+        projectId: walkthrough.projectId,
+        actorUserId: null,
+      });
+    } catch (error) {
+      logPipeline(
+        "estimate.draft.fail",
+        {
+          organizationId: actor.organizationId,
+          walkthroughId,
+          projectId: walkthrough.projectId,
+          errorName: errorName(error),
+        },
+        "warn",
+      );
+    }
+  }
   const latestSegments = transcripts.flatMap((transcript) => {
-    const max = transcript.segments.reduce((highest, segment) => Math.max(highest, segment.revision), 0);
+    const max = transcript.segments.reduce(
+      (highest, segment) => Math.max(highest, segment.revision),
+      0,
+    );
     return transcript.segments.filter((segment) => segment.revision === max);
   });
   return scopeReviewSchema.parse({
@@ -139,7 +195,12 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
     run: latest
       ? {
           generation: latest.generation,
-          status: latest.status === "SUCCEEDED" ? "succeeded" : latest.status === "FAILED" ? "failed" : "pending",
+          status:
+            latest.status === "SUCCEEDED"
+              ? "succeeded"
+              : latest.status === "FAILED"
+                ? "failed"
+                : "pending",
           mock: latest.mock,
         }
       : null,
@@ -150,7 +211,9 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
         ? null
         : {
             mock: transcripts.some((transcript) => transcript.mock),
-            originalText: transcripts.map((transcript) => transcript.originalText).join("\n"),
+            originalText: transcripts
+              .map((transcript) => transcript.originalText)
+              .join("\n"),
             segments: latestSegments
               .sort((left, right) => left.startMs - right.startMs)
               .map((segment) => ({
@@ -207,7 +270,10 @@ export async function getScopeReview(actor: Actor, walkthroughId: string): Promi
       detail: gap.detail,
       reviewState: gap.reviewState,
     })),
-    checks: (scope?.checks ?? []).map((check) => ({ code: check.code, message: check.message })),
+    checks: (scope?.checks ?? []).map((check) => ({
+      code: check.code,
+      message: check.message,
+    })),
   });
 }
 
@@ -220,7 +286,11 @@ export async function prepareScope(
 ): Promise<{ state: ScopeQueueState; generation: number | null }> {
   assertEdit(actor);
   await walkthroughOrNotFound(actor, walkthroughId);
-  return queueScopeRun({ organizationId: actor.organizationId, walkthroughId, requestedStart });
+  return queueScopeRun({
+    organizationId: actor.organizationId,
+    walkthroughId,
+    requestedStart,
+  });
 }
 
 /** Run the pipeline again after a failure. The person who captured the visit can do this. */
@@ -233,9 +303,24 @@ export async function retryScope(
   await retryFailedVisitMedia({ organizationId: actor.organizationId, walkthroughId });
   const assets = await loadMediaSnapshots(actor.organizationId, walkthroughId);
   if (!visitAudioReady(assets) || visitMediaFailed(assets)) {
+    logPipeline("scope.retry", {
+      organizationId: actor.organizationId,
+      walkthroughId,
+      status: "waiting",
+      reason: visitMediaFailed(assets) ? "media_failed" : "audio_not_ready",
+    });
     return { state: "running", generation: null };
   }
-  return queueScopeRun({ organizationId: actor.organizationId, walkthroughId, requestedStart: null });
+  logPipeline("scope.retry", {
+    organizationId: actor.organizationId,
+    walkthroughId,
+    status: "queued",
+  });
+  return queueScopeRun({
+    organizationId: actor.organizationId,
+    walkthroughId,
+    requestedStart: null,
+  });
 }
 
 /**
@@ -257,7 +342,9 @@ export async function queueScopeRun(input: {
   const latest = runs[0] ?? null;
   const failedStage = latest
     ? (aiStages.find((stage) =>
-        latest.stages.some((row) => enumToStage[row.stage] === stage && row.status === "FAILED"),
+        latest.stages.some(
+          (row) => enumToStage[row.stage] === stage && row.status === "FAILED",
+        ),
       ) ?? null)
     : null;
   const plan = planAiRun({
@@ -270,12 +357,36 @@ export async function queueScopeRun(input: {
       (latest?.status === "FAILED" ? enumToStage[latest.startStage] : null),
   });
   if (plan.kind === "busy") {
+    logPipeline("scope.queue", {
+      organizationId,
+      walkthroughId,
+      generation: latest?.generation ?? null,
+      status: "running",
+      reason: "pending_run",
+    });
     return { state: "running", generation: latest?.generation ?? null };
   }
   if (plan.kind === "complete") {
+    logPipeline("scope.queue", {
+      organizationId,
+      walkthroughId,
+      generation: latest?.generation ?? null,
+      status: "ready",
+      reason: "already_complete",
+    });
     return { state: "ready", generation: latest?.generation ?? null };
   }
   if (!process.env.TRIGGER_SECRET_KEY) {
+    logPipeline(
+      "scope.queue",
+      {
+        organizationId,
+        walkthroughId,
+        status: "not_configured",
+        reason: "missing_trigger_secret",
+      },
+      "warn",
+    );
     return { state: "not_configured", generation: null };
   }
   const existingSame = runs.find((run) => run.generation === plan.generation);
@@ -284,7 +395,11 @@ export async function queueScopeRun(input: {
     if (existingSame) {
       await db.aiRun.update({
         where: { id: existingSame.id },
-        data: { status: "PENDING", startStage: stageToEnum[plan.start], finishedAt: null },
+        data: {
+          status: "PENDING",
+          startStage: stageToEnum[plan.start],
+          finishedAt: null,
+        },
       });
     } else {
       await db.aiRun.create({
@@ -312,17 +427,42 @@ export async function queueScopeRun(input: {
       generation: plan.generation,
       startStage: plan.start,
     });
-  } catch {
+  } catch (error) {
     await db.aiRun.update({
       where: { id: runId },
       data: { status: "FAILED", finishedAt: new Date() },
     });
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Scope processing could not be queued." });
+    logPipeline(
+      "scope.queue",
+      {
+        organizationId,
+        walkthroughId,
+        runId,
+        generation: plan.generation,
+        startStage: plan.start,
+        status: "failed",
+        errorName: errorName(error),
+      },
+      "warn",
+    );
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Scope processing could not be queued.",
+    });
   }
+  logPipeline("scope.queue", {
+    organizationId,
+    walkthroughId,
+    runId,
+    generation: plan.generation,
+    startStage: plan.start,
+    status: "queued",
+  });
   return { state: "queued", generation: plan.generation };
 }
 
-export type AutoPrepareResult = "queued" | "waiting" | "exists" | "not_configured" | "failed";
+export type AutoPrepareResult =
+  "queued" | "waiting" | "exists" | "not_configured" | "failed";
 
 const scopeResumeAfterMs = 90_000;
 
@@ -343,7 +483,11 @@ async function resumeStaleScopeRun(input: {
   if (!run) {
     return;
   }
-  const touchedAt = Math.max(run.updatedAt.getTime(), ...run.stages.map((stage) => stage.updatedAt.getTime()), 0);
+  const touchedAt = Math.max(
+    run.updatedAt.getTime(),
+    ...run.stages.map((stage) => stage.updatedAt.getTime()),
+    0,
+  );
   if (Date.now() - touchedAt < scopeResumeAfterMs) {
     return;
   }
@@ -364,10 +508,17 @@ async function resumeStaleScopeRun(input: {
   }
 }
 
-async function loadMediaSnapshots(organizationId: string, walkthroughId: string): Promise<MediaJobSnapshot[]> {
+async function loadMediaSnapshots(
+  organizationId: string,
+  walkthroughId: string,
+): Promise<MediaJobSnapshot[]> {
   return getDb().mediaAsset.findMany({
     where: { organizationId, walkthroughId, parentAssetId: null },
-    select: { kind: true, parentAssetId: true, jobs: { select: { stage: true, status: true } } },
+    select: {
+      kind: true,
+      parentAssetId: true,
+      jobs: { select: { stage: true, status: true } },
+    },
   });
 }
 
@@ -385,52 +536,137 @@ export async function autoPrepareScope(input: {
     where: { id: input.walkthroughId, organizationId: input.organizationId },
     select: { status: true, uploadsCompletedAt: true },
   });
-  if (!walkthrough || walkthrough.status !== "REVIEW" || !walkthrough.uploadsCompletedAt) {
-    return "waiting";
-  }
-  if (!process.env.TRIGGER_SECRET_KEY) {
-    return "not_configured";
+  const early = decideAutoPrepare({
+    walkthrough,
+    triggerConfigured: Boolean(process.env.TRIGGER_SECRET_KEY),
+    pendingRunCount: 0,
+    proposedRoomCount: 0,
+    mediaFailed: false,
+    audioReady: true,
+    existingRunCount: 0,
+  });
+  if (early.status === "waiting" || early.status === "not_configured") {
+    logPipeline(
+      "scope.autoPrepare",
+      {
+        organizationId: input.organizationId,
+        walkthroughId: input.walkthroughId,
+        status: early.status,
+        reason: early.reason,
+        walkthroughStatus: walkthrough?.status ?? null,
+      },
+      early.status === "not_configured" ? "warn" : "info",
+    );
+    return early.status;
   }
   await resumePendingMedia(input);
   const pending = await db.aiRun.count({
-    where: { organizationId: input.organizationId, walkthroughId: input.walkthroughId, status: "PENDING" },
+    where: {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      status: "PENDING",
+    },
   });
-  if (pending > 0) {
+  const proposed = await db.roomProposal.count({
+    where: {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      status: "PROPOSED",
+    },
+  });
+  const assets = await loadMediaSnapshots(input.organizationId, input.walkthroughId);
+  const existing = await db.aiRun.count({
+    where: { organizationId: input.organizationId, walkthroughId: input.walkthroughId },
+  });
+  const decision = decideAutoPrepare({
+    walkthrough,
+    triggerConfigured: true,
+    pendingRunCount: pending,
+    proposedRoomCount: proposed,
+    mediaFailed: visitMediaFailed(assets),
+    audioReady: visitAudioReady(assets),
+    existingRunCount: existing,
+  });
+  if (decision.status === "exists" && decision.reason === "pending_run") {
     await resumeStaleScopeRun(input);
+    logPipeline("scope.autoPrepare", {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      status: "exists",
+      reason: decision.reason,
+    });
     return "exists";
   }
-  const proposed = await db.roomProposal.count({
-    where: { organizationId: input.organizationId, walkthroughId: input.walkthroughId, status: "PROPOSED" },
-  });
-  if (proposed > 0) {
+  if (decision.status === "accept_leftover_rooms") {
     try {
       const { acceptProposedRooms } = await import("./rooms");
       await acceptProposedRooms(input);
       const queued = await queueScopeRun({ ...input, requestedStart: "observe" });
-      return queued.state === "queued" ? "queued" : "exists";
+      const result = queued.state === "queued" ? "queued" : "exists";
+      logPipeline("scope.autoPrepare", {
+        organizationId: input.organizationId,
+        walkthroughId: input.walkthroughId,
+        status: result,
+        reason: decision.reason,
+        proposedCount: proposed,
+        generation: queued.generation,
+      });
+      return result;
     } catch (error) {
       if (error instanceof TRPCError) {
+        logPipeline(
+          "scope.autoPrepare",
+          {
+            organizationId: input.organizationId,
+            walkthroughId: input.walkthroughId,
+            status: "failed",
+            reason: "accept_rooms_failed",
+            errorName: errorName(error),
+          },
+          "warn",
+        );
         return "failed";
       }
       throw error;
     }
   }
-  const assets = await loadMediaSnapshots(input.organizationId, input.walkthroughId);
-  if (visitMediaFailed(assets) || !visitAudioReady(assets)) {
-    return "waiting";
-  }
-  const existing = await db.aiRun.count({
-    where: { organizationId: input.organizationId, walkthroughId: input.walkthroughId },
-  });
-  if (existing > 0) {
-    return "exists";
+  if (decision.status === "waiting" || decision.status === "exists") {
+    logPipeline("scope.autoPrepare", {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      status: decision.status,
+      reason: decision.reason,
+      assetCount: assets.length,
+      runCount: existing,
+    });
+    return decision.status;
   }
   try {
     const queued = await queueScopeRun({ ...input, requestedStart: null });
-    return queued.state === "queued" ? "queued" : "exists";
+    const result = queued.state === "queued" ? "queued" : "exists";
+    logPipeline("scope.autoPrepare", {
+      organizationId: input.organizationId,
+      walkthroughId: input.walkthroughId,
+      status: result,
+      reason: "audio_ready",
+      generation: queued.generation,
+      assetCount: assets.length,
+    });
+    return result;
   } catch (error) {
     if (error instanceof TRPCError) {
       // The run row is marked failed. The status line shows it and the person can retry.
+      logPipeline(
+        "scope.autoPrepare",
+        {
+          organizationId: input.organizationId,
+          walkthroughId: input.walkthroughId,
+          status: "failed",
+          reason: "queue_failed",
+          errorName: errorName(error),
+        },
+        "warn",
+      );
       return "failed";
     }
     throw error;
@@ -453,7 +689,16 @@ export async function markUploadsComplete(
       data: { uploadsCompletedAt: new Date() },
     });
   }
-  const pipeline = await autoPrepareScope({ organizationId: actor.organizationId, walkthroughId });
+  logPipeline("uploads.complete", {
+    organizationId: actor.organizationId,
+    walkthroughId,
+    projectId: walkthrough.projectId,
+    status: walkthrough.uploadsCompletedAt ? "already_marked" : "marked",
+  });
+  const pipeline = await autoPrepareScope({
+    organizationId: actor.organizationId,
+    walkthroughId,
+  });
   return { pipeline };
 }
 
@@ -485,10 +730,23 @@ async function refreshDraftEstimate(
     }
   }
   try {
-    await buildEstimateDraft({ organizationId: actor.organizationId, projectId, actorUserId: null });
+    await buildEstimateDraft({
+      organizationId: actor.organizationId,
+      projectId,
+      actorUserId: null,
+    });
   } catch (error) {
     // Do not log the message. Pricing errors can name company price book items.
-    console.warn("Draft estimate refresh failed.", error instanceof Error ? error.name : "UnknownError");
+    logPipeline(
+      "estimate.draft.fail",
+      {
+        organizationId: actor.organizationId,
+        projectId,
+        scopeId,
+        errorName: errorName(error),
+      },
+      "warn",
+    );
   }
 }
 
@@ -520,12 +778,20 @@ export async function setScopeItemState(
     resourceType: "scope_item",
     resourceId: item.id,
   });
-  await refreshDraftEstimate(actor, item.scopeId, { onlyIfEstimateExists: reviewState === "REJECTED" });
+  await refreshDraftEstimate(actor, item.scopeId, {
+    onlyIfEstimateExists: reviewState === "REJECTED",
+  });
 }
 
 export async function editScopeItem(
   actor: Actor,
-  input: { id: string; title: string; detail: string; quantity: string | null; unit: string | null },
+  input: {
+    id: string;
+    title: string;
+    detail: string;
+    quantity: string | null;
+    unit: string | null;
+  },
 ): Promise<void> {
   assertEdit(actor);
   const item = await itemOrNotFound(actor, input.id);
@@ -569,7 +835,11 @@ export async function setObservationState(
   });
 }
 
-export async function answerQuestion(actor: Actor, questionId: string, body: string): Promise<void> {
+export async function answerQuestion(
+  actor: Actor,
+  questionId: string,
+  body: string,
+): Promise<void> {
   assertEdit(actor);
   const question = await getDb().followUpQuestion.findFirst({
     where: { id: questionId, organizationId: actor.organizationId },
@@ -602,10 +872,17 @@ export async function dismissQuestion(actor: Actor, questionId: string): Promise
   if (!question) {
     notFound();
   }
-  await getDb().followUpQuestion.update({ where: { id: question.id }, data: { status: "DISMISSED" } });
+  await getDb().followUpQuestion.update({
+    where: { id: question.id },
+    data: { status: "DISMISSED" },
+  });
 }
 
-export async function setGapState(actor: Actor, id: string, reviewState: "APPROVED" | "REJECTED"): Promise<void> {
+export async function setGapState(
+  actor: Actor,
+  id: string,
+  reviewState: "APPROVED" | "REJECTED",
+): Promise<void> {
   assertEdit(actor);
   const db = getDb();
   const gap = await db.gapSuggestion.findFirst({
@@ -619,11 +896,18 @@ export async function setGapState(actor: Actor, id: string, reviewState: "APPROV
     return;
   }
   if (gap.promotedScopeItemId) {
-    await db.gapSuggestion.update({ where: { id: gap.id }, data: { reviewState: "APPROVED" } });
+    await db.gapSuggestion.update({
+      where: { id: gap.id },
+      data: { reviewState: "APPROVED" },
+    });
     return;
   }
   const section = await db.scopeSection.findFirst({
-    where: { organizationId: actor.organizationId, scopeId: gap.scopeId, areaId: gap.areaId },
+    where: {
+      organizationId: actor.organizationId,
+      scopeId: gap.scopeId,
+      areaId: gap.areaId,
+    },
   });
   const sectionId =
     section?.id ??
@@ -662,7 +946,11 @@ export async function setGapState(actor: Actor, id: string, reviewState: "APPROV
   await refreshDraftEstimate(actor, gap.scopeId, { onlyIfEstimateExists: false });
 }
 
-export async function correctTranscript(actor: Actor, segmentId: string, text: string): Promise<void> {
+export async function correctTranscript(
+  actor: Actor,
+  segmentId: string,
+  text: string,
+): Promise<void> {
   assertEdit(actor);
   const db = getDb();
   const segment = await db.transcriptSegment.findFirst({

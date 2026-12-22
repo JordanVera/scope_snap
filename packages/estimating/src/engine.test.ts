@@ -79,6 +79,20 @@ describe("estimating engine", () => {
     expect(minimum.customerAmount).toBe("75.00");
   });
 
+  it("shows an unapproved line amount and keeps it out of the confirmed total", () => {
+    const priced = priceEstimate({
+      currencyScale: 2,
+      adjustments: [],
+      lines: [
+        line({ id: "approved", method: "fixed", unitPrice: "100", unitCost: "40" }),
+        line({ id: "suggested", method: "fixed", unitPrice: "80", unitCost: "20", unapproved: true }),
+      ],
+    });
+    expect(priced.lines[1]?.included).toBe(false);
+    expect(priced.lines[1]?.customerAmount).toBe("80.00");
+    expect(priced.total).toBe("100.00");
+  });
+
   it("keeps an unselected optional line out of the total", () => {
     const priced = priceEstimate({
       currencyScale: 2,

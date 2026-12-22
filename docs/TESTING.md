@@ -29,7 +29,7 @@ Not run. A simulator recording does not count. On a development build from `expo
 - Record, bookmark while recording, and stop.
 - Take a photo while stopped.
 - Add a note and a measurement.
-- Change rooms.
+- Confirm evidence stays listed without naming rooms.
 - Background the app.
 - Force-quit.
 - Reopen the review and confirm every committed segment is still listed.

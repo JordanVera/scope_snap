@@ -44,6 +44,7 @@ describe("financial fields", () => {
               customerAmount: { toString: () => "10" },
               taxAmount: { toString: () => "0" },
               requiresReview: false,
+              unapproved: false,
             },
           ],
         },
