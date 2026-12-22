@@ -10,7 +10,6 @@ import {
   LoadingState,
   Screen,
   SectionHeader,
-  Segmented,
 } from "@scopesnap/ui-native";
 import { router, useIsFocused } from "expo-router";
 import type { PipelinePhase } from "@scopesnap/validators";
@@ -158,21 +157,15 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
   const [local, setLocal] = useState<LocalReview>({ kind: "loading" });
   const [actionError, setActionError] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
-  const [section, setSection] = useState<"evidence" | "scope">("evidence");
   const [activeMedia, setActiveMedia] = useState<string | null>(null);
   const [phase, setPhase] = useState<PipelinePhase | null>(null);
   const [pollKey, setPollKey] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const lastPhase = useRef<PipelinePhase | null>(null);
-  const followRun = useRef(false);
 
   const onPhase = useCallback((next: PipelinePhase) => {
     setPhase(next);
-    if (next !== "ready_for_review") followRun.current = true;
-    // An already completed review opened from Estimates still starts on Evidence.
     if (next === "ready_for_review" && lastPhase.current !== "ready_for_review") {
-      if (followRun.current) setSection("scope");
-      followRun.current = false;
       setGeneration((value) => value + 1);
     }
     lastPhase.current = next;
@@ -181,7 +174,6 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
   const roomsRevised = useCallback(() => {
     lastPhase.current = "drafting_scope";
     setPhase("drafting_scope");
-    followRun.current = true;
     setPollKey((value) => value + 1);
   }, []);
 
@@ -206,7 +198,6 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
     refresh: refreshLocal,
     onSubmitted: () => {
       setSubmitted(true);
-      followRun.current = true;
       lastPhase.current = null;
       setPhase(null);
       setActiveMedia(null);
@@ -307,18 +298,16 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
   const recording = walkthrough.status === "recording";
   const selected = evidence.files.length > 0;
   const canAdd = walkthrough.canRecord && !walkthrough.uploadsMarked && !submitted;
-  const unsynced = rows.some(
-    (row) =>
-      (row.kind === "video" || row.kind === "photo") &&
-      (row.syncStatus === "pending" ||
-        row.syncStatus === "local_only" ||
-        row.syncStatus === "synchronizing"),
-  );
-  const submit =
-    section === "evidence" &&
-    canAdd &&
-    (selected || (unsynced && (recording || !evidence.syncing)));
+  const hasEvidence = rows.length > 0 || selected;
+  const waitingToStart = !walkthrough.uploadsMarked || phase === "not_started";
+  const canGenerate =
+    walkthrough.canRecord && !submitted && hasEvidence && waitingToStart;
   const showProgress = evidence.saving || !recording;
+  const showFooter =
+    Boolean(actionError) ||
+    evidence.saving ||
+    canGenerate ||
+    (recording && walkthrough.canRecord);
   const returnToCamera = () => {
     const latest = readLocalReview(orgId, walkthroughId);
     if (
@@ -335,7 +324,20 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
       reload();
     }
   };
-  const finishOrLeave = () => {
+  const leaveReview = () => {
+    if (evidence.saving) return;
+    try {
+      const latest = readLocalReview(orgId, walkthroughId);
+      if (latest.kind === "ready" && latest.walkthrough.status !== "recording") {
+        leaveWalkthrough(walkthroughId);
+      }
+    } catch {
+      setActionError("Could not leave the review.");
+      return;
+    }
+    onBack();
+  };
+  const endWalkthrough = () => {
     setActionError(null);
     const latest = readLocalReview(orgId, walkthroughId);
     if (
@@ -347,17 +349,10 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
       return;
     }
     try {
-      if (recording) {
-        finishWalkthrough(walkthroughId);
-        reload();
-      } else {
-        leaveWalkthrough(walkthroughId);
-        router.dismissTo("/(tabs)/capture");
-      }
+      finishWalkthrough(walkthroughId);
+      reload();
     } catch {
-      setActionError(
-        recording ? "The walkthrough could not be ended." : "Could not leave the review.",
-      );
+      setActionError("The walkthrough could not be ended.");
     }
   };
 
@@ -371,36 +366,33 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
           .filter(Boolean)
           .join(" · ")}
         eyebrow="Walkthrough review"
-        onBack={evidence.saving ? undefined : onBack}
+        onBack={evidence.saving ? undefined : leaveReview}
         safeBottom
         scroll
         footer={
-          <>
-            {actionError ? <Banner title={actionError} tone="danger" /> : null}
-            {submit || evidence.saving ? (
-              <Button
-                label={evidence.saving ? "Saving evidence" : "Submit evidence"}
-                busy={evidence.saving}
-                disabled={evidence.picking}
-                onPress={evidence.submit}
-              />
-            ) : !selected ? (
-              <Button
-                label={recording ? "End walkthrough" : "Leave review"}
-                variant="secondary"
-                disabled={evidence.picking}
-                onPress={finishOrLeave}
-              />
-            ) : (
-              <Button
-                label="Return to selected files"
-                onPress={() => setSection("evidence")}
-              />
-            )}
-            {recording && walkthrough.canRecord && !selected && !evidence.saving ? (
-              <Button label="Open camera" variant="ghost" onPress={returnToCamera} />
-            ) : null}
-          </>
+          showFooter ? (
+            <>
+              {actionError ? <Banner title={actionError} tone="danger" /> : null}
+              {canGenerate || evidence.saving ? (
+                <Button
+                  label={evidence.saving ? "Saving evidence" : "Generate scope"}
+                  busy={evidence.saving}
+                  disabled={evidence.picking}
+                  onPress={evidence.submit}
+                />
+              ) : recording && !selected ? (
+                <Button
+                  label="End walkthrough"
+                  variant="secondary"
+                  disabled={evidence.picking}
+                  onPress={endWalkthrough}
+                />
+              ) : null}
+              {recording && walkthrough.canRecord && !evidence.saving ? (
+                <Button label="Open camera" variant="ghost" onPress={returnToCamera} />
+              ) : null}
+            </>
+          ) : undefined
         }
       >
         <View className="flex-row flex-wrap gap-2">
@@ -418,7 +410,6 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
           <View className="gap-3">
             <PipelineStatus
               progress={pipeline}
-              showingScope={section === "scope"}
               remaining={remaining}
               configurationError={configurationError}
             />
@@ -432,80 +423,69 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
             ) : null}
           </View>
         ) : null}
-        <Segmented
-          value={section}
-          onChange={(next) => {
-            setActiveMedia(null);
-            setSection(next);
-          }}
-          options={[
-            { value: "evidence", label: `Evidence (${rows.length})` },
-            { value: "scope", label: "Scope" },
-          ]}
+        <SectionHeader
+          title={rows.length ? `Evidence (${rows.length})` : "Evidence"}
+          detail="Add or review photos and videos, then generate scope."
         />
-        {section === "evidence" ? (
-          <>
-            {evidence.error ? <Banner title={evidence.error} tone="warning" /> : null}
-            {canAdd && !evidence.saving ? (
-              <Card>
-                <SectionHeader
-                  title={
-                    selected
-                      ? `${evidence.files.length} selected`
-                      : "Add walkthrough evidence"
-                  }
-                  detail="Photos and videos from your camera roll. Photos up to 30 MiB and videos up to 1 GiB each. Submit to save on this phone and sync."
-                />
-                {evidence.files.map((file, index) => (
-                  <ListRow
-                    key={file.uri}
-                    title={
-                      file.kind === "photo" ? `Photo ${index + 1}` : `Video ${index + 1}`
-                    }
-                    detail={`${(file.size / 1024 ** 2).toFixed(1)} MiB`}
-                    trailing={
-                      <Button
-                        label="Remove"
-                        variant="ghost"
-                        disabled={evidence.picking}
-                        onPress={() => evidence.remove(index)}
-                      />
-                    }
+        {evidence.error ? <Banner title={evidence.error} tone="warning" /> : null}
+        {canAdd && !evidence.saving ? (
+          <Card>
+            <SectionHeader
+              title={
+                selected
+                  ? `${evidence.files.length} selected`
+                  : "Add walkthrough evidence"
+              }
+              detail="Photos and videos from your camera roll. Photos up to 30 MiB and videos up to 1 GiB each. Generate scope saves them on this phone and syncs."
+            />
+            {evidence.files.map((file, index) => (
+              <ListRow
+                key={file.uri}
+                title={
+                  file.kind === "photo" ? `Photo ${index + 1}` : `Video ${index + 1}`
+                }
+                detail={`${(file.size / 1024 ** 2).toFixed(1)} MiB`}
+                trailing={
+                  <Button
+                    label="Remove"
+                    variant="ghost"
+                    disabled={evidence.picking}
+                    onPress={() => evidence.remove(index)}
                   />
-                ))}
-                <Button
-                  label={selected ? "Add more files" : "Add photos and videos"}
-                  variant={submit ? "secondary" : "primary"}
-                  busy={evidence.picking}
-                  onPress={evidence.add}
-                />
-              </Card>
-            ) : null}
-            {rows.length ? <SectionHeader title="Saved on this phone" /> : null}
-            {!rows.length && !canAdd && !evidence.saving ? (
-              <EmptyState
-                title="No evidence saved yet"
-                detail="Photos, recordings, notes, and measurements appear here after they are saved."
+                }
               />
-            ) : (
-              rows.map((row) => (
-                <ReviewTimelineRow
-                  key={row.id}
-                  walkthroughId={walkthroughId}
-                  row={row}
-                  open={activeMedia === row.id}
-                  onToggle={() =>
-                    setActiveMedia((current) => (current === row.id ? null : row.id))
-                  }
-                />
-              ))
-            )}
-          </>
+            ))}
+            <Button
+              label={selected ? "Add more files" : "Add photos and videos"}
+              variant={canGenerate ? "secondary" : "primary"}
+              busy={evidence.picking}
+              onPress={evidence.add}
+            />
+          </Card>
         ) : null}
-        {section === "scope" && !evidence.saving ? (
+        {rows.length ? <SectionHeader title="Saved on this phone" /> : null}
+        {!rows.length && !canAdd && !evidence.saving ? (
+          <EmptyState
+            title="No evidence saved yet"
+            detail="Photos, recordings, notes, and measurements appear here after they are saved."
+          />
+        ) : (
+          rows.map((row) => (
+            <ReviewTimelineRow
+              key={row.id}
+              walkthroughId={walkthroughId}
+              row={row}
+              open={activeMedia === row.id}
+              onToggle={() =>
+                setActiveMedia((current) => (current === row.id ? null : row.id))
+              }
+            />
+          ))
+        )}
+        {!evidence.saving ? (
           <View className="gap-3">
             <SectionHeader
-              title={phase === "ready_for_review" ? "Ready for review" : "Scope review"}
+              title={phase === "ready_for_review" ? "Ready for review" : "Scope"}
               detail="Suggestions need approval before they enter the draft estimate."
             />
             {connection === "checking" ? (
@@ -514,10 +494,11 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
               <Banner
                 title="Offline"
                 tone="offline"
-                detail="Local capture is available in Evidence. Reconnect to load scope suggestions and check pricing."
+                detail="Evidence stays on this phone. Reconnect to load scope suggestions and check pricing."
               />
-            ) : !recording &&
-              !remaining &&
+            ) : recording ? (
+              <Banner title="Generate scope or end the walkthrough to start scope review." />
+            ) : !remaining &&
               (phase === "ready_for_review" || phase === "failed") ? (
               <>
                 {phase === "ready_for_review" && connection === "available" ? (
@@ -538,9 +519,20 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
                   onRefresh={reload}
                 />
               </>
-            ) : recording ? (
-              <Banner title="Finish the walkthrough to start scope review." />
-            ) : null}
+            ) : (
+              <Banner
+                title={
+                  canGenerate
+                    ? "Scope has not started"
+                    : "Scope will appear here when the run finishes"
+                }
+                detail={
+                  canGenerate
+                    ? "Review the evidence, then generate scope."
+                    : "Saved evidence stays on this page while the server works."
+                }
+              />
+            )}
           </View>
         ) : null}
       </Screen>

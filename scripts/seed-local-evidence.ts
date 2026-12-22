@@ -450,7 +450,7 @@ async function main() {
     projects,
   });
   console.log(
-    "\nDone. Relaunch ScopeSnap → Estimates → open a project → Submit evidence (video is already on the timeline).",
+    "\nDone. Relaunch ScopeSnap → Estimates → open a project → Generate scope (video is already on the timeline).",
   );
 }
 

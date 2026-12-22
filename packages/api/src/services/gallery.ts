@@ -192,6 +192,9 @@ export async function galleryForProject(actor: Actor, projectId: string): Promis
         startedAt: iso(walkthrough.startedAt),
         endedAt: walkthrough.endedAt ? iso(walkthrough.endedAt) : null,
         interrupted: walkthrough.interrupted,
+        uploadsCompletedAt: walkthrough.uploadsCompletedAt
+          ? iso(walkthrough.uploadsCompletedAt)
+          : null,
         items,
       };
     }),

@@ -134,7 +134,7 @@ function ScopeContents({
       {review.run?.status === "pending" ? (
         <Banner
           title="Scope processing is pending"
-          detail="Refresh scope to check for updates. Captured evidence is still available above."
+          detail="Refresh scope to check for updates. Captured evidence is still on this page."
         />
       ) : review.run?.status === "failed" ? (
         <Banner
@@ -265,7 +265,7 @@ export function ScopeApprovalList({
       ? pendingSync
         ? [
             "Walkthrough waiting to sync",
-            "Evidence stays in this phone’s timeline. In Home, check sync, then return to refresh scope.",
+            "Evidence stays on this phone. In Home, check sync, then return to refresh scope.",
           ]
         : [
             "Walkthrough not found on the server",

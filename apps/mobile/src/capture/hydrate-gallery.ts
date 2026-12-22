@@ -27,13 +27,7 @@ function extensionFor(kind: "video" | "voice" | "photo"): string {
 }
 
 function uploadsMarked(walkthrough: ProjectGallery["walkthroughs"][number]): boolean {
-  if (walkthrough.status !== "review") {
-    return false;
-  }
-  const media = walkthrough.items.filter(
-    (item) => item.kind === "video" || item.kind === "voice" || item.kind === "photo",
-  );
-  return media.length > 0 && media.every((item) => Boolean(item.playbackUrl));
+  return walkthrough.status === "review" && walkthrough.uploadsCompletedAt !== null;
 }
 
 /** Copy a project's server gallery onto this phone so Evidence can show and play it. */

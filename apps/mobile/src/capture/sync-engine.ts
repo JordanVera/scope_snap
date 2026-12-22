@@ -635,32 +635,50 @@ async function processRow(
 }
 
 /**
+ * Tells the server a finished visit has nothing left to upload. The server then starts the
+ * pipeline once media is processed. Safe to call again: the server keeps the first completion time.
+ */
+export async function markVisitUploadsComplete(
+  client: Client,
+  walkthroughId: string,
+): Promise<void> {
+  if (visitUploadsRemaining(walkthroughId) > 0) {
+    return;
+  }
+  const db = getDatabase();
+  const visit = db.getFirstSync<{ status: string }>(
+    "SELECT status FROM walkthroughs WHERE id = ?",
+    [walkthroughId],
+  );
+  if (!visit || visit.status !== "review") {
+    return;
+  }
+  const release = reserveVisit(walkthroughId);
+  if (!release) return;
+  try {
+    await client.walkthroughs.uploadsComplete.mutate({ id: walkthroughId });
+    db.runSync("UPDATE walkthroughs SET uploads_marked = 1 WHERE id = ?", [walkthroughId]);
+  } catch (error) {
+    if (failureKind(error) === "auth") {
+      throw error;
+    }
+    // Any other failure leaves uploads_marked at 0, so the next sync tries again.
+  } finally {
+    release();
+  }
+}
+
+/**
  * Tells the server when a finished visit has nothing left to upload. The server then starts the
  * pipeline once media is processed. A failure is retried on the next sync.
  */
 async function markUploadsComplete(client: Client, organizationId: string): Promise<void> {
-  const db = getDatabase();
-  const visits = db.getAllSync<{ id: string }>(
+  const visits = getDatabase().getAllSync<{ id: string }>(
     "SELECT id FROM walkthroughs WHERE organization_id = ? AND status = 'review' AND uploads_marked = 0",
     [organizationId],
   );
   for (const visit of visits) {
-    if (visitUploadsRemaining(visit.id) > 0) {
-      continue;
-    }
-    const release = reserveVisit(visit.id);
-    if (!release) continue;
-    try {
-      await client.walkthroughs.uploadsComplete.mutate({ id: visit.id });
-      db.runSync("UPDATE walkthroughs SET uploads_marked = 1 WHERE id = ?", [visit.id]);
-    } catch (error) {
-      if (failureKind(error) === "auth") {
-        throw error;
-      }
-      // Any other failure leaves uploads_marked at 0, so the next sync tries again.
-    } finally {
-      release();
-    }
+    await markVisitUploadsComplete(client, visit.id);
   }
 }
 

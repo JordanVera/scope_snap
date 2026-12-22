@@ -115,6 +115,10 @@ describe("walkthrough sync and media", () => {
 
     const gallery = await north.caller.walkthroughs.forProject({ id: project.id });
     expect(gallery.walkthroughs.map((walkthrough) => walkthrough.id)).toContain(walkthroughId);
+    expect(
+      gallery.walkthroughs.find((walkthrough) => walkthrough.id === walkthroughId)
+        ?.uploadsCompletedAt,
+    ).toBeNull();
 
     const segmentId = createId();
     await north.caller.sync.push({

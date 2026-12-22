@@ -11,7 +11,7 @@ import {
   getCompanyWalkthrough,
   visitUploadsRemaining,
 } from "./repository";
-import { reserveVisit, runSync } from "./sync-engine";
+import { markVisitUploadsComplete, reserveVisit, runSync } from "./sync-engine";
 import { observeSync, useSyncFeedback } from "./sync-feedback";
 
 export function useEvidence({
@@ -57,9 +57,9 @@ export function useEvidence({
   }, [clearReservation]);
 
   const sync = useCallback(
-    (manual: boolean) => {
+    async (manual: boolean) => {
       if (!isCurrentCompany()) return;
-      void observeSync(key, () =>
+      await observeSync(key, () =>
         runSync({
           client,
           getToken,
@@ -77,8 +77,8 @@ export function useEvidence({
   const staged = picking || files.length > 0 || saving;
   useEffect(() => {
     if (!online || !needsSync || staged) return;
-    sync(false);
-    const timer = setInterval(() => sync(false), 15_000);
+    void sync(false);
+    const timer = setInterval(() => void sync(false), 15_000);
     return () => clearInterval(timer);
   }, [needsSync, online, staged, sync]);
 
@@ -112,7 +112,7 @@ export function useEvidence({
       release.current ??= reserveVisit(walkthroughId);
       if (!release.current || !canAdd()) {
         setError(
-          "This walkthrough is already being submitted. Start another from Estimates.",
+          "This walkthrough is already generating scope. Start another from Estimates.",
         );
         refresh();
         clearReservation();
@@ -156,12 +156,19 @@ export function useEvidence({
       if (visit.status === "recording") finishWalkthrough(walkthroughId);
       clearReservation();
       onSubmitted();
-      sync(true);
+      await sync(true);
+      if (
+        isCurrentCompany() &&
+        visitUploadsRemaining(walkthroughId) === 0 &&
+        getCompanyWalkthrough(orgId, walkthroughId)?.status === "review"
+      ) {
+        await markVisitUploadsComplete(client, walkthroughId);
+      }
     } catch {
       setError(
         committed < files.length
           ? "Could not save all files. Saved items are in the timeline. Retry or remove the remaining selections."
-          : "Could not finish the walkthrough. Saved files stay on this phone.",
+          : "Could not generate scope. Saved files stay on this phone.",
       );
     } finally {
       submitting.current = false;

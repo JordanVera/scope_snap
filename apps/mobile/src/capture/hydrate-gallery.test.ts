@@ -2,7 +2,12 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { hydrateProjectEvidence } from "./hydrate-gallery";
 import { getDatabase } from "./database";
-import { listTimeline, walkthroughForProject, walkthroughHasMedia } from "./repository";
+import {
+  getWalkthrough,
+  listTimeline,
+  walkthroughForProject,
+  walkthroughHasMedia,
+} from "./repository";
 
 const sqlite = new DatabaseSync(":memory:");
 vi.mock("expo-sqlite", () => ({
@@ -72,6 +77,7 @@ it("copies a server video onto the phone and opens that visit instead of an empt
               startedAt: "2026-12-21T09:12:00.000Z",
               endedAt: "2026-12-21T09:18:00.000Z",
               interrupted: false,
+              uploadsCompletedAt: null,
               items: [
                 {
                   id: "server-video",
@@ -103,4 +109,43 @@ it("copies a server video onto the phone and opens that visit instead of an empt
       syncStatus: "synchronized",
     }),
   ]);
+  expect(getWalkthrough("server-visit")?.uploadsMarked).toBe(false);
+});
+
+it("marks uploads complete only when the server recorded uploadsCompletedAt", async () => {
+  const client = {
+    walkthroughs: {
+      forProject: {
+        query: async () => ({
+          storageConfigured: true,
+          processingConfigured: false,
+          walkthroughs: [
+            {
+              id: "server-visit",
+              status: "review" as const,
+              startedAt: "2026-12-21T09:12:00.000Z",
+              endedAt: "2026-12-21T09:18:00.000Z",
+              interrupted: false,
+              uploadsCompletedAt: "2026-12-21T09:19:00.000Z",
+              items: [
+                {
+                  id: "server-video",
+                  kind: "video" as const,
+                  label: "Video",
+                  createdAt: "2026-12-21T09:12:00.000Z",
+                  detail: "33 seconds",
+                  playbackUrl: "https://storage.test/clip.mp4",
+                  thumbnailUrl: null,
+                  audioUrl: null,
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    },
+  };
+
+  await expect(hydrateProjectEvidence(client, "project")).resolves.toBe("server-visit");
+  expect(getWalkthrough("server-visit")?.uploadsMarked).toBe(true);
 });

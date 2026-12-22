@@ -192,6 +192,7 @@ export const projectGallerySchema = z.object({
       startedAt: isoDateTimeSchema,
       endedAt: isoDateTimeSchema.nullable(),
       interrupted: z.boolean(),
+      uploadsCompletedAt: isoDateTimeSchema.nullable(),
       items: z.array(galleryItemSchema),
     }),
   ),

@@ -54,12 +54,10 @@ export function PipelineLoaderModal({ progress }: { progress: PipelineProgress }
 
 export function PipelineStatus({
   progress,
-  showingScope,
   remaining,
   configurationError,
 }: {
   progress: PipelineProgress;
-  showingScope: boolean;
   remaining: number;
   configurationError: string | null;
 }) {
@@ -92,8 +90,8 @@ export function PipelineStatus({
     return <SectionHeader title="Checking progress" />;
   }
   const complete = phase === "ready_for_review";
-  // ScopeApprovalList carries its own sample and configuration banners.
-  if (complete && showingScope) return null;
+  // Scope on this page carries its own sample and configuration banners.
+  if (complete) return null;
 
   return (
     <View className="gap-3">
