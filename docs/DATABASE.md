@@ -49,7 +49,7 @@ Forward migration `20261215000000_phase4_media`. Ids are the phone’s UUIDv7 va
 - `ProcessingJob` — one row per asset and stage. Unique `(mediaAssetId, stage)`
 - `SyncReceipt` — unique `(organizationId, idempotencyKey)` so a duplicate delivery returns the existing row
 
-`area.local` creates a `PropertyArea` on the project’s property, using the phone’s area id. There is no purge job. Local media stays until the user clears storage.
+`area.local` creates a `PropertyArea` on the project’s property, using the phone’s area id. Evidence removal records which photo or video was deleted and persists cleanup work separately from the removed media. Walkthrough evidence revisions track what was submitted and what the pipeline has processed.
 
 ## Phase 5 tables
 

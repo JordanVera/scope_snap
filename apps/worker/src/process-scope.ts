@@ -49,8 +49,12 @@ import {
 import {
   acceptProposedRooms,
   buildEstimateDraft,
+  deletedEvidenceCite,
   errorName,
+  lockEvidenceRevision,
   logPipeline,
+  visitAudioFailed,
+  visitAudioReady,
   visitPhotosFailed,
   visitPhotosReady,
   visitVisualFailed,
@@ -58,7 +62,7 @@ import {
 } from "@scopesnap/api";
 import { createId } from "@scopesnap/domain";
 import { getDb, Prisma } from "@scopesnap/db";
-import { derivedObjectKey, getStorageClient } from "@scopesnap/storage";
+import { getStorageClient } from "@scopesnap/storage";
 
 const stageEnum = {
   transcribe: "TRANSCRIBE",
@@ -69,6 +73,45 @@ const stageEnum = {
   gaps: "GAPS",
   checks: "CHECKS",
 } as const;
+
+type ScopeRevision = {
+  organizationId: string;
+  walkthroughId: string;
+  evidenceRevision: number;
+};
+type ScopeGeneration = ScopeRevision & { generation: number };
+
+class SupersededScopeRun extends Error {}
+
+async function assertCurrentRevision(input: ScopeRevision): Promise<void> {
+  const found = await getDb().walkthrough.count({
+    where: {
+      id: input.walkthroughId,
+      organizationId: input.organizationId,
+      evidenceRevision: input.evidenceRevision,
+    },
+  });
+  if (!found) throw new SupersededScopeRun();
+}
+
+async function withCurrentRevision<T>(
+  input: ScopeRevision,
+  persist: (
+    tx: Prisma.TransactionClient,
+    walkthrough: NonNullable<Awaited<ReturnType<typeof lockEvidenceRevision>>>,
+  ) => Promise<T>,
+): Promise<T> {
+  return getDb().$transaction(
+    async (tx) => {
+      const walkthrough = await lockEvidenceRevision(tx, input);
+      if (!walkthrough || walkthrough.evidenceRevision !== input.evidenceRevision) {
+        throw new SupersededScopeRun();
+      }
+      return persist(tx, walkthrough);
+    },
+    { timeout: 30_000 },
+  );
+}
 
 function ffmpegBinary(): string {
   return process.env.FFMPEG_PATH || "ffmpeg";
@@ -160,17 +203,20 @@ async function stageRow(input: {
   return { skip: false, id };
 }
 
-async function finishStage(input: {
-  id: string;
-  modelId: string | null;
-  inputTokens: number;
-  outputTokens: number;
-  coverage?: string | null;
-}): Promise<void> {
+async function finishStage(
+  input: {
+    id: string;
+    modelId: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    coverage?: string | null;
+  },
+  db = getDb() as Pick<Prisma.TransactionClient, "aiStageRun">,
+): Promise<void> {
   const cost = input.modelId
     ? estimateTokenCost(input.modelId, input.inputTokens, input.outputTokens)
     : "0";
-  await getDb().aiStageRun.update({
+  await db.aiStageRun.update({
     where: { id: input.id },
     data: {
       status: "SUCCEEDED",
@@ -205,7 +251,7 @@ function latestRevision<T extends { revision: number; sequence: number }>(
     .sort((left, right) => left.sequence - right.sequence);
 }
 
-export async function processScope(payload: {
+export async function processScope(job: {
   organizationId: string;
   walkthroughId: string;
   generation: number;
@@ -214,19 +260,36 @@ export async function processScope(payload: {
   const db = getDb();
   const run = await db.aiRun.findFirst({
     where: {
-      organizationId: payload.organizationId,
-      walkthroughId: payload.walkthroughId,
-      generation: payload.generation,
+      organizationId: job.organizationId,
+      walkthroughId: job.walkthroughId,
+      generation: job.generation,
     },
   });
   if (!run || run.status === "SUCCEEDED") {
     logPipeline("scope.run.skip", {
-      organizationId: payload.organizationId,
-      walkthroughId: payload.walkthroughId,
-      generation: payload.generation,
-      startStage: payload.startStage,
+      organizationId: job.organizationId,
+      walkthroughId: job.walkthroughId,
+      generation: job.generation,
+      startStage: job.startStage,
       reason: !run ? "missing_run" : "already_succeeded",
     });
+    return;
+  }
+  const payload = {
+    ...job,
+    evidenceRevision: run.evidenceRevision,
+    startStage:
+      (Object.keys(stageEnum) as AiStageName[]).find(
+        (stage) => stageEnum[stage] === run.startStage,
+      ) ?? job.startStage,
+  };
+  try {
+    await withCurrentRevision(payload, async (tx) => {
+      await tx.aiRun.update({ where: { id: run.id }, data: { status: "PENDING" } });
+    });
+  } catch (error) {
+    if (!(error instanceof SupersededScopeRun)) throw error;
+    await retirePendingRun(run.id);
     return;
   }
   logPipeline("scope.run.start", {
@@ -235,12 +298,6 @@ export async function processScope(payload: {
     runId: run.id,
     generation: payload.generation,
     startStage: payload.startStage,
-  });
-
-  // Touch the run so a review poll does not queue a second generation while this one works.
-  await db.aiRun.update({
-    where: { id: run.id },
-    data: { status: "PENDING" },
   });
 
   const settings = await db.organizationAiSettings.findFirst({
@@ -299,9 +356,9 @@ export async function processScope(payload: {
 
   try {
     if (stages.has("transcribe")) {
+      await waitForVisitMedia(payload, "audio");
       await transcribeAssets({
-        organizationId: payload.organizationId,
-        walkthroughId: payload.walkthroughId,
+        ...payload,
         runId: run.id,
         generation: payload.generation,
         modelId: models.transcriptionModelId,
@@ -312,13 +369,13 @@ export async function processScope(payload: {
       });
     }
 
-    let packet = await loadPacket(payload.organizationId, payload.walkthroughId);
+    let packet = await loadPacket(payload);
     const provider = mock ? null : createGatewayStructured();
     const byok = byokForModel(models.generatorModelId, keys);
 
     if (stages.has("rooms")) {
-      await waitForVisitMedia(payload.organizationId, payload.walkthroughId, "visual");
-      packet = await loadPacket(payload.organizationId, payload.walkthroughId);
+      await waitForVisitMedia(payload, "visual");
+      packet = await loadPacket(payload, { detectingRooms: true });
       await runRooms({
         payload,
         runId: run.id,
@@ -328,7 +385,7 @@ export async function processScope(payload: {
         models,
         byok,
       });
-      packet = await loadPacket(payload.organizationId, payload.walkthroughId);
+      packet = await loadPacket(payload);
     }
 
     if (
@@ -337,13 +394,14 @@ export async function processScope(payload: {
       stages.has("clarify") ||
       stages.has("gaps")
     ) {
-      await waitForVisitMedia(payload.organizationId, payload.walkthroughId, "photos");
-      packet = await loadPacket(payload.organizationId, payload.walkthroughId);
+      await waitForVisitMedia(payload, "photos");
+      packet = await loadPacket(payload);
     }
 
     const images = mock
       ? []
       : await loadImages(payload.organizationId, payload.walkthroughId);
+    await assertCurrentRevision(payload);
     const note = coverageNote(Math.min(images.length, imageCap), packet.frameCount);
     const drafting = [
       stages.has("observe")
@@ -380,18 +438,33 @@ export async function processScope(payload: {
       await runChecks({ payload, runId: run.id, packet });
     }
 
-    await db.aiRun.update({
-      where: { id: run.id },
-      data: { status: "SUCCEEDED", mock, finishedAt: new Date() },
+    await withCurrentRevision(payload, async (tx, walkthrough) => {
+      await tx.walkthrough.update({
+        where: { id: payload.walkthroughId },
+        data: { processedEvidenceRevision: run.evidenceRevision },
+      });
+      await buildEstimateDraft(
+        {
+          organizationId: payload.organizationId,
+          projectId: walkthrough.projectId,
+          actorUserId: null,
+          preserveReviewedLines:
+            walkthrough.processedEvidenceRevision !== run.evidenceRevision,
+        },
+        tx,
+      );
+      await tx.scope.updateMany({
+        where: {
+          organizationId: payload.organizationId,
+          walkthroughId: payload.walkthroughId,
+        },
+        data: { mock },
+      });
+      await tx.aiRun.update({
+        where: { id: run.id },
+        data: { status: "SUCCEEDED", mock, finishedAt: new Date() },
+      });
     });
-    await db.scope.updateMany({
-      where: {
-        organizationId: payload.organizationId,
-        walkthroughId: payload.walkthroughId,
-      },
-      data: { mock },
-    });
-    await draftEstimateAfterScope(payload.organizationId, payload.walkthroughId);
     logPipeline("scope.run.succeed", {
       organizationId: payload.organizationId,
       walkthroughId: payload.walkthroughId,
@@ -400,10 +473,8 @@ export async function processScope(payload: {
       mock,
     });
   } catch (error) {
-    await db.aiRun.update({
-      where: { id: run.id },
-      data: { status: "FAILED", finishedAt: new Date() },
-    });
+    await retirePendingRun(run.id);
+    if (error instanceof SupersededScopeRun) return;
     logPipeline(
       "scope.run.fail",
       {
@@ -420,35 +491,11 @@ export async function processScope(payload: {
   }
 }
 
-async function draftEstimateAfterScope(
-  organizationId: string,
-  walkthroughId: string,
-): Promise<void> {
-  const walkthrough = await getDb().walkthrough.findFirst({
-    where: { id: walkthroughId, organizationId },
-    select: { projectId: true },
+async function retirePendingRun(runId: string): Promise<void> {
+  await getDb().aiRun.updateMany({
+    where: { id: runId, status: "PENDING" },
+    data: { status: "FAILED", finishedAt: new Date() },
   });
-  if (!walkthrough) {
-    return;
-  }
-  try {
-    await buildEstimateDraft({
-      organizationId,
-      projectId: walkthrough.projectId,
-      actorUserId: null,
-    });
-  } catch (error) {
-    logPipeline(
-      "estimate.draft.fail",
-      {
-        organizationId,
-        walkthroughId,
-        projectId: walkthrough.projectId,
-        errorName: errorName(error),
-      },
-      "warn",
-    );
-  }
 }
 
 function decryptKeys(
@@ -486,23 +533,23 @@ function decryptKeys(
   return result;
 }
 
-async function transcribeAssets(input: {
-  organizationId: string;
-  walkthroughId: string;
-  runId: string;
-  generation: number;
-  modelId: string;
-  needsWav: boolean;
-  mock: boolean;
-  phrases: string[];
-  keys: Partial<Record<"openai" | "anthropic" | "google" | "azure", string>>;
-}): Promise<void> {
+async function transcribeAssets(
+  input: ScopeGeneration & {
+    runId: string;
+    modelId: string;
+    needsWav: boolean;
+    mock: boolean;
+    phrases: string[];
+    keys: Partial<Record<"openai" | "anthropic" | "google" | "azure", string>>;
+  },
+): Promise<void> {
   const db = getDb();
   const assets = (
     await db.mediaAsset.findMany({
       where: {
         organizationId: input.organizationId,
         walkthroughId: input.walkthroughId,
+        deletedAt: null,
         kind: { in: ["AUDIO", "VOICE"] },
       },
     })
@@ -570,6 +617,23 @@ async function transcribeAssets(input: {
         return;
       }
       try {
+        await assertCurrentRevision(input);
+        const existing =
+          input.evidenceRevision > 0 &&
+          (await db.transcript.findFirst({
+            where: { organizationId: input.organizationId, mediaAssetId: asset.id },
+            select: { id: true },
+          }));
+        if (existing) {
+          // Unchanged audio keeps its transcript and any human corrections verbatim.
+          await finishStage({
+            id: stage.id,
+            modelId: null,
+            inputTokens: 0,
+            outputTokens: 0,
+          });
+          return;
+        }
         const draft = input.mock
           ? mockTranscript()
           : await transcribeAsset(
@@ -578,21 +642,30 @@ async function transcribeAssets(input: {
               input.modelId,
               input.phrases,
               byokForModel(input.modelId, input.keys),
+              input,
             );
-        await saveTranscript({
-          organizationId: input.organizationId,
-          walkthroughId: input.walkthroughId,
-          mediaAssetId: asset.id,
-          text: draft.text,
-          language: draft.language,
-          mock: input.mock,
-          segments: draft.segments,
-        });
-        await finishStage({
-          id: stage.id,
-          modelId: draft.modelId,
-          inputTokens: 0,
-          outputTokens: 0,
+        await withCurrentRevision(input, async (tx) => {
+          await saveTranscript(
+            {
+              organizationId: input.organizationId,
+              walkthroughId: input.walkthroughId,
+              mediaAssetId: asset.id,
+              text: draft.text,
+              language: draft.language,
+              mock: input.mock,
+              segments: draft.segments,
+            },
+            tx,
+          );
+          await finishStage(
+            {
+              id: stage.id,
+              modelId: draft.modelId,
+              inputTokens: 0,
+              outputTokens: 0,
+            },
+            tx,
+          );
         });
       } catch (error) {
         await failStage(stage.id, error);
@@ -640,6 +713,7 @@ async function transcribeAsset(
   modelId: string,
   phrases: string[],
   byok: Record<string, { apiKey: string }[]> | undefined,
+  revision: ScopeRevision,
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "scopesnap-stt-"));
   try {
@@ -652,6 +726,7 @@ async function transcribeAsset(
       mediaType = "audio/wav";
     }
     const audio = new Uint8Array(await readFile(filePath));
+    await assertCurrentRevision(revision);
     return createGatewayTranscription().transcribe({
       audio,
       mediaType,
@@ -675,6 +750,7 @@ async function ensureWav(
       organizationId: asset.organizationId,
       parentAssetId: asset.id,
       contentType: "audio/wav",
+      deletedAt: null,
     },
   });
   const output = path.join(directory, "speech.wav");
@@ -697,48 +773,28 @@ async function ensureWav(
     "pcm_s16le",
     output,
   ]);
-  const assetId = createId();
-  const objectKey = derivedObjectKey({
-    organizationId: asset.organizationId,
-    walkthroughId: asset.walkthroughId,
-    assetId,
-  });
-  const uploaded = await getStorageClient().uploadFile({
-    key: objectKey,
-    contentType: "audio/wav",
-    filePath: output,
-  });
-  await db.mediaAsset.create({
-    data: {
-      id: assetId,
-      organizationId: asset.organizationId,
-      walkthroughId: asset.walkthroughId,
-      parentAssetId: asset.id,
-      kind: "AUDIO",
-      objectKey,
-      contentType: "audio/wav",
-      byteSize: uploaded.byteSize,
-      checksumSha256: uploaded.sha256,
-    },
-  });
+  // This temporary transcode has no durable consumer. Keeping it local also prevents an
+  // in-flight transcription from recreating a media object after its source was purged.
   return output;
 }
 
-async function saveTranscript(input: {
-  organizationId: string;
-  walkthroughId: string;
-  mediaAssetId: string;
-  text: string;
-  language: string | null;
-  mock: boolean;
-  segments: {
-    startMs: number;
-    endMs: number;
+async function saveTranscript(
+  input: {
+    organizationId: string;
+    walkthroughId: string;
+    mediaAssetId: string;
     text: string;
-    speakerLabel: string | null;
-  }[];
-}): Promise<void> {
-  const db = getDb();
+    language: string | null;
+    mock: boolean;
+    segments: {
+      startMs: number;
+      endMs: number;
+      text: string;
+      speakerLabel: string | null;
+    }[];
+  },
+  db: Prisma.TransactionClient,
+): Promise<void> {
   const existing = await db.transcript.findFirst({
     where: { organizationId: input.organizationId, mediaAssetId: input.mediaAssetId },
     include: { segments: true },
@@ -779,9 +835,10 @@ async function saveTranscript(input: {
 }
 
 async function loadPacket(
-  organizationId: string,
-  walkthroughId: string,
+  input: ScopeGeneration,
+  options?: { detectingRooms?: boolean },
 ): Promise<EvidencePacket> {
+  const { organizationId, walkthroughId } = input;
   const db = getDb();
   const [
     walkthrough,
@@ -795,24 +852,38 @@ async function loadPacket(
   ] = await Promise.all([
     db.walkthrough.findFirst({
       where: { id: walkthroughId, organizationId },
-      include: { segments: true },
+      include: { segments: { where: { deletedAt: null } } },
     }),
     db.walkthroughAreaChange.findMany({
       where: { organizationId, walkthroughId },
       orderBy: { createdAt: "asc" },
     }),
     db.transcript.findMany({
-      where: { organizationId, walkthroughId },
+      where: { organizationId, walkthroughId, mediaAsset: { deletedAt: null } },
       include: { segments: true, mediaAsset: { select: { segmentId: true } } },
     }),
     db.observation.findMany({ where: { organizationId, walkthroughId } }),
     db.measurement.findMany({ where: { organizationId, walkthroughId } }),
     db.evidenceReference.findMany({
-      where: { organizationId, walkthroughId, kind: { in: ["FRAME", "PHOTO"] } },
+      where: {
+        organizationId,
+        walkthroughId,
+        deletedAt: null,
+        kind: { in: ["FRAME", "PHOTO"] },
+        AND: [
+          { OR: [{ mediaAssetId: null }, { mediaAsset: { deletedAt: null } }] },
+          { OR: [{ segmentId: null }, { segment: { deletedAt: null } }] },
+        ],
+      },
       orderBy: { createdAt: "asc" },
     }),
     db.followUpQuestion.findMany({
-      where: { organizationId, walkthroughId, status: "ANSWERED" },
+      where: {
+        organizationId,
+        walkthroughId,
+        status: "ANSWERED",
+        evidenceLinks: { none: deletedEvidenceCite },
+      },
       include: { answers: true },
     }),
     db.roomProposal.findMany({
@@ -824,6 +895,7 @@ async function loadPacket(
       },
     }),
   ]);
+  await assertCurrentRevision(input);
 
   // Each audio file starts at zero. The walkthrough timeline starts when recording began.
   const startedAt = walkthrough?.startedAt.getTime() ?? 0;
@@ -872,13 +944,30 @@ async function loadPacket(
     return highest;
   }, 0);
 
-  const rooms = confirmedRooms.flatMap((room) =>
-    room.areaId ? [{ areaId: room.areaId, ranges: parseRanges(room.ranges) }] : [],
+  const regenerating = walkthrough?.processedEvidenceRevision !== input.evidenceRevision;
+  const staleMarkers = new Set(
+    confirmedRooms.flatMap((room) =>
+      options?.detectingRooms || (regenerating && room.generation !== input.generation)
+        ? [`${room.areaId}:${startedAt + (parseRanges(room.ranges)[0]?.startMs ?? 0)}`]
+        : [],
+    ),
   );
+  const activeAreas = areas.filter(
+    (area) => !staleMarkers.has(`${area.areaId}:${area.createdAt.getTime()}`),
+  );
+  const rooms = confirmedRooms
+    .filter(
+      (room) =>
+        !options?.detectingRooms &&
+        (!regenerating || room.generation === input.generation),
+    )
+    .flatMap((room) =>
+      room.areaId ? [{ areaId: room.areaId, ranges: parseRanges(room.ranges) }] : [],
+    );
   const segments = assignSegmentAreas(timeline, rooms);
 
   const seenAreas = new Set<string>();
-  const uniqueAreas = areas.filter((area) => {
+  const uniqueAreas = activeAreas.filter((area) => {
     if (seenAreas.has(area.areaId)) {
       return false;
     }
@@ -890,7 +979,7 @@ async function loadPacket(
     walkthroughId,
     durationMs: Math.max(recordedMs, wallClockMs, spokenMs, visualMs),
     areas: uniqueAreas.map((area) => ({ id: area.areaId, label: area.label })),
-    markers: areas.map((area) => ({
+    markers: activeAreas.map((area) => ({
       areaId: area.areaId,
       label: area.label,
       atMs: Math.max(0, area.createdAt.getTime() - startedAt),
@@ -935,7 +1024,8 @@ async function loadRoomFrames(
       organizationId,
       walkthroughId,
       id: { in: frames.map((frame) => frame.id) },
-      mediaAssetId: { not: null },
+      deletedAt: null,
+      mediaAsset: { deletedAt: null },
     },
     include: { mediaAsset: true },
   });
@@ -975,6 +1065,7 @@ async function loadImages(
       where: {
         organizationId,
         walkthroughId,
+        deletedAt: null,
         kind: { in: ["PHOTO", "FRAME"] },
         contentType: "image/jpeg",
       },
@@ -1041,7 +1132,7 @@ function pickSpread<T>(items: readonly T[], cap: number): T[] {
 
 async function loadVisitMedia(organizationId: string, walkthroughId: string) {
   return getDb().mediaAsset.findMany({
-    where: { organizationId, walkthroughId, parentAssetId: null },
+    where: { organizationId, walkthroughId, parentAssetId: null, deletedAt: null },
     select: {
       kind: true,
       parentAssetId: true,
@@ -1051,20 +1142,24 @@ async function loadVisitMedia(organizationId: string, walkthroughId: string) {
 }
 
 async function waitForVisitMedia(
-  organizationId: string,
-  walkthroughId: string,
-  need: "visual" | "photos",
+  input: ScopeRevision,
+  need: "audio" | "visual" | "photos",
 ): Promise<void> {
+  const { organizationId, walkthroughId } = input;
   const started = Date.now();
   logPipeline(need === "visual" ? "scope.rooms.wait" : "scope.media.wait", {
     organizationId,
     walkthroughId,
-    need: need === "visual" ? "frames+photos" : "photos",
+    need: need === "visual" ? "frames+photos" : need,
     status: "waiting",
   });
   for (;;) {
+    await assertCurrentRevision(input);
     const assets = await loadVisitMedia(organizationId, walkthroughId);
-    if (need === "visual") {
+    if (need === "audio") {
+      if (visitAudioFailed(assets)) throw new Error("Audio processing failed.");
+      if (visitAudioReady(assets)) return;
+    } else if (need === "visual") {
       if (visitVisualFailed(assets)) {
         logPipeline(
           "scope.rooms.wait",
@@ -1110,11 +1205,11 @@ async function waitForVisitMedia(
 }
 
 async function ensureScope(
+  db: Prisma.TransactionClient,
   organizationId: string,
   walkthroughId: string,
   mock: boolean,
 ): Promise<string> {
-  const db = getDb();
   const existing = await db.scope.findFirst({ where: { organizationId, walkthroughId } });
   if (existing) {
     return existing.id;
@@ -1124,13 +1219,15 @@ async function ensureScope(
   return id;
 }
 
-async function sectionId(input: {
-  organizationId: string;
-  scopeId: string;
-  areaId: string | null;
-  label: string;
-}): Promise<string> {
-  const db = getDb();
+async function sectionId(
+  db: Prisma.TransactionClient,
+  input: {
+    organizationId: string;
+    scopeId: string;
+    areaId: string | null;
+    label: string;
+  },
+): Promise<string> {
   const existing = await db.scopeSection.findFirst({
     where: {
       organizationId: input.organizationId,
@@ -1154,17 +1251,20 @@ async function sectionId(input: {
   return id;
 }
 
-async function writeLinks(input: {
-  organizationId: string;
-  walkthroughId: string;
-  cites: Cites;
-  owner: {
-    ownerObservationId?: string;
-    ownerScopeItemId?: string;
-    ownerQuestionId?: string;
-    ownerGapId?: string;
-  };
-}): Promise<void> {
+async function writeLinks(
+  db: Prisma.TransactionClient,
+  input: {
+    organizationId: string;
+    walkthroughId: string;
+    cites: Cites;
+    owner: {
+      ownerObservationId?: string;
+      ownerScopeItemId?: string;
+      ownerQuestionId?: string;
+      ownerGapId?: string;
+    };
+  },
+): Promise<void> {
   const rows: Prisma.EvidenceLinkCreateManyInput[] = [];
   const base = {
     organizationId: input.organizationId,
@@ -1184,12 +1284,12 @@ async function writeLinks(input: {
     rows.push({ ...base, id: createId(), kind: "USER_NOTE", userObservationId });
   }
   if (rows.length > 0) {
-    await getDb().evidenceLink.createMany({ data: rows });
+    await db.evidenceLink.createMany({ data: rows });
   }
 }
 
 async function runRooms(input: {
-  payload: { organizationId: string; walkthroughId: string; generation: number };
+  payload: ScopeGeneration;
   runId: string;
   packet: EvidencePacket;
   mock: boolean;
@@ -1223,12 +1323,14 @@ async function runRooms(input: {
     nextHash: hash,
   });
   if (stage.skip) {
-    await acceptProposedRooms(where);
     return;
   }
   try {
     // Rooms already accepted are never proposed again.
-    if ((await db.roomProposal.count({ where: { ...where, status: "CONFIRMED" } })) > 0) {
+    if (
+      input.payload.evidenceRevision === 0 &&
+      (await db.roomProposal.count({ where: { ...where, status: "CONFIRMED" } })) > 0
+    ) {
       await finishStage({
         id: stage.id,
         modelId: null,
@@ -1260,6 +1362,7 @@ async function runRooms(input: {
         input.payload.walkthroughId,
         input.packet.frames,
       );
+      await assertCurrentRevision(input.payload);
       roomPacket = { ...input.packet, frames: seen.frames };
       const prompt = roomsPrompt(roomPacket);
       const live = await input.provider.generate({
@@ -1297,7 +1400,7 @@ async function runRooms(input: {
       inputTokens: tokensIn,
       outputTokens: tokensOut,
     });
-    await db.$transaction(async (tx) => {
+    const accepted = await withCurrentRevision(input.payload, async (tx) => {
       await tx.roomProposal.deleteMany({ where: { ...where, status: "PROPOSED" } });
       if (detected.length > 0) {
         await tx.roomProposal.createMany({
@@ -1318,13 +1421,20 @@ async function runRooms(input: {
           })),
         });
       }
-    });
-    const accepted = await acceptProposedRooms(where);
-    await finishStage({
-      id: stage.id,
-      modelId,
-      inputTokens: tokensIn,
-      outputTokens: tokensOut,
+      const applied = await acceptProposedRooms(
+        { ...where, generation: input.payload.generation },
+        tx,
+      );
+      await finishStage(
+        {
+          id: stage.id,
+          modelId,
+          inputTokens: tokensIn,
+          outputTokens: tokensOut,
+        },
+        tx,
+      );
+      return applied;
     });
     logPipeline("scope.rooms.accept", {
       organizationId: where.organizationId,
@@ -1353,7 +1463,7 @@ async function runRooms(input: {
 }
 
 async function runObserve(input: {
-  payload: { organizationId: string; walkthroughId: string; generation: number };
+  payload: ScopeGeneration;
   runId: string;
   packet: EvidencePacket;
   images: { mediaType: string; data: Uint8Array }[];
@@ -1419,55 +1529,63 @@ async function runObserve(input: {
       return live.value.observations;
     })();
     const ids = packetIds(input.packet);
-    const scopeId = await ensureScope(
-      input.payload.organizationId,
-      input.payload.walkthroughId,
-      input.mock,
-    );
-    const db = getDb();
-    await db.extractedObservation.deleteMany({
-      where: {
-        organizationId: input.payload.organizationId,
-        scopeId,
-        reviewState: "SUGGESTED",
-      },
-    });
-    for (const observation of observations) {
-      const grounded = groundCites(observation.cites, ids);
-      const id = createId();
-      await db.extractedObservation.create({
-        data: {
-          id,
+    await withCurrentRevision(input.payload, async (db) => {
+      const scopeId = await ensureScope(
+        db,
+        input.payload.organizationId,
+        input.payload.walkthroughId,
+        input.mock,
+      );
+      // A previous approved row can still cite a suggested observation. Keep those
+      // targets for provenance even when the observation itself no longer appears.
+      await db.extractedObservation.deleteMany({
+        where: {
           organizationId: input.payload.organizationId,
-          walkthroughId: input.payload.walkthroughId,
           scopeId,
-          areaId: knownArea(observation.areaId, ids),
-          kind: observation.kind,
-          body: observation.body,
-          modelBody: observation.body,
-          requiresReview:
-            observation.kind !== "FACT" ||
-            grounded.cites.transcriptSegmentIds.length +
-              grounded.cites.evidenceIds.length +
-              grounded.cites.measurementIds.length +
-              grounded.cites.noteIds.length ===
-              0,
-          generation: input.payload.generation,
+          reviewState: "SUGGESTED",
+          citedBy: { none: {} },
         },
       });
-      await writeLinks({
-        organizationId: input.payload.organizationId,
-        walkthroughId: input.payload.walkthroughId,
-        cites: grounded.cites,
-        owner: { ownerObservationId: id },
-      });
-    }
-    await finishStage({
-      id: stage.id,
-      modelId,
-      inputTokens: tokensIn,
-      outputTokens: tokensOut,
-      coverage: input.note,
+      for (const observation of observations) {
+        const grounded = groundCites(observation.cites, ids);
+        const id = createId();
+        await db.extractedObservation.create({
+          data: {
+            id,
+            organizationId: input.payload.organizationId,
+            walkthroughId: input.payload.walkthroughId,
+            scopeId,
+            areaId: knownArea(observation.areaId, ids),
+            kind: observation.kind,
+            body: observation.body,
+            modelBody: observation.body,
+            requiresReview:
+              observation.kind !== "FACT" ||
+              grounded.cites.transcriptSegmentIds.length +
+                grounded.cites.evidenceIds.length +
+                grounded.cites.measurementIds.length +
+                grounded.cites.noteIds.length ===
+                0,
+            generation: input.payload.generation,
+          },
+        });
+        await writeLinks(db, {
+          organizationId: input.payload.organizationId,
+          walkthroughId: input.payload.walkthroughId,
+          cites: grounded.cites,
+          owner: { ownerObservationId: id },
+        });
+      }
+      await finishStage(
+        {
+          id: stage.id,
+          modelId,
+          inputTokens: tokensIn,
+          outputTokens: tokensOut,
+          coverage: input.note,
+        },
+        db,
+      );
     });
     logPipeline("scope.stage.succeed", {
       organizationId: input.payload.organizationId,
@@ -1499,7 +1617,7 @@ async function runObserve(input: {
 }
 
 async function runScopeStage(input: {
-  payload: { organizationId: string; walkthroughId: string; generation: number };
+  payload: ScopeGeneration;
   runId: string;
   packet: EvidencePacket;
   mock: boolean;
@@ -1571,58 +1689,63 @@ async function runScopeStage(input: {
       });
     }
     const ids = packetIds(input.packet);
-    const scopeId = await ensureScope(
-      input.payload.organizationId,
-      input.payload.walkthroughId,
-      input.mock,
-    );
-    const db = getDb();
-    await db.scopeItem.deleteMany({
-      where: {
-        organizationId: input.payload.organizationId,
-        scopeId,
-        reviewState: "SUGGESTED",
-      },
-    });
-    const labels = new Map(input.packet.areas.map((area) => [area.id, area.label]));
-    for (const item of items) {
-      const areaId = knownArea(item.areaId, ids);
-      const section = await sectionId({
-        organizationId: input.payload.organizationId,
-        scopeId,
-        areaId,
-        label: areaId ? (labels.get(areaId) ?? "Area") : "General",
-      });
-      const id = createId();
-      await db.scopeItem.create({
-        data: {
-          id,
+    await withCurrentRevision(input.payload, async (db) => {
+      const scopeId = await ensureScope(
+        db,
+        input.payload.organizationId,
+        input.payload.walkthroughId,
+        input.mock,
+      );
+      await db.scopeItem.deleteMany({
+        where: {
           organizationId: input.payload.organizationId,
           scopeId,
-          sectionId: section,
-          title: item.title,
-          detail: item.detail,
-          modelTitle: item.title,
-          modelDetail: item.detail,
-          quantity: item.quantity.quantity,
-          unit: item.quantity.unit,
-          quantityOrigin: item.quantity.origin,
-          requiresReview: item.quantity.requiresReview,
-          generation: input.payload.generation,
+          reviewState: "SUGGESTED",
         },
       });
-      await writeLinks({
-        organizationId: input.payload.organizationId,
-        walkthroughId: input.payload.walkthroughId,
-        cites: item.cites,
-        owner: { ownerScopeItemId: id },
-      });
-    }
-    await finishStage({
-      id: stage.id,
-      modelId,
-      inputTokens: tokensIn,
-      outputTokens: tokensOut,
+      const labels = new Map(input.packet.areas.map((area) => [area.id, area.label]));
+      for (const item of items) {
+        const areaId = knownArea(item.areaId, ids);
+        const section = await sectionId(db, {
+          organizationId: input.payload.organizationId,
+          scopeId,
+          areaId,
+          label: areaId ? (labels.get(areaId) ?? "Area") : "General",
+        });
+        const id = createId();
+        await db.scopeItem.create({
+          data: {
+            id,
+            organizationId: input.payload.organizationId,
+            scopeId,
+            sectionId: section,
+            title: item.title,
+            detail: item.detail,
+            modelTitle: item.title,
+            modelDetail: item.detail,
+            quantity: item.quantity.quantity,
+            unit: item.quantity.unit,
+            quantityOrigin: item.quantity.origin,
+            requiresReview: item.quantity.requiresReview,
+            generation: input.payload.generation,
+          },
+        });
+        await writeLinks(db, {
+          organizationId: input.payload.organizationId,
+          walkthroughId: input.payload.walkthroughId,
+          cites: item.cites,
+          owner: { ownerScopeItemId: id },
+        });
+      }
+      await finishStage(
+        {
+          id: stage.id,
+          modelId,
+          inputTokens: tokensIn,
+          outputTokens: tokensOut,
+        },
+        db,
+      );
     });
     logPipeline("scope.stage.succeed", {
       organizationId: input.payload.organizationId,
@@ -1654,7 +1777,7 @@ async function runScopeStage(input: {
 }
 
 async function runQuestions(input: {
-  payload: { organizationId: string; walkthroughId: string; generation: number };
+  payload: ScopeGeneration;
   runId: string;
   packet: EvidencePacket;
   mock: boolean;
@@ -1712,41 +1835,46 @@ async function runQuestions(input: {
       tokensIn = live.usage.inputTokens;
       tokensOut = live.usage.outputTokens;
     }
-    const scopeId = await ensureScope(
-      input.payload.organizationId,
-      input.payload.walkthroughId,
-      input.mock,
-    );
-    const db = getDb();
-    await db.followUpQuestion.deleteMany({
-      where: { organizationId: input.payload.organizationId, scopeId, status: "OPEN" },
-    });
-    for (const question of questions) {
-      const id = createId();
-      await db.followUpQuestion.create({
-        data: {
-          id,
+    await withCurrentRevision(input.payload, async (db) => {
+      const scopeId = await ensureScope(
+        db,
+        input.payload.organizationId,
+        input.payload.walkthroughId,
+        input.mock,
+      );
+      await db.followUpQuestion.deleteMany({
+        where: { organizationId: input.payload.organizationId, scopeId, status: "OPEN" },
+      });
+      for (const question of questions) {
+        const id = createId();
+        await db.followUpQuestion.create({
+          data: {
+            id,
+            organizationId: input.payload.organizationId,
+            walkthroughId: input.payload.walkthroughId,
+            scopeId,
+            body: question.body,
+            reason: question.reason,
+            critical: question.critical,
+            generation: input.payload.generation,
+          },
+        });
+        await writeLinks(db, {
           organizationId: input.payload.organizationId,
           walkthroughId: input.payload.walkthroughId,
-          scopeId,
-          body: question.body,
-          reason: question.reason,
-          critical: question.critical,
-          generation: input.payload.generation,
+          cites: question.cites,
+          owner: { ownerQuestionId: id },
+        });
+      }
+      await finishStage(
+        {
+          id: stage.id,
+          modelId,
+          inputTokens: tokensIn,
+          outputTokens: tokensOut,
         },
-      });
-      await writeLinks({
-        organizationId: input.payload.organizationId,
-        walkthroughId: input.payload.walkthroughId,
-        cites: question.cites,
-        owner: { ownerQuestionId: id },
-      });
-    }
-    await finishStage({
-      id: stage.id,
-      modelId,
-      inputTokens: tokensIn,
-      outputTokens: tokensOut,
+        db,
+      );
     });
     logPipeline("scope.stage.succeed", {
       organizationId: input.payload.organizationId,
@@ -1776,7 +1904,7 @@ async function runQuestions(input: {
 }
 
 async function runGaps(input: {
-  payload: { organizationId: string; walkthroughId: string; generation: number };
+  payload: ScopeGeneration;
   runId: string;
   packet: EvidencePacket;
   mock: boolean;
@@ -1836,46 +1964,51 @@ async function runGaps(input: {
       tokensIn = live.usage.inputTokens;
       tokensOut = live.usage.outputTokens;
     }
-    const scopeId = await ensureScope(
-      input.payload.organizationId,
-      input.payload.walkthroughId,
-      input.mock,
-    );
-    const db = getDb();
-    await db.gapSuggestion.deleteMany({
-      where: {
-        organizationId: input.payload.organizationId,
-        scopeId,
-        reviewState: "SUGGESTED",
-        promotedScopeItemId: null,
-      },
-    });
-    for (const gap of gaps) {
-      const id = createId();
-      await db.gapSuggestion.create({
-        data: {
-          id,
+    await withCurrentRevision(input.payload, async (db) => {
+      const scopeId = await ensureScope(
+        db,
+        input.payload.organizationId,
+        input.payload.walkthroughId,
+        input.mock,
+      );
+      await db.gapSuggestion.deleteMany({
+        where: {
           organizationId: input.payload.organizationId,
-          walkthroughId: input.payload.walkthroughId,
           scopeId,
-          areaId: gap.areaId,
-          title: gap.title,
-          detail: gap.detail,
-          generation: input.payload.generation,
+          reviewState: "SUGGESTED",
+          promotedScopeItemId: null,
         },
       });
-      await writeLinks({
-        organizationId: input.payload.organizationId,
-        walkthroughId: input.payload.walkthroughId,
-        cites: gap.cites,
-        owner: { ownerGapId: id },
-      });
-    }
-    await finishStage({
-      id: stage.id,
-      modelId,
-      inputTokens: tokensIn,
-      outputTokens: tokensOut,
+      for (const gap of gaps) {
+        const id = createId();
+        await db.gapSuggestion.create({
+          data: {
+            id,
+            organizationId: input.payload.organizationId,
+            walkthroughId: input.payload.walkthroughId,
+            scopeId,
+            areaId: gap.areaId,
+            title: gap.title,
+            detail: gap.detail,
+            generation: input.payload.generation,
+          },
+        });
+        await writeLinks(db, {
+          organizationId: input.payload.organizationId,
+          walkthroughId: input.payload.walkthroughId,
+          cites: gap.cites,
+          owner: { ownerGapId: id },
+        });
+      }
+      await finishStage(
+        {
+          id: stage.id,
+          modelId,
+          inputTokens: tokensIn,
+          outputTokens: tokensOut,
+        },
+        db,
+      );
     });
     logPipeline("scope.stage.succeed", {
       organizationId: input.payload.organizationId,
@@ -1905,7 +2038,7 @@ async function runGaps(input: {
 }
 
 async function runChecks(input: {
-  payload: { organizationId: string; walkthroughId: string; generation: number };
+  payload: ScopeGeneration;
   runId: string;
   packet: EvidencePacket;
 }): Promise<void> {
@@ -1933,52 +2066,95 @@ async function runChecks(input: {
     stage: "checks",
   });
   try {
-    const db = getDb();
-    const scope = await db.scope.findFirst({
-      where: {
-        organizationId: input.payload.organizationId,
-        walkthroughId: input.payload.walkthroughId,
-      },
-      include: { items: true, questions: true, observations: true },
-    });
-    const checks = reviewChecks({
-      items: (scope?.items ?? []).map((item) => ({
-        title: item.title,
-        areaId: null,
-        quantity: item.quantity?.toString() ?? null,
-        requiresReview: item.requiresReview,
-      })),
-      measurements: input.packet.measurements,
-      questions: (scope?.questions ?? []).map((question) => ({
-        body: question.body,
-        critical: question.critical,
-        status: question.status,
-      })),
-      assumptions: (scope?.observations ?? [])
-        .filter((observation) => observation.kind === "ASSUMPTION")
-        .map((observation) => ({
-          body: observation.body,
-          reviewState: observation.reviewState,
-        })),
-      droppedUnknown: 0,
-    });
-    if (scope) {
-      await db.scopeCheck.deleteMany({
-        where: { organizationId: input.payload.organizationId, scopeId: scope.id },
+    const checks = await withCurrentRevision(input.payload, async (db) => {
+      const observationStage = await db.aiStageRun.findFirst({
+        where: {
+          organizationId: input.payload.organizationId,
+          walkthroughId: input.payload.walkthroughId,
+          generation: { lte: input.payload.generation },
+          run: { evidenceRevision: input.payload.evidenceRevision },
+          stage: "OBSERVE",
+          status: "SUCCEEDED",
+        },
+        orderBy: { generation: "desc" },
+        select: { generation: true },
       });
-      if (checks.length > 0) {
-        await db.scopeCheck.createMany({
-          data: checks.map((check) => ({
-            id: createId(),
-            organizationId: input.payload.organizationId,
-            scopeId: scope.id,
-            code: check.code,
-            message: check.message,
+      const scope = await db.scope.findFirst({
+        where: {
+          organizationId: input.payload.organizationId,
+          walkthroughId: input.payload.walkthroughId,
+        },
+        include: {
+          items: {
+            include: {
+              evidenceLinks: { where: deletedEvidenceCite },
+              promotedFrom: {
+                include: { evidenceLinks: { where: deletedEvidenceCite } },
+              },
+            },
+          },
+          questions: { where: { evidenceLinks: { none: deletedEvidenceCite } } },
+          observations: {
+            where: {
+              evidence: { none: deletedEvidenceCite },
+              ...(observationStage
+                ? {
+                    OR: [
+                      { reviewState: { not: "SUGGESTED" } },
+                      { generation: observationStage.generation },
+                    ],
+                  }
+                : {}),
+            },
+          },
+        },
+      });
+      const checks = reviewChecks({
+        items: (scope?.items ?? []).map((item) => ({
+          title: item.title,
+          areaId: null,
+          quantity: item.quantity?.toString() ?? null,
+          requiresReview:
+            item.requiresReview ||
+            item.evidenceLinks.length > 0 ||
+            (item.promotedFrom?.evidenceLinks.length ?? 0) > 0,
+        })),
+        measurements: input.packet.measurements,
+        questions: (scope?.questions ?? []).map((question) => ({
+          body: question.body,
+          critical: question.critical,
+          status: question.status,
+        })),
+        assumptions: (scope?.observations ?? [])
+          .filter((observation) => observation.kind === "ASSUMPTION")
+          .map((observation) => ({
+            body: observation.body,
+            reviewState: observation.reviewState,
           })),
+        droppedUnknown: 0,
+      });
+      if (scope) {
+        await db.scopeCheck.deleteMany({
+          where: { organizationId: input.payload.organizationId, scopeId: scope.id },
         });
+        if (checks.length > 0) {
+          await db.scopeCheck.createMany({
+            data: checks.map((check) => ({
+              id: createId(),
+              organizationId: input.payload.organizationId,
+              scopeId: scope.id,
+              code: check.code,
+              message: check.message,
+            })),
+          });
+        }
       }
-    }
-    await finishStage({ id: stage.id, modelId: null, inputTokens: 0, outputTokens: 0 });
+      await finishStage(
+        { id: stage.id, modelId: null, inputTokens: 0, outputTokens: 0 },
+        db,
+      );
+      return checks;
+    });
     logPipeline("scope.stage.succeed", {
       organizationId: input.payload.organizationId,
       walkthroughId: input.payload.walkthroughId,

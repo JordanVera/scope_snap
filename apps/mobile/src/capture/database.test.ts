@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { expect, it, vi } from "vitest";
-import { schemaV1 } from "./schema";
+import { schemaV1, schemaVersion } from "./schema";
 import { getDatabase } from "./database";
 
 const sqlite = new DatabaseSync(":memory:");
@@ -55,7 +55,9 @@ it("adds uploads_marked when a phone is already marked schema version 3", () => 
       .map((row) => (row as { name: string }).name),
   ).toContain("uploads_marked");
   expect(sqlite.prepare("SELECT version FROM schema_meta WHERE id = 1").get()).toEqual({
-    version: 4,
+    version: schemaVersion,
   });
+  expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'evidence_removals'").get())
+    .toMatchObject({ name: "evidence_removals" });
   sqlite.close();
 });

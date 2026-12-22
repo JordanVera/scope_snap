@@ -127,6 +127,9 @@ export const uploadCreateSchema = z
     if (value.kind !== "photo" && !value.segmentId) {
       context.addIssue({ code: "custom", message: "A recording upload needs the segment id." });
     }
+    if (value.kind === "photo" ? value.segmentId !== null : value.captureEntryId !== null) {
+      context.addIssue({ code: "custom", message: "The upload can only belong to one capture." });
+    }
   });
 
 export const uploadPartSchema = z.object({
@@ -182,6 +185,17 @@ export const galleryItemSchema = z.object({
   audioUrl: z.string().nullable(),
 });
 
+const evidenceRevisionSchema = z.number().int().nonnegative();
+export const removableEvidenceSchema = z.object({
+  id: idSchema,
+  kind: z.enum(["video", "photo"]),
+});
+export const removeEvidenceSchema = z.object({
+  walkthroughId: idSchema,
+  items: z.array(removableEvidenceSchema).min(1).max(500),
+});
+export const removeEvidenceResultSchema = z.object({ evidenceRevision: evidenceRevisionSchema });
+
 export const projectGallerySchema = z.object({
   storageConfigured: z.boolean(),
   processingConfigured: z.boolean(),
@@ -193,6 +207,9 @@ export const projectGallerySchema = z.object({
       endedAt: isoDateTimeSchema.nullable(),
       interrupted: z.boolean(),
       uploadsCompletedAt: isoDateTimeSchema.nullable(),
+      evidenceRevision: evidenceRevisionSchema,
+      processedEvidenceRevision: evidenceRevisionSchema,
+      deletedEvidence: z.array(removableEvidenceSchema),
       items: z.array(galleryItemSchema),
     }),
   ),
@@ -206,3 +223,5 @@ export type UploadComplete = z.infer<typeof uploadCompleteSchema>;
 export type UploadCompleteResult = z.infer<typeof uploadCompleteResultSchema>;
 export type ProcessingSnapshot = z.infer<typeof processingSnapshotSchema>;
 export type ProjectGallery = z.infer<typeof projectGallerySchema>;
+export type RemoveEvidence = z.infer<typeof removeEvidenceSchema>;
+export type RemoveEvidenceResult = z.infer<typeof removeEvidenceResultSchema>;

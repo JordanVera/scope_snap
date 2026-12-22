@@ -1,6 +1,6 @@
 import { createId } from "@scopesnap/domain";
 import { roleHasPermission } from "@scopesnap/auth";
-import { getDb } from "@scopesnap/db";
+import { getDb, type Prisma } from "@scopesnap/db";
 import {
   assertUploadAllowed,
   getStorageClient,
@@ -23,10 +23,20 @@ import type {
   UploadCreate,
   UploadTarget,
 } from "@scopesnap/validators";
-import { processingSnapshotSchema, uploadCompleteResultSchema, uploadTargetSchema } from "@scopesnap/validators";
+import {
+  processingSnapshotSchema,
+  uploadCompleteResultSchema,
+  uploadTargetSchema,
+} from "@scopesnap/validators";
 import { TRPCError } from "@trpc/server";
+import {
+  lockObjectWrite,
+  lockWalkthrough,
+  mediaWriteTransactionOptions,
+  planObjectWrite,
+} from "./evidence-storage";
 import type { Actor } from "./records";
-import { badRequest, isUniqueViolation, notFound, writeAudit } from "./records";
+import { badRequest, isUniqueViolation, notFound } from "./records";
 
 const stageToEnum = {
   probe: "PROBE",
@@ -35,7 +45,10 @@ const stageToEnum = {
   frames: "FRAMES",
 } as const;
 
-const enumToStage: Record<(typeof stageToEnum)[ProcessingStageName], ProcessingStageName> = {
+const enumToStage: Record<
+  (typeof stageToEnum)[ProcessingStageName],
+  ProcessingStageName
+> = {
   PROBE: "probe",
   THUMBNAIL: "thumbnail",
   AUDIO: "audio",
@@ -111,6 +124,7 @@ export async function resumePendingMedia(input: {
       organizationId: input.organizationId,
       walkthroughId: input.walkthroughId,
       parentAssetId: null,
+      deletedAt: null,
     },
     include: { jobs: true },
   });
@@ -136,8 +150,8 @@ export async function resumePendingMedia(input: {
         mediaAssetId: asset.id,
       });
       if (queued === "queued") {
-        await db.mediaAsset.update({
-          where: { id: asset.id },
+        await db.mediaAsset.updateMany({
+          where: { id: asset.id, deletedAt: null },
           data: { processingEnqueuedAt: new Date() },
         });
       }
@@ -158,6 +172,7 @@ export async function retryFailedVisitMedia(input: {
       organizationId: input.organizationId,
       walkthroughId: input.walkthroughId,
       parentAssetId: null,
+      deletedAt: null,
     },
     include: { jobs: true },
   });
@@ -173,8 +188,8 @@ export async function retryFailedVisitMedia(input: {
       },
       data: { status: "PENDING", lastError: null },
     });
-    await db.mediaAsset.update({
-      where: { id: asset.id },
+    await db.mediaAsset.updateMany({
+      where: { id: asset.id, deletedAt: null },
       data: { processingEnqueuedAt: null },
     });
     if (!process.env.TRIGGER_SECRET_KEY) {
@@ -186,8 +201,8 @@ export async function retryFailedVisitMedia(input: {
         mediaAssetId: asset.id,
       });
       if (queued === "queued") {
-        await db.mediaAsset.update({
-          where: { id: asset.id },
+        await db.mediaAsset.updateMany({
+          where: { id: asset.id, deletedAt: null },
           data: { processingEnqueuedAt: new Date() },
         });
       }
@@ -197,7 +212,9 @@ export async function retryFailedVisitMedia(input: {
   }
 }
 
-function jobStatus(status: "PENDING" | "SUCCEEDED" | "FAILED"): "pending" | "succeeded" | "failed" {
+function jobStatus(
+  status: "PENDING" | "SUCCEEDED" | "FAILED",
+): "pending" | "succeeded" | "failed" {
   if (status === "SUCCEEDED") {
     return "succeeded";
   }
@@ -207,9 +224,12 @@ function jobStatus(status: "PENDING" | "SUCCEEDED" | "FAILED"): "pending" | "suc
   return "pending";
 }
 
-export async function readProcessing(actor: Actor, assetId: string): Promise<ProcessingSnapshot> {
+export async function readProcessing(
+  actor: Actor,
+  assetId: string,
+): Promise<ProcessingSnapshot> {
   const asset = await getDb().mediaAsset.findFirst({
-    where: { id: assetId, organizationId: actor.organizationId },
+    where: { id: assetId, organizationId: actor.organizationId, deletedAt: null },
     include: { jobs: { orderBy: { createdAt: "asc" } } },
   });
   if (!asset) {
@@ -230,11 +250,14 @@ export async function readProcessing(actor: Actor, assetId: string): Promise<Pro
   });
 }
 
-export async function ensureProcessing(actor: Actor, assetId: string): Promise<ProcessingSnapshot> {
+export async function ensureProcessing(
+  actor: Actor,
+  assetId: string,
+): Promise<ProcessingSnapshot> {
   assertCapture(actor);
   const db = getDb();
   const asset = await db.mediaAsset.findFirst({
-    where: { id: assetId, organizationId: actor.organizationId },
+    where: { id: assetId, organizationId: actor.organizationId, deletedAt: null },
     include: { jobs: true },
   });
   if (!asset) {
@@ -247,8 +270,8 @@ export async function ensureProcessing(actor: Actor, assetId: string): Promise<P
       mediaAssetId: asset.id,
     });
     if (queued === "queued") {
-      await db.mediaAsset.update({
-        where: { id: asset.id },
+      await db.mediaAsset.updateMany({
+        where: { id: asset.id, deletedAt: null },
         data: { processingEnqueuedAt: new Date() },
       });
     }
@@ -256,11 +279,14 @@ export async function ensureProcessing(actor: Actor, assetId: string): Promise<P
   return readProcessing(actor, assetId);
 }
 
-export async function retryProcessing(actor: Actor, assetId: string): Promise<ProcessingSnapshot> {
+export async function retryProcessing(
+  actor: Actor,
+  assetId: string,
+): Promise<ProcessingSnapshot> {
   assertCapture(actor);
   const db = getDb();
   const asset = await db.mediaAsset.findFirst({
-    where: { id: assetId, organizationId: actor.organizationId },
+    where: { id: assetId, organizationId: actor.organizationId, deletedAt: null },
     include: { jobs: true },
   });
   if (!asset) {
@@ -274,71 +300,81 @@ export async function retryProcessing(actor: Actor, assetId: string): Promise<Pr
     },
     data: { status: "PENDING", lastError: null },
   });
-  await db.mediaAsset.update({
-    where: { id: asset.id },
+  await db.mediaAsset.updateMany({
+    where: { id: asset.id, deletedAt: null },
     data: { processingEnqueuedAt: null },
   });
   return ensureProcessing(actor, assetId);
 }
 
-async function targetForCompleted(upload: {
-  id: string;
-  mediaAssetId: string | null;
-  organizationId: string;
-}): Promise<UploadTarget> {
+async function targetForCompleted(
+  tx: Prisma.TransactionClient,
+  upload: {
+    id: string;
+    mediaAssetId: string | null;
+    organizationId: string;
+  },
+): Promise<UploadTarget> {
   if (!upload.mediaAssetId) {
     badRequest("The upload is not complete.");
   }
-  const asset = await getDb().mediaAsset.findFirst({
-    where: { id: upload.mediaAssetId, organizationId: upload.organizationId },
+  const asset = await tx.mediaAsset.findFirst({
+    where: {
+      id: upload.mediaAssetId,
+      organizationId: upload.organizationId,
+      deletedAt: null,
+    },
     select: { processingEnqueuedAt: true },
   });
+  if (!asset) {
+    notFound();
+  }
   return uploadTargetSchema.parse({
     uploadId: upload.id,
     status: "completed",
     assetId: upload.mediaAssetId,
     partSize: partSizeBytes,
     parts: [],
-    processing: asset?.processingEnqueuedAt ? "queued" : "not_configured",
+    processing: asset.processingEnqueuedAt ? "queued" : "not_configured",
   });
 }
 
-export async function createMediaUpload(actor: Actor, input: UploadCreate): Promise<UploadTarget> {
-  assertCapture(actor);
-  const db = getDb();
-  const walkthrough = await db.walkthrough.findFirst({
-    where: { id: input.walkthroughId, organizationId: actor.organizationId },
-    select: { id: true },
-  });
-  if (!walkthrough) {
-    notFound();
-  }
-
+async function assertActiveCapture(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  input: {
+    walkthroughId: string;
+    segmentId: string | null;
+    captureEntryId: string | null;
+  },
+  kind: "VIDEO" | "VOICE" | "PHOTO",
+) {
   if (input.segmentId) {
-    const segment = await db.walkthroughSegment.findFirst({
+    const segment = await tx.walkthroughSegment.findFirst({
       where: {
         id: input.segmentId,
-        organizationId: actor.organizationId,
+        organizationId,
         walkthroughId: input.walkthroughId,
+        deletedAt: null,
       },
       select: { kind: true },
     });
     if (!segment) {
       notFound();
     }
-    const expected = input.kind === "voice" ? "VOICE" : "VIDEO";
-    if (segment.kind !== expected) {
+    if (kind !== "PHOTO" && segment.kind !== kind) {
       badRequest("The file type does not match the capture.");
     }
   }
 
   if (input.captureEntryId) {
-    const evidence = await db.evidenceReference.findFirst({
+    const evidence = await tx.evidenceReference.findFirst({
       where: {
         id: input.captureEntryId,
-        organizationId: actor.organizationId,
+        organizationId,
         walkthroughId: input.walkthroughId,
         kind: "PHOTO",
+        deletedAt: null,
       },
       select: { id: true },
     });
@@ -346,126 +382,115 @@ export async function createMediaUpload(actor: Actor, input: UploadCreate): Prom
       notFound();
     }
   }
+}
 
-  const existing = await db.mediaUpload.findUnique({
-    where: {
-      organizationId_idempotencyKey: {
-        organizationId: actor.organizationId,
-        idempotencyKey: input.idempotencyKey,
-      },
-    },
-  });
-  if (existing) {
-    if (existing.organizationId !== actor.organizationId) {
-      notFound();
-    }
-    if (existing.status === "COMPLETED") {
-      return targetForCompleted(existing);
-    }
-    try {
-      const storage = getStorageClient();
-      const parts = planPartRanges(existing.byteSize);
-      const signed = await Promise.all(
-        parts.map(async (part) => {
-          const target = await storage.presignUploadPart({
-            key: existing.objectKey,
-            uploadId: existing.multipartUploadId,
-            partNumber: part.partNumber,
-            expiresInSeconds: uploadUrlSeconds,
-          });
-          return { partNumber: part.partNumber, url: target.url };
-        }),
-      );
-      return uploadTargetSchema.parse({
-        uploadId: existing.id,
-        status: "open",
-        assetId: existing.mediaAssetId,
-        partSize: partSizeBytes,
-        parts: signed,
-        processing: null,
+async function targetForOpen(upload: {
+  id: string;
+  objectKey: string;
+  multipartUploadId: string;
+  byteSize: number;
+}): Promise<UploadTarget> {
+  const storage = getStorageClient();
+  const parts = await Promise.all(
+    planPartRanges(upload.byteSize).map(async ({ partNumber }) => {
+      const target = await storage.presignUploadPart({
+        key: upload.objectKey,
+        uploadId: upload.multipartUploadId,
+        partNumber,
+        expiresInSeconds: uploadUrlSeconds,
       });
-    } catch (error) {
-      storageError(error);
-    }
-  }
+      return { partNumber, url: target.url };
+    }),
+  );
+  return uploadTargetSchema.parse({
+    uploadId: upload.id,
+    status: "open",
+    assetId: null,
+    partSize: partSizeBytes,
+    parts,
+    processing: null,
+  });
+}
 
-  try {
-    assertUploadAllowed(input.contentType, input.byteSize);
-  } catch (error) {
-    storageError(error);
-  }
-
-  const uploadId = createId();
-  const objectKey = originalObjectKey({
+export async function createMediaUpload(
+  actor: Actor,
+  input: UploadCreate,
+): Promise<UploadTarget> {
+  assertCapture(actor);
+  const db = getDb();
+  const visit = {
     organizationId: actor.organizationId,
     walkthroughId: input.walkthroughId,
-    uploadId,
-  });
-  let multipartUploadId = "";
+  };
+  const kind =
+    input.kind === "video" ? "VIDEO" : input.kind === "voice" ? "VOICE" : "PHOTO";
+  await assertActiveCapture(db, visit.organizationId, input, kind);
+  const uploadId = createId();
+  const objectKey = originalObjectKey({ ...visit, uploadId });
   try {
-    const storage = getStorageClient();
-    const opened = await storage.createMultipartUpload({
-      key: objectKey,
-      contentType: input.contentType,
-    });
-    multipartUploadId = opened.uploadId;
-    const parts = planPartRanges(input.byteSize);
-    const signed = await Promise.all(
-      parts.map(async (part) => {
-        const target = await storage.presignUploadPart({
-          key: objectKey,
-          uploadId: opened.uploadId,
-          partNumber: part.partNumber,
-          expiresInSeconds: uploadUrlSeconds,
-        });
-        return { partNumber: part.partNumber, url: target.url };
-      }),
-    );
-    try {
-      await db.mediaUpload.create({
+    assertUploadAllowed(input.contentType, input.byteSize);
+    await planObjectWrite({ ...visit, objectKey, multipart: true });
+    return await db.$transaction(async (tx) => {
+      if (
+        !(await lockWalkthrough(tx, visit)) ||
+        !(await lockObjectWrite(tx, objectKey))
+      ) {
+        notFound();
+      }
+      await assertActiveCapture(tx, visit.organizationId, input, kind);
+      const existing = await tx.mediaUpload.findUnique({
+        where: {
+          organizationId_idempotencyKey: {
+            organizationId: visit.organizationId,
+            idempotencyKey: input.idempotencyKey,
+          },
+        },
+      });
+      if (existing) {
+        if (
+          existing.walkthroughId !== visit.walkthroughId ||
+          existing.segmentId !== input.segmentId ||
+          existing.captureEntryId !== input.captureEntryId ||
+          existing.kind !== kind
+        ) {
+          badRequest("That idempotency key was already used.");
+        }
+        if (existing.status === "ABANDONED") {
+          notFound();
+        }
+        await tx.mediaStorageCleanup.delete({ where: { objectKey } });
+        return existing.status === "COMPLETED"
+          ? targetForCompleted(tx, existing)
+          : targetForOpen(existing);
+      }
+      const opened = await getStorageClient().createMultipartUpload({
+        key: objectKey,
+        contentType: input.contentType,
+      });
+      const upload = await tx.mediaUpload.create({
         data: {
+          ...visit,
           id: uploadId,
-          organizationId: actor.organizationId,
-          walkthroughId: input.walkthroughId,
           segmentId: input.segmentId,
           captureEntryId: input.captureEntryId,
           idempotencyKey: input.idempotencyKey,
-          kind: input.kind === "video" ? "VIDEO" : input.kind === "voice" ? "VOICE" : "PHOTO",
+          kind,
           contentType: input.contentType,
           byteSize: input.byteSize,
           objectKey,
-          multipartUploadId,
+          multipartUploadId: opened.uploadId,
           status: "OPEN",
         },
       });
-    } catch (error) {
-      await storage.abortMultipartUpload({ key: objectKey, uploadId: multipartUploadId }).catch(() => undefined);
-      if (isUniqueViolation(error)) {
-        const raced = await db.mediaUpload.findUnique({
-          where: {
-            organizationId_idempotencyKey: {
-              organizationId: actor.organizationId,
-              idempotencyKey: input.idempotencyKey,
-            },
-          },
-        });
-        if (raced) {
-          return createMediaUpload(actor, input);
-        }
-      }
-      throw error;
-    }
-    return uploadTargetSchema.parse({
-      uploadId,
-      status: "open",
-      assetId: null,
-      partSize: partSizeBytes,
-      parts: signed,
-      processing: null,
-    });
+      await tx.mediaStorageCleanup.delete({ where: { objectKey } });
+      return targetForOpen(upload);
+    }, mediaWriteTransactionOptions);
   } catch (error) {
     if (error instanceof TRPCError) {
       throw error;
+    }
+    if (isUniqueViolation(error)) {
+      return createMediaUpload(actor, input);
     }
     storageError(error);
   }
@@ -478,47 +503,64 @@ export async function completeMediaUpload(
 ): Promise<UploadCompleteResult> {
   assertCapture(actor);
   const db = getDb();
-  const upload = await db.mediaUpload.findFirst({
+  const found = await db.mediaUpload.findFirst({
     where: { id: uploadId, organizationId: actor.organizationId },
+    select: { walkthroughId: true },
   });
-  if (!upload) {
+  if (!found) {
     notFound();
   }
-  if (upload.status === "COMPLETED" && upload.mediaAssetId) {
-    const completed = await targetForCompleted(upload);
-    return uploadCompleteResultSchema.parse({
-      assetId: upload.mediaAssetId,
-      processing: completed.processing ?? "not_configured",
+  const visit = {
+    organizationId: actor.organizationId,
+    walkthroughId: found.walkthroughId,
+  };
+  const outcome = await db.$transaction(async (tx) => {
+    if (!(await lockWalkthrough(tx, visit))) {
+      notFound();
+    }
+    const upload = await tx.mediaUpload.findFirst({
+      where: { id: uploadId, ...visit },
     });
-  }
-  if (upload.status !== "OPEN") {
-    badRequest("The upload is not open.");
-  }
+    if (!upload || upload.status === "ABANDONED") {
+      notFound();
+    }
+    await assertActiveCapture(tx, visit.organizationId, upload, upload.kind);
+    if (upload.status === "COMPLETED" && upload.mediaAssetId) {
+      const completed = await targetForCompleted(tx, upload);
+      return {
+        assetId: upload.mediaAssetId,
+        replayed: true,
+        processing: completed.processing ?? "not_configured",
+      } as const;
+    }
+    if (upload.status !== "OPEN") {
+      badRequest("The upload is not open.");
+    }
 
-  const expected = planPartRanges(upload.byteSize);
-  const received = new Map(input.parts.map((part) => [part.partNumber, part.etag]));
-  if (received.size !== expected.length || expected.some((part) => !received.has(part.partNumber))) {
-    badRequest("The upload parts do not match the file.");
-  }
+    const expected = planPartRanges(upload.byteSize);
+    const received = new Map(input.parts.map((part) => [part.partNumber, part.etag]));
+    if (
+      received.size !== expected.length ||
+      expected.some((part) => !received.has(part.partNumber))
+    ) {
+      badRequest("The upload parts do not match the file.");
+    }
 
-  let etag = "";
-  try {
-    const storage = getStorageClient();
-    const completed = await storage.completeMultipartUpload({
-      key: upload.objectKey,
-      uploadId: upload.multipartUploadId,
-      parts: input.parts,
-    });
-    etag = completed.etag;
-  } catch (error) {
-    storageError(error);
-  }
+    let etag = "";
+    try {
+      const completed = await getStorageClient().completeMultipartUpload({
+        key: upload.objectKey,
+        uploadId: upload.multipartUploadId,
+        parts: input.parts,
+      });
+      etag = completed.etag;
+    } catch (error) {
+      storageError(error);
+    }
 
-  const assetId = createId();
-  const kind: UploadKindName = upload.kind === "VIDEO" ? "video" : upload.kind === "VOICE" ? "voice" : "photo";
-  const mediaKind = upload.kind === "VIDEO" ? "VIDEO" : upload.kind === "VOICE" ? "VOICE" : "PHOTO";
-
-  await db.$transaction(async (tx) => {
+    const assetId = createId();
+    const kind: UploadKindName =
+      upload.kind === "VIDEO" ? "video" : upload.kind === "VOICE" ? "voice" : "photo";
     await tx.mediaAsset.create({
       data: {
         id: assetId,
@@ -526,7 +568,7 @@ export async function completeMediaUpload(
         walkthroughId: upload.walkthroughId,
         segmentId: upload.segmentId,
         captureEntryId: upload.captureEntryId,
-        kind: mediaKind,
+        kind: upload.kind,
         objectKey: upload.objectKey,
         contentType: upload.contentType,
         byteSize: upload.byteSize,
@@ -550,6 +592,7 @@ export async function completeMediaUpload(
           id: upload.captureEntryId,
           organizationId: actor.organizationId,
           kind: "PHOTO",
+          deletedAt: null,
         },
         data: { mediaAssetId: assetId },
       });
@@ -558,7 +601,23 @@ export async function completeMediaUpload(
       where: { id: upload.id },
       data: { status: "COMPLETED", mediaAssetId: assetId, completedAt: new Date() },
     });
-  });
+    await tx.auditLog.create({
+      data: {
+        id: createId(),
+        organizationId: actor.organizationId,
+        actorUserId: actor.userId,
+        action: "media.upload.complete",
+        resourceType: "MediaAsset",
+        resourceId: assetId,
+      },
+    });
+    return { assetId, replayed: false } as const;
+  }, mediaWriteTransactionOptions);
+
+  const { assetId } = outcome;
+  if (outcome.replayed) {
+    return uploadCompleteResultSchema.parse({ assetId, processing: outcome.processing });
+  }
 
   let processing: "queued" | "not_configured" = "not_configured";
   if (process.env.TRIGGER_SECRET_KEY) {
@@ -568,8 +627,8 @@ export async function completeMediaUpload(
         mediaAssetId: assetId,
       });
       if (processing === "queued") {
-        await db.mediaAsset.update({
-          where: { id: assetId },
+        await db.mediaAsset.updateMany({
+          where: { id: assetId, deletedAt: null },
           data: { processingEnqueuedAt: new Date() },
         });
       }
@@ -577,14 +636,6 @@ export async function completeMediaUpload(
       processing = "not_configured";
     }
   }
-
-  await writeAudit({
-    organizationId: actor.organizationId,
-    actorUserId: actor.userId,
-    action: "media.upload.complete",
-    resourceType: "MediaAsset",
-    resourceId: assetId,
-  });
 
   return uploadCompleteResultSchema.parse({ assetId, processing });
 }

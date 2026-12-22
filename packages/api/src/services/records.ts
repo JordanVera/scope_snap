@@ -23,14 +23,17 @@ export function iso(value: Date): string {
   return value.toISOString();
 }
 
-export async function writeAudit(input: {
-  organizationId: string;
-  actorUserId: string | null;
-  action: string;
-  resourceType: string;
-  resourceId: string;
-}) {
-  await getDb().auditLog.create({
+export async function writeAudit(
+  input: {
+    organizationId: string;
+    actorUserId: string | null;
+    action: string;
+    resourceType: string;
+    resourceId: string;
+  },
+  db = getDb() as Pick<ReturnType<typeof getDb>, "auditLog">,
+) {
+  await db.auditLog.create({
     data: {
       id: createId(),
       organizationId: input.organizationId,

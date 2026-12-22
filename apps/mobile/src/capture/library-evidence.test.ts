@@ -1,12 +1,36 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
-import { inspectEvidence, saveLibraryEvidence } from "./library-evidence";
+import { inspectEvidence, pickEvidence, saveLibraryEvidence } from "./library-evidence";
 import { listTimeline, visitUploadsRemaining } from "./repository";
 import { getDatabase } from "./database";
-import { deleteCommittedFile } from "./files";
+import { deleteCommittedFile, discardEvidenceCacheCopy } from "./files";
 
 // Run the actual migrations, SQL and transactions, replacing only native APIs.
 const sqlite = new DatabaseSync(":memory:");
+const picker = vi.hoisted(() => ({
+  launchImageLibraryAsync: vi.fn(),
+  manipulate: vi.fn(),
+  deleteCacheFile: vi.fn(),
+}));
+vi.mock("expo-image-picker", () => ({
+  launchImageLibraryAsync: picker.launchImageLibraryAsync,
+  requestMediaLibraryPermissionsAsync: async () => ({ granted: true }),
+  UIImagePickerPreferredAssetRepresentationMode: { Compatible: "compatible" },
+  VideoExportPreset: { HighestQuality: 1 },
+}));
+vi.mock("expo-image-manipulator", () => ({
+  ImageManipulator: { manipulate: picker.manipulate },
+  SaveFormat: { JPEG: "jpeg" },
+}));
+vi.mock("expo-file-system", () => ({
+  Paths: { cache: { uri: "file:///cache/" } },
+  File: class {
+    size = 1024;
+    exists = true;
+    constructor(private uri: string) {}
+    delete() { picker.deleteCacheFile(this.uri); }
+  },
+}));
 vi.mock("expo-sqlite", () => ({
   openDatabaseSync: () => ({
     execSync: (sql: string) => sqlite.exec(sql),
@@ -35,7 +59,8 @@ vi.mock("expo-sqlite", () => ({
     },
   }),
 }));
-vi.mock("./files", () => ({
+vi.mock("./files", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./files")>(),
   commitCaptureFile: async (id: string, uri: string) =>
     `walkthroughs/${id}/${uri.split("/").pop()}`,
   deleteCommittedFile: vi.fn(),
@@ -126,4 +151,30 @@ it("accepts the exact limits but rejects unsupported, empty, oversized or durati
   expect(inspectEvidence(photo, 30 * 1024 ** 2 + 1)).toContain("30 MiB");
   expect(inspectEvidence(video, 1024 ** 3 + 1)).toContain("1 GiB");
   expect(inspectEvidence({ ...video, duration: null }, 12)).toContain("duration");
+});
+
+it("normalizes iPhone HEIC and PNG picks and only clears app-owned temporary files", async () => {
+  const heic = "file:///cache/ImagePicker/picked.heic";
+  const png = "file:///cache/ImagePicker/picked.png";
+  const normalized = "file:///cache/ImageManipulator/normalized.jpg";
+  picker.launchImageLibraryAsync.mockResolvedValue({
+    assets: [
+      { ...photo, uri: heic, mimeType: "image/heic" },
+      { ...photo, uri: png, mimeType: "image/png" },
+      video,
+    ],
+  });
+  const saveAsync = vi.fn().mockResolvedValue({ uri: normalized });
+  picker.manipulate.mockReturnValue({ renderAsync: async () => ({ saveAsync }) });
+  const result = await pickEvidence({ normalizePhotos: true });
+
+  expect(result.errors).toEqual([]);
+  expect(result.files.map(({ kind }) => kind)).toEqual(["photo", "photo", "video"]);
+  expect(picker.manipulate.mock.calls).toEqual([[heic], [png]]);
+  expect(saveAsync).toHaveBeenCalledWith({ format: "jpeg", compress: 0.9 });
+  expect(picker.deleteCacheFile.mock.calls).toEqual([[heic], [png]]);
+  discardEvidenceCacheCopy("ph://original");
+  discardEvidenceCacheCopy("file:///Photos/original.jpg");
+  discardEvidenceCacheCopy(normalized);
+  expect(picker.deleteCacheFile.mock.calls).toEqual([[heic], [png], [normalized]]);
 });

@@ -3,11 +3,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import "./load-env";
-import { autoPrepareScope, errorName, logPipeline } from "@scopesnap/api";
+import {
+  autoPrepareScope,
+  errorName,
+  logPipeline,
+  persistMediaDerivative,
+} from "@scopesnap/api";
 import { createId } from "@scopesnap/domain";
 import { getDb } from "@scopesnap/db";
 import {
-  derivedObjectKey,
   getStorageClient,
   stageAction,
   stagesForUploadKind,
@@ -103,6 +107,7 @@ async function extractFrame(input: {
       segmentId: input.segmentId,
       kind: "FRAME",
       offsetMs: input.offsetMs,
+      deletedAt: null,
     },
     select: { id: true },
   });
@@ -122,91 +127,17 @@ async function extractFrame(input: {
     "1",
     output,
   ]);
-  const objectKey = derivedObjectKey({
+  const saved = await persistMediaDerivative({
     organizationId: input.organizationId,
     walkthroughId: input.walkthroughId,
-    assetId: frameId,
-  });
-  const uploaded = await getStorageClient().uploadFile({
-    key: objectKey,
+    parentAssetId: input.parentAssetId,
+    segmentId: input.segmentId,
+    kind: "FRAME",
     contentType: "image/jpeg",
     filePath: output,
+    frame: { offsetMs: input.offsetMs, createdAt: input.createdAt },
   });
-  await db.mediaAsset.create({
-    data: {
-      id: frameId,
-      organizationId: input.organizationId,
-      walkthroughId: input.walkthroughId,
-      segmentId: input.segmentId,
-      parentAssetId: input.parentAssetId,
-      kind: "FRAME",
-      objectKey,
-      contentType: "image/jpeg",
-      byteSize: uploaded.byteSize,
-      checksumSha256: uploaded.sha256,
-    },
-  });
-  await db.evidenceReference.create({
-    data: {
-      id: createId(),
-      organizationId: input.organizationId,
-      walkthroughId: input.walkthroughId,
-      segmentId: input.segmentId,
-      mediaAssetId: frameId,
-      kind: "FRAME",
-      offsetMs: input.offsetMs,
-      createdAt: input.createdAt,
-    },
-  });
-  return true;
-}
-
-async function ensureDerived(input: {
-  organizationId: string;
-  walkthroughId: string;
-  parentAssetId: string;
-  segmentId: string | null;
-  kind: "THUMBNAIL" | "AUDIO";
-  contentType: string;
-  filePath: string;
-}): Promise<void> {
-  const db = getDb();
-  const existing = await db.mediaAsset.findFirst({
-    where: {
-      organizationId: input.organizationId,
-      parentAssetId: input.parentAssetId,
-      kind: input.kind,
-    },
-    select: { id: true },
-  });
-  if (existing) {
-    return;
-  }
-  const assetId = createId();
-  const objectKey = derivedObjectKey({
-    organizationId: input.organizationId,
-    walkthroughId: input.walkthroughId,
-    assetId,
-  });
-  const uploaded = await getStorageClient().uploadFile({
-    key: objectKey,
-    contentType: input.contentType,
-    filePath: input.filePath,
-  });
-  await db.mediaAsset.create({
-    data: {
-      id: assetId,
-      organizationId: input.organizationId,
-      walkthroughId: input.walkthroughId,
-      segmentId: input.segmentId,
-      parentAssetId: input.parentAssetId,
-      kind: input.kind,
-      objectKey,
-      contentType: input.contentType,
-      byteSize: uploaded.byteSize,
-      checksumSha256: uploaded.sha256,
-    },
-  });
+  return saved?.created ?? false;
 }
 
 async function ensureSpeechWav(input: {
@@ -224,17 +155,19 @@ async function ensureSpeechWav(input: {
       parentAssetId: input.parentAssetId,
       kind: "AUDIO",
       contentType: "audio/mp4",
+      deletedAt: null,
     },
     select: { id: true },
   });
   if (!audio) {
-    throw new Error("Extracted audio was not stored.");
+    return;
   }
   const existing = await db.mediaAsset.findFirst({
     where: {
       organizationId: input.organizationId,
       parentAssetId: audio.id,
       contentType: "audio/wav",
+      deletedAt: null,
     },
     select: { id: true },
   });
@@ -254,30 +187,14 @@ async function ensureSpeechWav(input: {
     "pcm_s16le",
     output,
   ]);
-  const assetId = createId();
-  const objectKey = derivedObjectKey({
+  await persistMediaDerivative({
     organizationId: input.organizationId,
     walkthroughId: input.walkthroughId,
-    assetId,
-  });
-  const uploaded = await getStorageClient().uploadFile({
-    key: objectKey,
+    segmentId: input.segmentId,
+    parentAssetId: audio.id,
+    kind: "AUDIO",
     contentType: "audio/wav",
     filePath: output,
-  });
-  await db.mediaAsset.create({
-    data: {
-      id: assetId,
-      organizationId: input.organizationId,
-      walkthroughId: input.walkthroughId,
-      segmentId: input.segmentId,
-      parentAssetId: audio.id,
-      kind: "AUDIO",
-      objectKey,
-      contentType: "audio/wav",
-      byteSize: uploaded.byteSize,
-      checksumSha256: uploaded.sha256,
-    },
   });
 }
 
@@ -293,7 +210,10 @@ export async function processMediaAsset(input: {
   if (!asset) {
     throw new Error("Media asset was not found.");
   }
-  if (asset.kind !== "VIDEO" && asset.kind !== "VOICE" && asset.kind !== "PHOTO") {
+  if (
+    asset.deletedAt ||
+    (asset.kind !== "VIDEO" && asset.kind !== "VOICE" && asset.kind !== "PHOTO")
+  ) {
     return;
   }
   logPipeline("media.process.start", {
@@ -323,6 +243,7 @@ export async function processMediaAsset(input: {
   const sourceKey = asset.objectKey;
   const sourceBytes = asset.byteSize;
   const sourceId = asset.id;
+  const sourceOrganizationId = asset.organizationId;
   let downloaded = false;
 
   async function sourceFile(): Promise<string> {
@@ -334,8 +255,8 @@ export async function processMediaAsset(input: {
       if (saved.byteSize !== sourceBytes) {
         throw new Error("Object size does not match the upload.");
       }
-      await db.mediaAsset.update({
-        where: { id: sourceId },
+      await db.mediaAsset.updateMany({
+        where: { id: sourceId, organizationId: sourceOrganizationId, deletedAt: null },
         data: { checksumSha256: saved.sha256 },
       });
       downloaded = true;
@@ -345,6 +266,9 @@ export async function processMediaAsset(input: {
 
   try {
     for (const stage of stagesForUploadKind[kind]) {
+      if (!(await db.mediaAsset.count({ where: { id: sourceId, deletedAt: null } }))) {
+        return;
+      }
       const job = asset.jobs.find((row) => row.stage === stageEnum[stage]);
       if (!job) {
         continue;
@@ -393,7 +317,7 @@ export async function processMediaAsset(input: {
             "scale=640:-2",
             output,
           ]);
-          await ensureDerived({
+          await persistMediaDerivative({
             organizationId: asset.organizationId,
             walkthroughId: asset.walkthroughId,
             parentAssetId: asset.id,
@@ -420,7 +344,7 @@ export async function processMediaAsset(input: {
             "96k",
             output,
           ]);
-          await ensureDerived({
+          const audio = await persistMediaDerivative({
             organizationId: asset.organizationId,
             walkthroughId: asset.walkthroughId,
             parentAssetId: asset.id,
@@ -429,6 +353,9 @@ export async function processMediaAsset(input: {
             contentType: "audio/mp4",
             filePath: output,
           });
+          if (!audio) {
+            return;
+          }
           await ensureSpeechWav({
             organizationId: asset.organizationId,
             walkthroughId: asset.walkthroughId,
@@ -446,10 +373,15 @@ export async function processMediaAsset(input: {
                 organizationId: asset.organizationId,
                 segmentId: asset.segmentId,
                 kind: "BOOKMARK",
+                deletedAt: null,
               },
             }),
             db.walkthroughSegment.findFirst({
-              where: { id: asset.segmentId, organizationId: asset.organizationId },
+              where: {
+                id: asset.segmentId,
+                organizationId: asset.organizationId,
+                deletedAt: null,
+              },
               select: { durationMs: true },
             }),
             db.evidenceReference.count({
@@ -457,6 +389,7 @@ export async function processMediaAsset(input: {
                 organizationId: asset.organizationId,
                 walkthroughId: asset.walkthroughId,
                 kind: "FRAME",
+                deletedAt: null,
               },
             }),
           ]);
@@ -465,8 +398,12 @@ export async function processMediaAsset(input: {
           if (durationMs <= 0) {
             durationMs = await probeDurationMs(file);
             if (durationMs > 0) {
-              await db.walkthroughSegment.update({
-                where: { id: asset.segmentId },
+              await db.walkthroughSegment.updateMany({
+                where: {
+                  id: asset.segmentId,
+                  organizationId: asset.organizationId,
+                  deletedAt: null,
+                },
                 data: { durationMs },
               });
             }
@@ -530,10 +467,13 @@ export async function processMediaAsset(input: {
           }
         }
 
-        await db.processingJob.update({
-          where: { id: job.id },
+        const checkpoint = await db.processingJob.updateMany({
+          where: { id: job.id, mediaAsset: { deletedAt: null } },
           data: { status: "SUCCEEDED", lastError: null },
         });
+        if (!checkpoint.count) {
+          return;
+        }
         logPipeline("media.stage.succeed", {
           organizationId: asset.organizationId,
           walkthroughId: asset.walkthroughId,
@@ -544,10 +484,13 @@ export async function processMediaAsset(input: {
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "The media stage failed.";
-        await db.processingJob.update({
-          where: { id: job.id },
+        const checkpoint = await db.processingJob.updateMany({
+          where: { id: job.id, mediaAsset: { deletedAt: null } },
           data: { status: "FAILED", lastError: message.slice(0, 500) },
         });
+        if (!checkpoint.count) {
+          return;
+        }
         logPipeline(
           "media.stage.fail",
           {

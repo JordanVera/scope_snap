@@ -36,6 +36,15 @@ Not run. A simulator recording does not count. On a development build from `expo
 
 Do not claim this passed until it is done on a device. Upload, local playback, and the web gallery on a signed-in project were not confirmed on a device. The web gallery was checked in a browser only as far as the signed-out gate.
 
+### iPhone Evidence
+
+Use an iPhone development build that includes `expo-image-manipulator` (rebuild older installs).
+
+- Open **New Project** and, separately, choose a saved project in **Estimates**. Confirm both show only Evidence, and the empty draft cannot be submitted.
+- Import a HEIC photo, a screenshot, and a video in one selection. Record a clip and confirm stopping returns to the same grid. Check thumbnails, video durations, previews, and the bottom Submit button.
+- Remove a mixed batch and confirm the originals remain in Apple Photos. Reopen the draft offline and verify that the remaining items are still there.
+- Submit and reconnect. Check the six-step loader and confirm scope and the unapproved estimate only appear after processing. From submitted Evidence, remove an item and resubmit; verify it is absent on a second device and that a saved estimate version is unchanged.
+
 ## Phase 1 manual checks
 
 - `pnpm dev:web` serves the marketing shell.

@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { deleteCommittedFile } from "./files";
 import { hydrateProjectEvidence } from "./hydrate-gallery";
 import { getDatabase } from "./database";
 import {
@@ -38,14 +39,18 @@ vi.mock("expo-sqlite", () => ({
   }),
 }));
 vi.mock("./files", () => ({
-  downloadCaptureFile: async (walkthroughId: string, itemId: string) =>
-    `walkthroughs/${walkthroughId}/${itemId}.mp4`,
+  deleteCommittedFile: vi.fn(),
+  downloadCaptureFile: async (walkthroughId: string, itemId: string, url: string) => {
+    if (url.endsWith("/expired.mp4")) throw new Error("Expired playback URL");
+    return `walkthroughs/${walkthroughId}/${itemId}.mp4`;
+  },
 }));
 
 beforeEach(() => {
+  vi.clearAllMocks();
   getDatabase();
   sqlite.exec(`
-    DELETE FROM entries; DELETE FROM segments; DELETE FROM outbox; DELETE FROM walkthroughs;
+    DELETE FROM evidence_removals; DELETE FROM entries; DELETE FROM segments; DELETE FROM outbox; DELETE FROM walkthroughs;
     DELETE FROM project_cache; DELETE FROM session_cache;
     INSERT INTO session_cache (id, organization_id, clerk_organization_id, role, updated_at)
       VALUES (1, 'company', 'clerk-org', 'OWNER', '');
@@ -78,6 +83,9 @@ it("copies a server video onto the phone and opens that visit instead of an empt
               endedAt: "2026-12-21T09:18:00.000Z",
               interrupted: false,
               uploadsCompletedAt: null,
+              evidenceRevision: 0,
+              processedEvidenceRevision: 0,
+              deletedEvidence: [],
               items: [
                 {
                   id: "server-video",
@@ -127,6 +135,9 @@ it("marks uploads complete only when the server recorded uploadsCompletedAt", as
               endedAt: "2026-12-21T09:18:00.000Z",
               interrupted: false,
               uploadsCompletedAt: "2026-12-21T09:19:00.000Z",
+              evidenceRevision: 0,
+              processedEvidenceRevision: 0,
+              deletedEvidence: [],
               items: [
                 {
                   id: "server-video",
@@ -148,4 +159,39 @@ it("marks uploads complete only when the server recorded uploadsCompletedAt", as
 
   await expect(hydrateProjectEvidence(client, "project")).resolves.toBe("server-visit");
   expect(getWalkthrough("server-visit")?.uploadsMarked).toBe(true);
+});
+
+it("reconciles an explicit removal from another phone and ignores stale gallery data", async () => {
+  const clip = {
+    id: "server-video", kind: "video" as const, label: "Video",
+    createdAt: "2026-12-21T09:12:00.000Z", detail: "33 seconds",
+    playbackUrl: "https://storage.test/clip.mp4", thumbnailUrl: null, audioUrl: null,
+  };
+  const initial = {
+    id: "server-visit", status: "review" as const, interrupted: false,
+    startedAt: clip.createdAt, endedAt: clip.createdAt, uploadsCompletedAt: clip.createdAt,
+    evidenceRevision: 0, processedEvidenceRevision: 0,
+    deletedEvidence: [] as { id: string; kind: "video" }[], items: [clip],
+  };
+  let value = initial;
+  const client = {
+    walkthroughs: { forProject: { query: async () => ({
+      storageConfigured: true, processingConfigured: true,
+      walkthroughs: [{
+        ...initial,
+        id: "another-visit",
+        items: [{ ...clip, id: "expired-video", playbackUrl: "https://storage.test/expired.mp4" }],
+      }, value],
+    }) } },
+  };
+  await hydrateProjectEvidence(client, "project");
+  expect(walkthroughHasMedia("server-visit")).toBe(true);
+  value = { ...initial, evidenceRevision: 1, items: [], deletedEvidence: [{ id: clip.id, kind: clip.kind }] };
+  await hydrateProjectEvidence(client, "project");
+  expect(listTimeline("server-visit")).toEqual([]);
+  expect(deleteCommittedFile).toHaveBeenCalledWith("walkthroughs/server-visit/server-video.mp4");
+  value = initial;
+  await hydrateProjectEvidence(client, "project");
+  expect(listTimeline("server-visit")).toEqual([]);
+  expect(getWalkthrough("server-visit")?.evidenceRevision).toBe(1);
 });

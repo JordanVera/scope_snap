@@ -57,6 +57,18 @@ export async function commitCaptureFile(
   return relativePath;
 }
 
+export function discardEvidenceCacheCopy(uri: string) {
+  try {
+    const cache = `${Paths.cache.uri.replace(/\/+$/, "")}/`;
+    const relative = uri.startsWith(cache) ? uri.slice(cache.length) : "";
+    if (!/^(?:Camera|ImagePicker|ImageManipulator)\/[a-z0-9._-]+\.[a-z0-9]+$/i.test(relative)) return;
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // Managed cache files are also eligible for cleanup by the OS.
+  }
+}
+
 export function deleteCommittedFile(relativePath: string): void {
   if (!isDocumentRelativePath(relativePath)) {
     return;

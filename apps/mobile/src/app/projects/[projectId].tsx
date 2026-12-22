@@ -25,7 +25,7 @@ import {
   UserRoundPlus,
 } from "lucide-react-native";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import {
   backToProjects,
   projectProblem,
@@ -36,7 +36,7 @@ import {
 } from "@/components/project-screen";
 
 type Problem = ReturnType<typeof projectProblem>;
-type WriteAction = "area" | "assign" | "remove";
+type WriteAction = "area" | "assign" | "remove" | "details";
 type Area = ProjectDetail["property"]["areas"][number];
 type AreaRow = { area: Area; parentPath?: string };
 
@@ -52,6 +52,7 @@ const writeLabels: Record<WriteAction, string> = {
   area: "Couldn’t add the area",
   assign: "Couldn’t assign this person",
   remove: "Couldn’t remove the assignment",
+  details: "Couldn’t save project details",
 };
 
 function describeAreas(areas: Area[] = []): AreaRow[] {
@@ -122,7 +123,7 @@ function ProjectDetailBody({
 }) {
   const { client, connection, isCurrent } = scope;
   const theme = useFieldTheme();
-  const [sheet, setSheet] = useState<"area" | "assign" | null>(null);
+  const [sheet, setSheet] = useState<"area" | "assign" | "details" | null>(null);
   const [failure, setFailure] = useState<{
     action: WriteAction;
     problem: Problem;
@@ -160,7 +161,7 @@ function ProjectDetailBody({
   const canEdit = Boolean(data?.canEdit && project && !project.archivedAt);
   const ready = canEdit && !pending && connection === "available" && !loading && !problem;
 
-  function showSheet(next: "area" | "assign") {
+  function showSheet(next: "area" | "assign" | "details") {
     setFailure(null);
     setSheet(next);
   }
@@ -257,7 +258,38 @@ function ProjectDetailBody({
                 This project is read-only.
               </Text>
             ) : null}
+            {Platform.OS === "ios" && canEdit ? (
+              <Button label="Edit project details" variant="secondary" disabled={!ready} onPress={() => showSheet("details")} />
+            ) : null}
           </Card>
+          {sheet === "details" && canEdit ? (
+            <EditProjectDetails
+              project={project}
+              pending={pending?.action === "details"}
+              failure={failure?.action === "details" ? failure.problem : null}
+              close={closeSheet}
+              save={(details) => void run("details", async () => {
+                if (details.name !== project.name) {
+                  await client.projects.update.mutate({ id: project.id, name: details.name });
+                }
+                if (!isCurrent()) return;
+                if (details.customer !== project.customer.displayName) {
+                  await client.customers.update.mutate({
+                    id: project.customer.id, displayName: details.customer, notes: project.customer.notes ?? undefined,
+                  });
+                }
+                if (!isCurrent()) return;
+                if (details.property !== property.name || details.line1 !== property.line1 ||
+                  details.city !== property.city || details.region !== property.region || details.postalCode !== property.postalCode) {
+                  await client.properties.update.mutate({
+                    id: property.id, name: details.property, line1: details.line1, line2: property.line2 ?? undefined,
+                    city: details.city, region: details.region, postalCode: details.postalCode,
+                    country: property.country, notes: property.notes ?? undefined,
+                  });
+                }
+              })}
+            />
+          ) : null}
           <View className="gap-3">
             <SectionHeader title="Areas" detail="Work locations at this property." />
             {areaRows.length ? (
@@ -377,6 +409,48 @@ function ProjectDetailBody({
         </>
       ) : null}
     </Screen>
+  );
+}
+
+type EditableProjectDetails = {
+  name: string;
+  customer: string;
+  property: string;
+  line1: string;
+  city: string;
+  region: string;
+  postalCode: string;
+};
+
+function EditProjectDetails({ project, pending, failure, close, save }: {
+  project: ProjectDetail;
+  pending: boolean;
+  failure: Problem | null;
+  close: () => void;
+  save: (details: EditableProjectDetails) => void;
+}) {
+  const [details, setDetails] = useState<EditableProjectDetails>({
+    name: project.name,
+    customer: project.customer.displayName,
+    property: project.property.name,
+    line1: project.property.line1,
+    city: project.property.city,
+    region: project.property.region,
+    postalCode: project.property.postalCode,
+  });
+  const fields: [keyof EditableProjectDetails, string][] = [
+    ["name", "Project name"], ["customer", "Customer name"], ["property", "Property name"],
+    ["line1", "Street address"], ["city", "City"], ["region", "State or region"], ["postalCode", "Postal code"],
+  ];
+  return (
+    <Sheet title="Edit project details" detail="Customer and property changes apply to all jobs using those records." onClose={close}>
+      {failure ? <ProjectProblemBanner problem={failure} /> : null}
+      {fields.map(([key, label]) => (
+        <TextField key={key} label={label} value={details[key]} editable={!pending} maxLength={200}
+          onChangeText={(text) => setDetails((current) => ({ ...current, [key]: text }))} />
+      ))}
+      <Button label="Save details" busy={pending} disabled={fields.some(([key]) => !details[key].trim())} onPress={() => save(details)} />
+    </Sheet>
   );
 }
 

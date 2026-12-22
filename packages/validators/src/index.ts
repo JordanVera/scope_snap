@@ -63,6 +63,9 @@ export {
   galleryItemSchema,
   processingSnapshotSchema,
   projectGallerySchema,
+  removableEvidenceSchema,
+  removeEvidenceResultSchema,
+  removeEvidenceSchema,
   syncPushSchema,
   syncResultSchema,
   uploadCompleteResultSchema,
@@ -114,6 +117,8 @@ export type { EstimateView, PriceBookItemInput } from "./estimate";
 export type {
   ProcessingSnapshot,
   ProjectGallery,
+  RemoveEvidence,
+  RemoveEvidenceResult,
   SyncPush,
   SyncResult,
   UploadComplete,

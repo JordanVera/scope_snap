@@ -74,6 +74,7 @@ export type OpenWalkthrough = {
   projectName: string;
   status: "recording" | "review";
   interrupted: boolean;
+  evidenceDraft?: boolean;
 };
 
 export type CaptureHomeData = {
@@ -356,9 +357,9 @@ export function loadCaptureHome(clerkOrganizationId: string | null): CaptureHome
       propertyName: project.property_name,
     }));
   const openWalkthroughs = db
-    .getAllSync<WalkthroughRow>(
+    .getAllSync<WalkthroughRow & { evidence_draft: string | null }>(
       `SELECT id, organization_id, project_id, project_name, customer_name, property_name,
-              status, interrupted, active_area_id, active_area_name
+              status, interrupted, active_area_id, active_area_name, evidence_draft
        FROM walkthroughs
        WHERE organization_id = ? AND left_at IS NULL
        ORDER BY started_at DESC`,
@@ -370,6 +371,7 @@ export function loadCaptureHome(clerkOrganizationId: string | null): CaptureHome
       projectName: row.project_name,
       status: statusOf(row.status),
       interrupted: row.interrupted === 1,
+      evidenceDraft: row.evidence_draft !== null,
     }));
   return {
     closed: false,
@@ -428,13 +430,20 @@ export function walkthroughSyncStatus(walkthroughId: string): string | null {
  */
 export function visitUploadsRemaining(walkthroughId: string): number {
   const waiting = getDatabase().getFirstSync<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM outbox
-     WHERE status NOT IN ('uploaded', 'processing', 'synchronized')
-       AND (
-         entity_id = ?1
-         OR entity_id IN (SELECT id FROM segments WHERE walkthrough_id = ?1)
-         OR entity_id IN (SELECT id FROM entries WHERE walkthrough_id = ?1)
-       )`,
+    `WITH removed AS (
+       SELECT entity_id, acknowledged FROM evidence_removals WHERE walkthrough_id = ?1
+     )
+     SELECT
+       (SELECT COUNT(*) FROM outbox
+        WHERE status NOT IN ('uploaded', 'processing', 'synchronized')
+          AND entity_id NOT IN (SELECT entity_id FROM removed)
+          AND (entity_id = ?1
+            OR entity_id IN (SELECT id FROM segments WHERE walkthrough_id = ?1)
+            OR entity_id IN (
+              SELECT id FROM entries WHERE walkthrough_id = ?1 AND
+              (segment_id IS NULL OR segment_id NOT IN (SELECT entity_id FROM removed))
+            )))
+       + (SELECT COUNT(*) FROM removed WHERE acknowledged = 0) AS count`,
     [walkthroughId],
   );
   return waiting?.count ?? 1;
@@ -533,11 +542,13 @@ function insertWalkthrough(
 
 function mediaCount(db: SQLiteDatabase, walkthroughId: string): number {
   const segments = db.getFirstSync<{ count: number }>(
-    "SELECT COUNT(*) AS count FROM segments WHERE walkthrough_id = ?",
+    `SELECT COUNT(*) AS count FROM segments WHERE walkthrough_id = ?
+     AND id NOT IN (SELECT entity_id FROM evidence_removals WHERE walkthrough_id = segments.walkthrough_id)`,
     [walkthroughId],
   );
   const photos = db.getFirstSync<{ count: number }>(
-    "SELECT COUNT(*) AS count FROM entries WHERE walkthrough_id = ? AND type = 'photo'",
+    `SELECT COUNT(*) AS count FROM entries WHERE walkthrough_id = ? AND type = 'photo'
+     AND id NOT IN (SELECT entity_id FROM evidence_removals WHERE walkthrough_id = entries.walkthrough_id)`,
     [walkthroughId],
   );
   return (segments?.count ?? 0) + (photos?.count ?? 0);
@@ -904,7 +915,8 @@ export function listTimeline(walkthroughId: string): TimelineRow[] {
     relative_path: string;
     created_at: string;
   }>(
-    "SELECT id, kind, duration_ms, relative_path, created_at FROM segments WHERE walkthrough_id = ?",
+    `SELECT id, kind, duration_ms, relative_path, created_at FROM segments WHERE walkthrough_id = ?
+     AND id NOT IN (SELECT entity_id FROM evidence_removals WHERE walkthrough_id = segments.walkthrough_id)`,
     [walkthroughId],
   );
   const entries = db.getAllSync<{
@@ -916,7 +928,10 @@ export function listTimeline(walkthroughId: string): TimelineRow[] {
     relative_path: string | null;
     created_at: string;
   }>(
-    "SELECT id, type, text, measurement, unit, relative_path, created_at FROM entries WHERE walkthrough_id = ?",
+    `SELECT id, type, text, measurement, unit, relative_path, created_at FROM entries WHERE walkthrough_id = ?
+     AND id NOT IN (SELECT entity_id FROM evidence_removals WHERE walkthrough_id = entries.walkthrough_id)
+     AND (segment_id IS NULL OR type != 'bookmark'
+          OR segment_id NOT IN (SELECT entity_id FROM evidence_removals WHERE walkthrough_id = entries.walkthrough_id))`,
     [walkthroughId],
   );
   const rows: TimelineRow[] = [];

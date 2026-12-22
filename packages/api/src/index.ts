@@ -3,9 +3,11 @@ export type { AppRouter } from "./root";
 export type { Context, SessionMembership } from "./context";
 export { membershipNotMirroredMessage } from "./trpc";
 export { completeMediaUpload } from "./services/media";
+export { persistMediaDerivative, purgeRetiredEvidence } from "./services/evidence-storage";
 export { autoPrepareScope } from "./services/scope";
 export type { AutoPrepareResult, ScopeQueueState } from "./services/scope";
 export { acceptProposedRooms } from "./services/rooms";
+export { deletedEvidenceCite, lockEvidenceRevision } from "./services/evidence-revision";
 export {
   visitAudioFailed,
   visitAudioReady,

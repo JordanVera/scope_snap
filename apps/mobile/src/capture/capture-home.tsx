@@ -208,14 +208,14 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
       ) : null}
       {home?.openWalkthroughs.length ? <SectionHeader title="Open walkthroughs" /> : null}
       {home?.openWalkthroughs.map((walkthrough, index) => {
-        const resume = walkthrough.status === "recording" && home.canRecord;
+        const resume = walkthrough.status === "recording" && home.canRecord && !walkthrough.evidenceDraft;
         return (
           <Card key={walkthrough.id} selected={index === 0}>
             <Chip
               label={
                 walkthrough.interrupted
                   ? "Interrupted"
-                  : resume
+                  : resume || walkthrough.evidenceDraft
                     ? "In progress"
                     : "Ready to review"
               }
@@ -230,7 +230,7 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
               }
             />
             <Button
-              label={resume ? "Resume walkthrough" : "Open review"}
+              label={walkthrough.evidenceDraft ? "Open Evidence" : resume ? "Resume walkthrough" : "Open review"}
               variant={index === 0 ? "primary" : "secondary"}
               onPress={() =>
                 router.push(

@@ -39,7 +39,9 @@ export function createFakeStorage(): StorageClient {
       if (!upload || upload.key !== input.key) {
         throw new Error("The upload is not open.");
       }
-      const expiresAt = new Date(Date.now() + input.expiresInSeconds * 1000).toISOString();
+      const expiresAt = new Date(
+        Date.now() + input.expiresInSeconds * 1000,
+      ).toISOString();
       const url = `https://fake-storage.test/${encodeURIComponent(input.key)}?uploadId=${input.uploadId}&part=${input.partNumber}&exp=${encodeURIComponent(expiresAt)}`;
       return { url, expiresAt };
     },
@@ -48,7 +50,9 @@ export function createFakeStorage(): StorageClient {
       if (!upload || upload.key !== input.key) {
         throw new Error("The upload is not open.");
       }
-      const ordered = [...input.parts].sort((left, right) => left.partNumber - right.partNumber);
+      const ordered = [...input.parts].sort(
+        (left, right) => left.partNumber - right.partNumber,
+      );
       const chunks: Buffer[] = [];
       for (const part of ordered) {
         const body = upload.parts.get(part.partNumber) ?? Buffer.alloc(0);
@@ -81,7 +85,9 @@ export function createFakeStorage(): StorageClient {
       if (!objects.has(input.key)) {
         throw new Error("The object is not in storage.");
       }
-      const expiresAt = new Date(Date.now() + input.expiresInSeconds * 1000).toISOString();
+      const expiresAt = new Date(
+        Date.now() + input.expiresInSeconds * 1000,
+      ).toISOString();
       const url = `https://fake-storage.test/${encodeURIComponent(input.key)}?exp=${encodeURIComponent(expiresAt)}`;
       return { url, expiresAt };
     },

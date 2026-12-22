@@ -1,6 +1,7 @@
 import { useAuth } from "@clerk/expo";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState, type ComponentType } from "react";
+import { Platform } from "react-native";
 import { RecorderGuard } from "@/capture/recorder-presenter";
 import { isExpoGo } from "@/capture/runtime";
 
@@ -9,13 +10,16 @@ const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 function RecorderLoader({
   walkthroughId,
   orgId,
+  evidenceMode,
 }: {
   walkthroughId: string;
   orgId: string;
+  evidenceMode: boolean;
 }) {
   const [RecorderScreen, setRecorderScreen] = useState<ComponentType<{
     walkthroughId: string;
     orgId: string;
+    evidenceMode?: boolean;
   }> | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -46,11 +50,14 @@ function RecorderLoader({
     );
   }
 
-  return <RecorderScreen walkthroughId={walkthroughId} orgId={orgId} />;
+  return <RecorderScreen walkthroughId={walkthroughId} orgId={orgId} evidenceMode={evidenceMode} />;
 }
 
 export default function WalkthroughRoute() {
-  const { walkthroughId } = useLocalSearchParams<{ walkthroughId: string }>();
+  const { walkthroughId, evidence } = useLocalSearchParams<{
+    walkthroughId: string;
+    evidence?: string;
+  }>();
   const { isLoaded, orgId } = useAuth();
 
   if (isExpoGo()) {
@@ -79,6 +86,7 @@ export default function WalkthroughRoute() {
       key={`${orgId}:${walkthroughId}`}
       walkthroughId={walkthroughId}
       orgId={orgId}
+      evidenceMode={Platform.OS === "ios" && evidence === "1"}
     />
   );
 }

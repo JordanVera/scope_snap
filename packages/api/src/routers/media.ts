@@ -1,8 +1,15 @@
-import { idInputSchema, submitEvidenceRevisionSchema, uploadCreateSchema } from "@scopesnap/validators";
+import {
+  idInputSchema,
+  removeEvidenceResultSchema,
+  removeEvidenceSchema,
+  submitEvidenceRevisionSchema,
+  uploadCreateSchema,
+} from "@scopesnap/validators";
 import { requirePermission, router, tenantProcedure } from "../trpc";
 import { galleryForProject } from "../services/gallery";
 import { markUploadsComplete, submitEvidenceRevision } from "../services/scope";
 import { createMediaUpload, ensureProcessing, retryProcessing } from "../services/media";
+import { removeEvidence } from "../services/remove-evidence";
 import type { Actor } from "../services/records";
 
 function actorOf(ctx: {
@@ -32,6 +39,10 @@ export const syncMediaRouter = router({
 });
 
 export const walkthroughsRouter = router({
+  removeEvidence: tenantProcedure
+    .input(removeEvidenceSchema)
+    .output(removeEvidenceResultSchema)
+    .mutation(({ ctx, input }) => removeEvidence(actorOf(ctx), input)),
   submitEvidenceRevision: requirePermission("estimate:edit")
     .input(submitEvidenceRevisionSchema)
     .mutation(({ ctx, input }) => submitEvidenceRevision(actorOf(ctx), input)),

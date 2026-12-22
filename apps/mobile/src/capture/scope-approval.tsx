@@ -50,7 +50,11 @@ function itemDetail(item: Item): string {
     item.quantity === null
       ? "Quantity not confirmed"
       : `${item.quantity}${item.unit ? ` ${item.unit}` : ""}`;
-  return [item.detail, quantity].filter(Boolean).join("\n");
+  return [
+    item.detail,
+    quantity,
+    item.evidenceRemoved ? "Cited evidence was removed." : null,
+  ].filter(Boolean).join("\n");
 }
 
 function ScopeContents({

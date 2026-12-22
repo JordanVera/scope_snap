@@ -50,7 +50,9 @@ An expired session pauses the queue and keeps the files. Background execution is
 
 Duplicate deliveries return the existing server row for that idempotency key.
 
-Media is append-only. Notes and measurements carry a version. Estimates will use an optimistic version check. Local media stays until the server confirms the object and a retention rule allows deletion. The default is to keep it until the user clears storage.
+On iPhone, a new project's or estimate's Evidence draft stays on the phone until Submit. The user can remove media that never synced at once. For media the server may know about, removal hides it immediately but keeps the local file until the server acknowledges the deletion. Submitted media removal requires estimator access. A gallery refresh receives explicit deletion records and removes matching local copies; a missing playback URL is not a deletion. Apple Photos originals are unaffected.
+
+Notes and measurements carry a version. Removing submitted media increments the server's evidence revision. Submit queues regeneration against that revision after pending removals sync. A concurrent change on another device requires reviewing the newer evidence before submitting again. Saved estimate versions are not rebuilt.
 
 ## Device limits
 

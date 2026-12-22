@@ -13,6 +13,7 @@ type Snapshot =
       waiting: number;
       attention: number;
       canRecord: boolean;
+      canStartQuick: boolean;
     };
 
 export function useLocalWorkspace(orgId: string | null | undefined, refreshing = false) {
@@ -43,6 +44,7 @@ export function useLocalWorkspace(orgId: string | null | undefined, refreshing =
                 projects: home.projects,
                 latestReview: repo.latestLocalReview(orgId),
                 canRecord: home.canRecord,
+                canStartQuick: repo.canStartQuick(orgId),
                 ...repo.countOutbox(organizationId),
               },
             });

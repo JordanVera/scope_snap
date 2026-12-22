@@ -5,6 +5,13 @@ import { TRPCClientError } from "@trpc/client";
 import { File, Paths, UploadType } from "expo-file-system";
 import { createId } from "@scopesnap/domain";
 import { isMeasurementUnit } from "./decisions";
+import {
+  acknowledgeEvidenceRemovals,
+  hasPendingEvidenceRemovals,
+  pendingEvidenceRemovals,
+  purgeAcknowledgedEvidence,
+  type EvidenceItem,
+} from "./evidence-removal";
 import { captureFile } from "./files";
 import { getDatabase } from "./database";
 import { countOutbox, saveSession, visitUploadsRemaining } from "./repository";
@@ -67,12 +74,26 @@ function payloadObject(payload: string): {
 }
 
 function candidates(organizationId: string): SyncCandidate[] {
-  const rows = getDatabase().getAllSync<OutboxRow>(
+  const db = getDatabase();
+  const rows = db.getAllSync<OutboxRow>(
     `SELECT id, organization_id, entity_id, operation_type, payload, dependency_ids, idempotency_key,
             created_at, attempt_count, status, last_error, next_attempt_at, metadata_ready, upload_id, asset_id
      FROM outbox WHERE organization_id = ?`,
     [organizationId],
   );
+  const held = new Set(db.getAllSync<{ id: string }>(
+    `WITH drafts AS (
+       SELECT id, project_id, evidence_draft FROM walkthroughs
+       WHERE organization_id = ? AND evidence_draft IS NOT NULL
+     ),
+     removed AS (SELECT entity_id FROM evidence_removals WHERE organization_id = ?)
+     SELECT id FROM drafts
+     UNION SELECT project_id FROM drafts WHERE evidence_draft = 'new_project'
+     UNION SELECT id FROM segments WHERE walkthrough_id IN (SELECT id FROM drafts)
+     UNION SELECT id FROM entries WHERE walkthrough_id IN (SELECT id FROM drafts)
+       OR segment_id IN (SELECT entity_id FROM removed)
+     UNION SELECT entity_id FROM removed`, [organizationId, organizationId],
+  ).map(({ id }) => id));
   return rows.map((row) => {
     const payload = payloadObject(row.payload);
     let segmentId = payload.segmentId ?? null;
@@ -102,13 +123,97 @@ function candidates(organizationId: string): SyncCandidate[] {
       dependencyIds,
       segmentId,
       areaId: row.operation_type === "entry.room" ? areaId : null,
-      status: row.status,
+      status: held.has(row.entity_id) ? "requires_attention" : row.status,
       createdAt: row.created_at,
       metadataReady: row.metadata_ready === 1,
       attemptCount: row.attempt_count,
       nextAttemptAt: row.next_attempt_at,
     };
   });
+}
+
+async function syncEvidenceRemovals(client: Client, organizationId: string, isCurrentCompany: () => boolean) {
+  purgeAcknowledgedEvidence(organizationId);
+  const visits = new Map<string, EvidenceItem[]>();
+  for (const row of pendingEvidenceRemovals(organizationId)) {
+    const items = visits.get(row.walkthrough_id) ?? [];
+    items.push({ id: row.entity_id, kind: row.kind });
+    visits.set(row.walkthrough_id, items);
+  }
+  let issue: string | undefined;
+  for (const [walkthroughId, items] of visits) {
+    try {
+      for (let offset = 0; offset < items.length; offset += 50) {
+        if (!isCurrentCompany()) return issue;
+        const batch = items.slice(offset, offset + 50);
+        for (const item of batch) {
+          const row = getDatabase().getFirstSync<OutboxRow>(
+            `SELECT * FROM outbox WHERE organization_id = ? AND entity_id = ?
+             AND operation_type = ? AND metadata_ready = 0
+             AND status NOT IN ('uploaded', 'processing', 'synchronized')`,
+            [organizationId, item.id, item.kind === "video" ? "segment.video" : "entry.photo"],
+          );
+          // A metadata request may have reached the server without an acknowledgment.
+          // Replay the metadata only, never the bytes of removed evidence.
+          if (row && isCurrentCompany()) {
+            const push = buildPush(row);
+            if (push) await client.sync.push.mutate(push);
+          }
+        }
+        if (!isCurrentCompany()) return issue;
+        const result = await client.walkthroughs.removeEvidence.mutate({ walkthroughId, items: batch });
+        if (!isCurrentCompany()) return issue;
+        acknowledgeEvidenceRemovals(walkthroughId, batch, result.evidenceRevision);
+      }
+    } catch (error) {
+      if (failureKind(error) === "auth") throw error;
+      issue ??= error instanceof TRPCClientError && error.data?.code === "FORBIDDEN"
+        ? "Your company role can’t sync that removal."
+        : "Evidence removal couldn’t sync yet. The local copies are kept until confirmation.";
+    }
+  }
+  return issue;
+}
+
+async function syncEvidenceRevisionSubmissions(client: Client, organizationId: string, isCurrentCompany: () => boolean) {
+  const db = getDatabase();
+  const visits = db.getAllSync<{ id: string; evidence_revision: number; processed_evidence_revision: number }>(
+    `SELECT id, evidence_revision, processed_evidence_revision FROM walkthroughs
+     WHERE organization_id = ? AND revision_submit_requested = 1`, [organizationId],
+  );
+  for (const visit of visits) {
+    if (!isCurrentCompany()) return;
+    if (hasPendingEvidenceRemovals(visit.id) || visitUploadsRemaining(visit.id) !== 0) continue;
+    if (visit.evidence_revision > visit.processed_evidence_revision) {
+      try {
+        const result = await client.walkthroughs.submitEvidenceRevision.mutate({
+          walkthroughId: visit.id, expectedRevision: visit.evidence_revision,
+        });
+        if (result.state === "not_configured") return processingNotConfiguredMessage;
+      } catch (error) {
+        if (!(error instanceof TRPCClientError) || error.data?.code !== "CONFLICT") throw error;
+        if (!isCurrentCompany()) return;
+        const project = db.getFirstSync<{ project_id: string }>(
+          "SELECT project_id FROM walkthroughs WHERE id = ? AND organization_id = ?",
+          [visit.id, organizationId],
+        );
+        if (project) {
+          const { hydrateProjectEvidence } = await import("./hydrate-gallery");
+          await hydrateProjectEvidence(client, project.project_id, isCurrentCompany);
+        }
+        // The user submitted a specific set of evidence. A newer revision
+        // requires a fresh tap so it isn't silently accepted as the old one.
+        db.runSync("UPDATE walkthroughs SET revision_submit_requested = 0 WHERE id = ? AND organization_id = ?", [
+          visit.id, organizationId,
+        ]);
+        return "Evidence changed on another device. Review it before submitting again.";
+      }
+    }
+    if (!isCurrentCompany()) return;
+    db.runSync("UPDATE walkthroughs SET revision_submit_requested = 0 WHERE id = ? AND evidence_revision = ?", [
+      visit.id, visit.evidence_revision,
+    ]);
+  }
 }
 
 function failureKind(error: unknown): Pause | "retry" {
@@ -653,6 +758,7 @@ export async function markVisitUploadsComplete(
   if (!visit || visit.status !== "review") {
     return;
   }
+  if (hasPendingEvidenceRemovals(walkthroughId)) return;
   const release = reserveVisit(walkthroughId);
   if (!release) return;
   try {
@@ -712,6 +818,7 @@ export async function runSync(input: {
       role: workspace.role,
     });
 
+    const removalMessage = await syncEvidenceRemovals(input.client, workspace.organizationId, input.isCurrentCompany);
     const seen = new Set<string>();
     for (let step = 0; step < 100; step += 1) {
       if (!input.isCurrentCompany()) return "Company changed. Files stay on this phone.";
@@ -752,7 +859,11 @@ export async function runSync(input: {
       }
     }
 
+    if (!input.isCurrentCompany()) return "Company changed. Files stay on this phone.";
     await markUploadsComplete(input.client, workspace.organizationId);
+    const revisionMessage = await syncEvidenceRevisionSubmissions(input.client, workspace.organizationId, input.isCurrentCompany);
+    const evidenceMessage = revisionMessage ?? removalMessage;
+    if (evidenceMessage) return evidenceMessage;
 
     const counts = countOutbox(workspace.organizationId);
     if (counts.attention > 0) {

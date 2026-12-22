@@ -40,7 +40,7 @@ function CompanyHome({ orgId, sessionId }: { orgId: string; sessionId: string })
 
   const open = current.kind === "ready" ? current.open[0] : undefined;
   const resume =
-    open?.status === "recording" && current.kind === "ready" && current.canRecord;
+    open?.status === "recording" && !open.evidenceDraft && current.kind === "ready" && current.canRecord;
   return (
     <Screen header={<BrandMark />} eyebrow="Field workspace" title="On site" scroll>
       <ListRow
@@ -73,7 +73,7 @@ function CompanyHome({ orgId, sessionId }: { orgId: string; sessionId: string })
         />
         <Button
           label={
-            open ? (resume ? "Resume walkthrough" : "Open review") : "Start walkthrough"
+            open ? (open.evidenceDraft ? "Open Evidence" : resume ? "Resume walkthrough" : "Open review") : "Start walkthrough"
           }
           onPress={() => {
             if (!open) router.push("/capture");

@@ -17,6 +17,7 @@ import {
 import type { EstimateView } from "@scopesnap/validators";
 import { TRPCError } from "@trpc/server";
 import { companyMatchLists, matchCompanyItem } from "./price-book";
+import { deletedEvidenceCite } from "./evidence-revision";
 import { errorName, logPipeline } from "./pipeline-log";
 import { badRequest, notFound, writeAudit, type Actor } from "./records";
 
@@ -86,10 +87,14 @@ function hashScope(
     quantity: string;
     unit: string;
     reviewState: string;
+    evidenceRemoved: boolean;
   }[],
 ) {
   const body = rows
-    .map((row) => `${row.id}|${row.title}|${row.quantity}|${row.unit}|${row.reviewState}`)
+    .map(
+      (row) =>
+        `${row.id}|${row.title}|${row.quantity}|${row.unit}|${row.reviewState}|${row.evidenceRemoved}`,
+    )
     .sort()
     .join("\n");
   return createHash("sha256").update(body).digest("hex");
@@ -210,6 +215,51 @@ async function projectOrNotFound(organizationId: string, projectId: string) {
   return project;
 }
 
+async function lockEstimateProject(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  projectId: string,
+) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Project"
+    WHERE "id" = ${projectId}::uuid AND "organizationId" = ${organizationId}::uuid
+    FOR NO KEY UPDATE
+  `;
+  if (rows.length === 0) notFound();
+}
+
+const draftEvidenceInclude = {
+  scope: {
+    select: {
+      walkthrough: {
+        select: { evidenceRevision: true, processedEvidenceRevision: true },
+      },
+    },
+  },
+  evidenceLinks: { where: deletedEvidenceCite, select: { id: true } },
+  promotedFrom: {
+    select: { evidenceLinks: { where: deletedEvidenceCite, select: { id: true } } },
+  },
+} satisfies Prisma.ScopeItemInclude;
+
+function isAffected(item: {
+  evidenceLinks: readonly unknown[];
+  promotedFrom: { evidenceLinks: readonly unknown[] } | null;
+}) {
+  return (
+    item.evidenceLinks.length > 0 || (item.promotedFrom?.evidenceLinks.length ?? 0) > 0
+  );
+}
+
+function isCurrentSuggestion(item: {
+  scope: { walkthrough: { evidenceRevision: number; processedEvidenceRevision: number } };
+}) {
+  return (
+    item.scope.walkthrough.evidenceRevision ===
+    item.scope.walkthrough.processedEvidenceRevision
+  );
+}
+
 async function loadEstimate(organizationId: string, projectId: string) {
   return getDb().estimate.findFirst({
     where: { organizationId, projectId },
@@ -250,12 +300,46 @@ export async function getEstimate(
   if (versionId && !current) {
     notFound();
   }
+  const draftSources =
+    current?.status === "DRAFT"
+      ? current.lines.flatMap((line) => (line.scopeItemId ? [line.scopeItemId] : []))
+      : [];
+  const sources =
+    draftSources.length === 0
+      ? []
+      : await getDb().scopeItem.findMany({
+          where: {
+            id: { in: draftSources },
+            organizationId: actor.organizationId,
+            scope: { walkthrough: { projectId } },
+          },
+          include: draftEvidenceInclude,
+        });
+  const sourceById = new Map(sources.map((source) => [source.id, source]));
+  const presented =
+    current?.status === "DRAFT"
+      ? {
+          ...current,
+          lines: current.lines.flatMap((line) => {
+            if (!line.scopeItemId) return [line];
+            const source = sourceById.get(line.scopeItemId);
+            if (line.unapproved && (!source || !isCurrentSuggestion(source))) return [];
+            return [
+              {
+                ...line,
+                requiresReview:
+                  line.requiresReview || (source ? isAffected(source) : false),
+              },
+            ];
+          }),
+        }
+      : current;
   const view = toEstimateView(
     {
       projectId,
       currencyCode,
       versions: estimate.versions,
-      version: current,
+      version: presented,
     },
     viewFinancials,
   );
@@ -508,174 +592,216 @@ async function snapshotForItem(
   };
 }
 
-export async function buildEstimateDraft(input: {
-  organizationId: string;
-  projectId: string;
-  actorUserId: string | null;
-  embeddings?: { phrase: string; itemId: string }[];
-}) {
+export async function buildEstimateDraft(
+  input: {
+    organizationId: string;
+    projectId: string;
+    actorUserId: string | null;
+    embeddings?: { phrase: string; itemId: string }[];
+    preserveReviewedLines?: boolean;
+  },
+  transaction?: Prisma.TransactionClient,
+) {
   const db = getDb();
-  await projectOrNotFound(input.organizationId, input.projectId);
   logPipeline("estimate.draft.start", {
     organizationId: input.organizationId,
     projectId: input.projectId,
   });
-  const approved = await db.scopeItem.findMany({
-    where: {
-      organizationId: input.organizationId,
-      reviewState: { in: ["SUGGESTED", "APPROVED", "EDITED"] },
-      scope: {
-        walkthrough: { projectId: input.projectId, organizationId: input.organizationId },
-      },
-    },
-    include: { section: true },
-    orderBy: { createdAt: "asc" },
-  });
-  const suggestedCount = approved.filter(
-    (item) => item.reviewState === "SUGGESTED",
-  ).length;
-  const approvedCount = approved.length - suggestedCount;
-  const sourceHash = hashScope(
-    approved.map((item) => ({
-      id: item.id,
-      title: item.title,
-      quantity: item.quantity?.toString() ?? "",
-      unit: item.unit ?? "",
-      reviewState: item.reviewState,
-    })),
-  );
-  const lists = await companyMatchLists(input.organizationId);
-  let skipped = false;
-  try {
-    await db.$transaction(async (tx) => {
-      const { draft } = await ensureDraft(tx, input.organizationId, input.projectId);
-      if (draft.sourceHash === sourceHash) {
-        skipped = true;
-        logPipeline("estimate.draft.skip", {
-          organizationId: input.organizationId,
-          projectId: input.projectId,
-          reason: "same_source_hash",
-          suggestedCount,
-          approvedCount,
-          unapprovedCount: suggestedCount,
-        });
-        return;
-      }
-      const existing = await tx.estimateLineItem.findMany({
+  const persist = async (tx: Prisma.TransactionClient) => {
+    // Saving takes this same lock, so the draft cannot become SAVED mid-rebuild.
+    await lockEstimateProject(tx, input.organizationId, input.projectId);
+    const approved = (
+      await tx.scopeItem.findMany({
         where: {
           organizationId: input.organizationId,
-          versionId: draft.id,
-          scopeItemId: { not: null },
-        },
-      });
-      const kept = new Map(existing.map((line) => [line.scopeItemId, line]));
-      await tx.estimateLineItem.deleteMany({
-        where: {
-          organizationId: input.organizationId,
-          versionId: draft.id,
-          scopeItemId: { not: null },
-        },
-      });
-      let sort = 0;
-      for (const item of approved) {
-        const prior = item.id ? kept.get(item.id) : undefined;
-        const embedding = input.embeddings?.find(
-          (row) => row.phrase.trim().toLowerCase() === item.title.trim().toLowerCase(),
-        );
-        const match = matchCompanyItem({
-          query: item.title,
-          selectedItemId: prior?.priceBookItemId ?? null,
-          items: lists.items,
-          synonyms: lists.synonyms,
-          history: lists.history,
-          embeddingItemId: embedding?.itemId ?? null,
-        });
-        const unverified = match.kind === "suggestion";
-        const itemId = match.kind === "unpriced" ? null : match.itemId;
-        if (unverified && itemId) {
-          const already = await tx.pricingSuggestion.findFirst({
-            where: {
+          reviewState: { in: ["SUGGESTED", "APPROVED", "EDITED"] },
+          scope: {
+            walkthrough: {
+              projectId: input.projectId,
               organizationId: input.organizationId,
-              phrase: item.title,
+            },
+          },
+        },
+        include: { section: true, ...draftEvidenceInclude },
+        orderBy: { createdAt: "asc" },
+      })
+    ).filter((item) => item.reviewState !== "SUGGESTED" || isCurrentSuggestion(item));
+    const suggestedCount = approved.filter(
+      (item) => item.reviewState === "SUGGESTED",
+    ).length;
+    const approvedCount = approved.length - suggestedCount;
+    const sourceHash = hashScope(
+      approved.map((item) => ({
+        id: item.id,
+        title: item.title,
+        quantity: item.quantity?.toString() ?? "",
+        unit: item.unit ?? "",
+        reviewState: item.reviewState,
+        evidenceRemoved: isAffected(item),
+      })),
+    );
+    const lists = await companyMatchLists(input.organizationId);
+    const { draft } = await ensureDraft(tx, input.organizationId, input.projectId);
+    if (draft.sourceHash === sourceHash) {
+      logPipeline("estimate.draft.skip", {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        reason: "same_source_hash",
+        suggestedCount,
+        approvedCount,
+        unapprovedCount: suggestedCount,
+      });
+      return;
+    }
+    const existing = await tx.estimateLineItem.findMany({
+      where: {
+        organizationId: input.organizationId,
+        versionId: draft.id,
+        scopeItemId: { not: null },
+      },
+    });
+    const kept = new Map(existing.map((line) => [line.scopeItemId, line]));
+    const sourceIds = new Set(approved.map((item) => item.id));
+    const preserved = new Set(
+      input.preserveReviewedLines
+        ? existing
+            .filter(
+              (line) =>
+                !line.unapproved && line.scopeItemId && sourceIds.has(line.scopeItemId),
+            )
+            .map((line) => line.id)
+        : [],
+    );
+    await tx.estimateLineItem.deleteMany({
+      where: {
+        organizationId: input.organizationId,
+        versionId: draft.id,
+        scopeItemId: { not: null },
+        id: { notIn: [...preserved] },
+      },
+    });
+    let sort = 0;
+    for (const item of approved) {
+      const prior = item.id ? kept.get(item.id) : undefined;
+      if (prior && preserved.has(prior.id)) {
+        await tx.estimateLineItem.update({
+          where: { id: prior.id },
+          data: {
+            requiresReview: prior.requiresReview || isAffected(item),
+            sortOrder: sort++,
+          },
+        });
+        continue;
+      }
+      const embedding = input.embeddings?.find(
+        (row) => row.phrase.trim().toLowerCase() === item.title.trim().toLowerCase(),
+      );
+      const match = matchCompanyItem({
+        query: item.title,
+        selectedItemId: prior?.priceBookItemId ?? null,
+        items: lists.items,
+        synonyms: lists.synonyms,
+        history: lists.history,
+        embeddingItemId: embedding?.itemId ?? null,
+      });
+      const unverified = match.kind === "suggestion";
+      const itemId = match.kind === "unpriced" ? null : match.itemId;
+      if (unverified && itemId) {
+        const already = await tx.pricingSuggestion.findFirst({
+          where: {
+            organizationId: input.organizationId,
+            phrase: item.title,
+            itemId,
+            status: "UNVERIFIED",
+          },
+        });
+        if (!already) {
+          await tx.pricingSuggestion.create({
+            data: {
+              id: createId(),
+              organizationId: input.organizationId,
               itemId,
+              phrase: item.title,
               status: "UNVERIFIED",
             },
           });
-          if (!already) {
-            await tx.pricingSuggestion.create({
-              data: {
-                id: createId(),
-                organizationId: input.organizationId,
-                itemId,
-                phrase: item.title,
-                status: "UNVERIFIED",
-              },
-            });
-          }
         }
-        const section = await sectionFor(
+      }
+      const section = await sectionFor(
+        tx,
+        input.organizationId,
+        draft.id,
+        item.section.name,
+        item.section.sortOrder,
+      );
+      const priorSnapshot: Snapshot | null = prior?.priceBookItemVersionId
+        ? {
+            priceBookItemId: prior.priceBookItemId,
+            priceBookItemVersionId: prior.priceBookItemVersionId,
+            unitCost: text(prior.unitCost),
+            unitPrice: text(prior.unitPrice),
+            unit: prior.unit,
+            pricingMethod: prior.pricingMethod,
+            lineType: prior.lineType,
+            markupRate: text(prior.markupRate),
+            marginRate: text(prior.marginRate),
+            taxClass: prior.taxClass,
+            taxRate: prior.taxRate.toString(),
+            minimumCharge: text(prior.minimumCharge),
+            optional: prior.optional,
+            selected: prior.selected,
+            requiresReview: prior.requiresReview,
+          }
+        : null;
+      const snapshot =
+        priorSnapshot ??
+        (await snapshotForItem(
           tx,
           input.organizationId,
-          draft.id,
-          item.section.name,
-          item.section.sortOrder,
-        );
-        const priorSnapshot: Snapshot | null = prior?.priceBookItemVersionId
-          ? {
-              priceBookItemId: prior.priceBookItemId,
-              priceBookItemVersionId: prior.priceBookItemVersionId,
-              unitCost: text(prior.unitCost),
-              unitPrice: text(prior.unitPrice),
-              unit: prior.unit,
-              pricingMethod: prior.pricingMethod,
-              lineType: prior.lineType,
-              markupRate: text(prior.markupRate),
-              marginRate: text(prior.marginRate),
-              taxClass: prior.taxClass,
-              taxRate: prior.taxRate.toString(),
-              minimumCharge: text(prior.minimumCharge),
-              optional: prior.optional,
-              selected: prior.selected,
-              requiresReview: prior.requiresReview,
-            }
-          : null;
-        const snapshot =
-          priorSnapshot ??
-          (await snapshotForItem(
-            tx,
-            input.organizationId,
-            itemId,
-            unverified || match.kind === "unpriced",
-          ));
-        const quantity = item.quantity?.toString() ?? "0";
-        await tx.estimateLineItem.create({
-          data: {
-            id: createId(),
-            organizationId: input.organizationId,
-            versionId: draft.id,
-            sectionId: section.id,
-            scopeItemId: item.id,
-            description: item.title,
-            quantity,
-            ...snapshot,
-            unit: item.unit ?? snapshot.unit,
-            requiresReview:
-              snapshot.requiresReview ||
-              item.quantity === null ||
-              item.quantityOrigin === "MISSING" ||
-              item.reviewState === "SUGGESTED",
-            unapproved: item.reviewState === "SUGGESTED",
-            sortOrder: sort,
-          },
-        });
-        sort += 1;
-      }
-      await reprice(tx, input.organizationId, draft.id);
-      await tx.estimateVersion.update({
-        where: { id: draft.id },
-        data: { sourceHash },
+          itemId,
+          unverified || match.kind === "unpriced",
+        ));
+      const quantity = item.quantity?.toString() ?? "0";
+      await tx.estimateLineItem.create({
+        data: {
+          id: createId(),
+          organizationId: input.organizationId,
+          versionId: draft.id,
+          sectionId: section.id,
+          scopeItemId: item.id,
+          description: item.title,
+          quantity,
+          ...snapshot,
+          unit: item.unit ?? snapshot.unit,
+          requiresReview:
+            snapshot.requiresReview ||
+            isAffected(item) ||
+            item.quantity === null ||
+            item.quantityOrigin === "MISSING" ||
+            item.reviewState === "SUGGESTED",
+          unapproved: item.reviewState === "SUGGESTED",
+          sortOrder: sort,
+        },
       });
+      sort += 1;
+    }
+    await reprice(tx, input.organizationId, draft.id);
+    await tx.estimateVersion.update({
+      where: { id: draft.id },
+      data: { sourceHash },
     });
+    logPipeline("estimate.draft.succeed", {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      suggestedCount,
+      approvedCount,
+      unapprovedCount: suggestedCount,
+      lineCount: approved.length,
+    });
+  };
+  try {
+    if (transaction) await persist(transaction);
+    else await db.$transaction(persist, { timeout: 30_000 });
   } catch (error) {
     logPipeline(
       "estimate.draft.fail",
@@ -688,24 +814,17 @@ export async function buildEstimateDraft(input: {
     );
     throw error;
   }
-  if (!skipped) {
-    logPipeline("estimate.draft.succeed", {
-      organizationId: input.organizationId,
-      projectId: input.projectId,
-      suggestedCount,
-      approvedCount,
-      unapprovedCount: suggestedCount,
-      lineCount: approved.length,
-    });
-  }
   if (input.actorUserId) {
-    await writeAudit({
-      organizationId: input.organizationId,
-      actorUserId: input.actorUserId,
-      action: "estimate.build",
-      resourceType: "project",
-      resourceId: input.projectId,
-    });
+    await writeAudit(
+      {
+        organizationId: input.organizationId,
+        actorUserId: input.actorUserId,
+        action: "estimate.build",
+        resourceType: "project",
+        resourceId: input.projectId,
+      },
+      transaction ?? db,
+    );
   }
 }
 
@@ -726,6 +845,12 @@ export async function saveEstimateVersion(actor: Actor, versionId: string) {
   assertEdit(actor);
   const version = await draftOrReject(actor.organizationId, versionId);
   await getDb().$transaction(async (tx) => {
+    const estimate = await tx.estimate.findFirst({
+      where: { id: version.estimateId, organizationId: actor.organizationId },
+      select: { projectId: true },
+    });
+    if (!estimate) notFound();
+    await lockEstimateProject(tx, actor.organizationId, estimate.projectId);
     const full = await tx.estimateVersion.findFirst({
       where: { id: version.id, organizationId: actor.organizationId },
       include: versionInclude,
@@ -733,6 +858,7 @@ export async function saveEstimateVersion(actor: Actor, versionId: string) {
     if (!full) {
       notFound();
     }
+    if (full.status !== "DRAFT") badRequest("This version has already been saved.");
     await tx.estimateVersion.update({
       where: { id: full.id },
       data: { status: "SAVED" },
@@ -796,6 +922,7 @@ export async function saveEstimateVersion(actor: Actor, versionId: string) {
           customerAmount: line.customerAmount,
           taxAmount: line.taxAmount,
           requiresReview: line.requiresReview,
+          unapproved: line.unapproved,
           sortOrder: line.sortOrder,
         },
       });

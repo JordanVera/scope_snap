@@ -1,4 +1,4 @@
-import { getDb } from "@scopesnap/db";
+import { getDb, type Prisma } from "@scopesnap/db";
 import {
   getStorageClient,
   playbackUrlSeconds,
@@ -28,7 +28,10 @@ function quantityText(value: { toString(): string }): string {
   return text.replace(/0+$/, "").replace(/\.$/, "");
 }
 
-async function sign(storage: StorageClient | null, objectKey: string | null): Promise<string | null> {
+async function sign(
+  storage: StorageClient | null,
+  objectKey: string | null,
+): Promise<string | null> {
   if (!storage || !objectKey) {
     return null;
   }
@@ -39,7 +42,10 @@ async function sign(storage: StorageClient | null, objectKey: string | null): Pr
   return signed.url;
 }
 
-export async function galleryForProject(actor: Actor, projectId: string): Promise<ProjectGallery> {
+export async function galleryForProject(
+  actor: Actor,
+  projectId: string,
+): Promise<ProjectGallery> {
   const db = getDb();
   const project = await db.project.findFirst({
     where: { id: projectId, organizationId: actor.organizationId },
@@ -49,12 +55,35 @@ export async function galleryForProject(actor: Actor, projectId: string): Promis
     notFound();
   }
 
-  const walkthroughs = await db.walkthrough.findMany({
-    where: { organizationId: actor.organizationId, projectId },
+  return db.$transaction(async (tx) => {
+    // Hold a shared visit lock until signing completes; removal holds an exclusive lock.
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Walkthrough"
+    WHERE "organizationId" = ${actor.organizationId}::uuid AND "projectId" = ${projectId}::uuid
+    ORDER BY "id"
+    FOR SHARE
+  `;
+    return renderGallery(
+      tx,
+      actor.organizationId,
+      projectId,
+      locked.map(({ id }) => id),
+    );
+  });
+}
+
+async function renderGallery(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  projectId: string,
+  ids: string[],
+) {
+  const walkthroughs = await tx.walkthrough.findMany({
+    where: { organizationId, projectId, id: { in: ids } },
     orderBy: { startedAt: "desc" },
     include: {
       segments: { orderBy: { createdAt: "asc" } },
-      assets: true,
+      assets: { where: { deletedAt: null } },
       evidence: { orderBy: { createdAt: "asc" } },
       observations: { orderBy: { createdAt: "asc" } },
       measurements: { orderBy: { createdAt: "asc" } },
@@ -75,12 +104,17 @@ export async function galleryForProject(actor: Actor, projectId: string): Promis
     walkthroughs.map(async (walkthrough) => {
       const frames = new Set(
         walkthrough.evidence
-          .filter((row) => row.kind === "FRAME" && row.segmentId)
+          .filter(
+            (row) => row.deletedAt === null && row.kind === "FRAME" && row.segmentId,
+          )
           .map((row) => `${row.segmentId}:${row.offsetMs ?? ""}`),
       );
       const items: GalleryItem[] = [];
 
       for (const segment of walkthrough.segments) {
+        if (segment.deletedAt) {
+          continue;
+        }
         const original = walkthrough.assets.find(
           (asset) =>
             asset.segmentId === segment.id &&
@@ -88,7 +122,8 @@ export async function galleryForProject(actor: Actor, projectId: string): Promis
         );
         const thumbnail = original
           ? walkthrough.assets.find(
-              (asset) => asset.parentAssetId === original.id && asset.kind === "THUMBNAIL",
+              (asset) =>
+                asset.parentAssetId === original.id && asset.kind === "THUMBNAIL",
             )
           : undefined;
         const audio = original
@@ -109,6 +144,9 @@ export async function galleryForProject(actor: Actor, projectId: string): Promis
       }
 
       for (const evidence of walkthrough.evidence) {
+        if (evidence.deletedAt) {
+          continue;
+        }
         if (evidence.kind === "BOOKMARK") {
           const key = `${evidence.segmentId}:${evidence.offsetMs ?? ""}`;
           if (frames.has(key)) {
@@ -141,7 +179,10 @@ export async function galleryForProject(actor: Actor, projectId: string): Promis
           createdAt: iso(evidence.createdAt),
           detail: null,
           playbackUrl: await sign(storage, asset?.objectKey ?? null),
-          thumbnailUrl: await sign(storage, thumbnail?.objectKey ?? asset?.objectKey ?? null),
+          thumbnailUrl: await sign(
+            storage,
+            thumbnail?.objectKey ?? asset?.objectKey ?? null,
+          ),
           audioUrl: null,
         });
       }
@@ -188,13 +229,30 @@ export async function galleryForProject(actor: Actor, projectId: string): Promis
       items.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
       return {
         id: walkthrough.id,
-        status: walkthrough.status === "RECORDING" ? ("recording" as const) : ("review" as const),
+        status:
+          walkthrough.status === "RECORDING"
+            ? ("recording" as const)
+            : ("review" as const),
         startedAt: iso(walkthrough.startedAt),
         endedAt: walkthrough.endedAt ? iso(walkthrough.endedAt) : null,
         interrupted: walkthrough.interrupted,
         uploadsCompletedAt: walkthrough.uploadsCompletedAt
           ? iso(walkthrough.uploadsCompletedAt)
           : null,
+        evidenceRevision: walkthrough.evidenceRevision,
+        processedEvidenceRevision: walkthrough.processedEvidenceRevision,
+        deletedEvidence: [
+          ...walkthrough.segments.flatMap((row) =>
+            row.deletedAt && row.kind === "VIDEO"
+              ? [{ id: row.id, kind: "video" as const }]
+              : [],
+          ),
+          ...walkthrough.evidence.flatMap((row) =>
+            row.deletedAt && row.kind === "PHOTO"
+              ? [{ id: row.id, kind: "photo" as const }]
+              : [],
+          ),
+        ],
         items,
       };
     }),

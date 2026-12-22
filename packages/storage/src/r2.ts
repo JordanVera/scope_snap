@@ -9,7 +9,7 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
-  paginateListMultipartUploads,
+  ListMultipartUploadsCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -39,11 +39,14 @@ function expiresAt(seconds: number): string {
   return new Date(Date.now() + seconds * 1000).toISOString();
 }
 
+function writeOptions() {
+  return { abortSignal: AbortSignal.timeout(15_000) };
+}
+
 export function createR2Client(config: StorageConfig): StorageClient {
   const client = new S3Client({
     region: "auto",
     endpoint: config.endpoint,
-    requestHandler: { connectionTimeout: 5_000, requestTimeout: 15_000, throwOnRequestTimeout: true },
     credentials: {
       accessKeyId: config.accessKeyId,
       secretAccessKey: config.secretAccessKey,
@@ -59,6 +62,7 @@ export function createR2Client(config: StorageConfig): StorageClient {
           Key: input.key,
           ContentType: input.contentType,
         }),
+        writeOptions(),
       );
       if (!created.UploadId) {
         throw new Error("Object storage did not open an upload.");
@@ -93,6 +97,7 @@ export function createR2Client(config: StorageConfig): StorageClient {
               })),
           },
         }),
+        writeOptions(),
       );
       return { etag: completed.ETag ?? "" };
     },
@@ -100,23 +105,51 @@ export function createR2Client(config: StorageConfig): StorageClient {
       await abortMultipartUpload(input);
     },
     async purgeObject(input) {
+      const options = writeOptions();
       if (input.multipart) {
         // A create response can be lost before the upload ID reaches the database.
         // List by prefix, but never abort uploads belonging to another object.
-        for await (const page of paginateListMultipartUploads(
-          { client },
-          { Bucket: config.bucket, Prefix: input.key },
-        )) {
-          await Promise.all(
-            (page.Uploads ?? []).flatMap((upload) =>
-              upload.Key === input.key && upload.UploadId
-                ? [abortMultipartUpload({ key: input.key, uploadId: upload.UploadId })]
-                : [],
-            ),
+        let keyMarker: string | undefined;
+        let uploadIdMarker: string | undefined;
+        const uploadIds: string[] = [];
+        for (;;) {
+          const page = await client.send(
+            new ListMultipartUploadsCommand({
+              Bucket: config.bucket,
+              Prefix: input.key,
+              KeyMarker: keyMarker,
+              UploadIdMarker: uploadIdMarker,
+            }),
+            options,
           );
+          for (const upload of page.Uploads ?? []) {
+            if (upload.Key === input.key && upload.UploadId) {
+              uploadIds.push(upload.UploadId);
+            }
+          }
+          if (!page.IsTruncated) {
+            break;
+          }
+          if (
+            !page.NextKeyMarker ||
+            (keyMarker === page.NextKeyMarker &&
+              uploadIdMarker === page.NextUploadIdMarker)
+          ) {
+            throw new Error("Object storage did not advance multipart listing.");
+          }
+          keyMarker = page.NextKeyMarker;
+          uploadIdMarker = page.NextUploadIdMarker;
         }
+        await Promise.all(
+          uploadIds.map((uploadId) =>
+            abortMultipartUpload({ key: input.key, uploadId }, options),
+          ),
+        );
       }
-      await client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: input.key }));
+      await client.send(
+        new DeleteObjectCommand({ Bucket: config.bucket, Key: input.key }),
+        options,
+      );
     },
     async presignDownload(input) {
       const url = await getSignedUrl(
@@ -170,12 +203,16 @@ export function createR2Client(config: StorageConfig): StorageClient {
           Body: createReadStream(input.filePath),
           ContentLength: info.size,
         }),
+        writeOptions(),
       );
       return { byteSize: info.size, sha256: hash.digest("hex") };
     },
   };
 
-  async function abortMultipartUpload(input: { key: string; uploadId: string }) {
+  async function abortMultipartUpload(
+    input: { key: string; uploadId: string },
+    options = writeOptions(),
+  ) {
     try {
       await client.send(
         new AbortMultipartUploadCommand({
@@ -183,6 +220,7 @@ export function createR2Client(config: StorageConfig): StorageClient {
           Key: input.key,
           UploadId: input.uploadId,
         }),
+        options,
       );
     } catch (error) {
       if (!(error instanceof Error) || error.name !== "NoSuchUpload") {

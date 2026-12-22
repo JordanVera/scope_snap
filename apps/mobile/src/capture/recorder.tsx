@@ -21,6 +21,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MeasurementUnit } from "./decisions";
+import { discardEvidenceCacheCopy } from "./files";
 import {
   leaveRecorder,
   RecorderGuard,
@@ -30,6 +31,7 @@ import {
 import { formatElapsed, recorderPresentation, type Phase } from "./recorder-state";
 import {
   getCompanyWalkthrough,
+  hasConsent,
   recoverInterruptedWalkthroughs,
   saveMeasurement,
   saveNote,
@@ -75,9 +77,11 @@ function feedback(event: "recording" | "photo" | "bookmark" | "saved") {
 export function Recorder({
   walkthroughId,
   orgId,
+  evidenceMode = false,
 }: {
   walkthroughId: string;
   orgId: string;
+  evidenceMode?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
@@ -99,6 +103,8 @@ export function Recorder({
   const [notice, setNotice] = useState<Notice | null>(null);
   const [panel, setPanel] = useState<RecorderPanel | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [returnAfterSave, setReturnAfterSave] = useState(false);
+  const [canRecordEvidence, setCanRecordEvidence] = useState(false);
   const phaseRef = useRef<Phase>("idle");
   const mounted = useRef(true);
   const leaving = useRef(false);
@@ -142,17 +148,22 @@ export function Recorder({
       leaving.current = false;
       try {
         if (recoverInterruptedWalkthroughs().includes(walkthroughId)) {
-          router.replace(`/review/${walkthroughId}`);
+          if (evidenceMode) {
+            router.dismissTo(`/review/${walkthroughId}`);
+          } else {
+            router.replace(`/review/${walkthroughId}`);
+          }
           return;
         }
         const current = getCompanyWalkthrough(orgId, walkthroughId);
         setWalkthrough(current);
+        if (evidenceMode) setCanRecordEvidence(hasConsent());
         setLoadFailed(false);
       } catch {
         setLoadFailed(true);
       }
       return () => setCameraStatus("opening");
-    }, [orgId, walkthroughId]),
+    }, [evidenceMode, orgId, walkthroughId]),
   );
 
   usePreventRemove(phase !== "idle", () => {
@@ -162,6 +173,12 @@ export function Recorder({
       show({ title: "Wait for capture to finish before leaving.", tone: "warning" });
     }
   });
+
+  useEffect(() => {
+    if (!returnAfterSave || phase !== "idle" || !focused || leaving.current) return;
+    leaving.current = true;
+    router.dismissTo(`/review/${walkthroughId}`);
+  }, [focused, phase, returnAfterSave, walkthroughId]);
 
   useEffect(() => {
     if (phase !== "voice") return;
@@ -241,7 +258,11 @@ export function Recorder({
         durationMs,
         bookmarks: capture.bookmarks,
       });
+      if (evidenceMode) discardEvidenceCacheCopy(result.uri);
       saved("Video saved on this phone.", interrupted.current);
+      if (evidenceMode && mounted.current && AppState.currentState === "active") {
+        setReturnAfterSave(true);
+      }
     } catch {
       show(notSaved);
     } finally {
@@ -449,7 +470,13 @@ export function Recorder({
     action();
   }
 
-  const openReview = () => navigate(() => router.push(`/review/${walkthroughId}`));
+  const openReview = () => navigate(() => {
+    if (evidenceMode) {
+      router.dismissTo(`/review/${walkthroughId}`);
+    } else {
+      router.push(`/review/${walkthroughId}`);
+    }
+  });
 
   async function requestPermissions() {
     if (permissionPending.current) return;
@@ -483,6 +510,13 @@ export function Recorder({
     return <RecorderGuard message="Opening the walkthrough…" busy />;
   if (!walkthrough)
     return <RecorderGuard message="This walkthrough is not on this phone." />;
+  if (evidenceMode && !canRecordEvidence) {
+    return (
+      <RecorderGuard title="Record video" message="Confirm recording permission in Evidence first.">
+        <Button label="Back to Evidence" onPress={openReview} />
+      </RecorderGuard>
+    );
+  }
   if (!walkthrough.canRecord || walkthrough.status !== "recording") {
     return (
       <RecorderGuard
@@ -493,7 +527,7 @@ export function Recorder({
             : "Your role can’t record this walkthrough."
         }
       >
-        <Button label="Open review" onPress={openReview} />
+        <Button label={evidenceMode ? "Back to Evidence" : "Open review"} onPress={openReview} />
       </RecorderGuard>
     );
   }
@@ -597,8 +631,8 @@ export function Recorder({
           <View className="flex-row items-start gap-3">
             {phase === "idle" ? (
               <IconButton
-                label="Go back"
-                onPress={() => navigate(leaveRecorder)}
+                label={evidenceMode ? "Back to Evidence" : "Go back"}
+                onPress={evidenceMode ? openReview : () => navigate(leaveRecorder)}
                 variant="camera"
                 icon={<ArrowLeft color="#fff" size={23} />}
               />
@@ -609,11 +643,13 @@ export function Recorder({
                 className="font-display text-xl text-white"
                 numberOfLines={2}
               >
-                {walkthrough.projectName}
+                {evidenceMode ? "Record video" : walkthrough.projectName}
               </Text>
               <Text className="font-sans text-sm text-stone-200" numberOfLines={2}>
-                {walkthrough.activeAreaName ??
-                  "Walk the space. Rooms are found from the photos and video."}
+                {evidenceMode
+                  ? "Your video will be saved to Evidence."
+                  : walkthrough.activeAreaName ??
+                    "Walk the space. Rooms are found from the photos and video."}
               </Text>
               {presentation.kind === "controls" ? (
                 presentation.mode === "idle" && statusText ? (
@@ -650,6 +686,13 @@ export function Recorder({
             />
           ) : presentation.kind === "busy" ? (
             <Button label={presentation.label} variant="recording" busy />
+          ) : evidenceMode ? (
+            <Button
+              label={presentation.mode === "video" ? "Stop recording" : "Record video"}
+              variant="recording"
+              onPress={presentation.mode === "video" ? stopVideo : armVideo}
+              disabled={cameraStatus !== "ready"}
+            />
           ) : (
             <CaptureControls
               mode={presentation.mode}
@@ -670,13 +713,15 @@ export function Recorder({
           )}
         </View>
       </View>
-      <RecorderTools
-        panel={panel}
-        onPanel={setPanel}
-        onVoice={() => void startVoice()}
-        onNote={commitNote}
-        onMeasurement={commitMeasurement}
-      />
+      {!evidenceMode ? (
+        <RecorderTools
+          panel={panel}
+          onPanel={setPanel}
+          onVoice={() => void startVoice()}
+          onNote={commitNote}
+          onMeasurement={commitMeasurement}
+        />
+      ) : null}
     </View>
   );
 }

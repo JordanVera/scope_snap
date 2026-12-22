@@ -4,6 +4,7 @@ import { processScope } from "../process-scope";
 
 export const processAiScope = task({
   id: aiScopeTaskId,
+  queue: { concurrencyLimit: 1 },
   retry: {
     maxAttempts: 3,
   },

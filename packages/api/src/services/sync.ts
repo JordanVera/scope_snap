@@ -4,6 +4,7 @@ import { getDb, Prisma, type PrismaClient } from "@scopesnap/db";
 import type { SyncPush, SyncResult } from "@scopesnap/validators";
 import { syncResultSchema } from "@scopesnap/validators";
 import { TRPCError } from "@trpc/server";
+import { lockWalkthrough } from "./evidence-storage";
 import type { Actor } from "./records";
 import { badRequest, isUniqueViolation, notFound, writeAudit } from "./records";
 
@@ -51,7 +52,10 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
     // A phone can start a visit before anyone has typed customer or address details. That is a
     // project create, so it needs the same permission as creating one on the web.
     if (!roleHasPermission(actor.role, "project:create")) {
-      throw new TRPCError({ code: "FORBIDDEN", message: "You do not have permission to do that." });
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "You do not have permission to do that.",
+      });
     }
     const existing = await tx.project.findUnique({ where: { id: input.entityId } });
     if (existing) {
@@ -61,8 +65,14 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
       return;
     }
     const [customer, property] = await Promise.all([
-      tx.customer.findUnique({ where: { id: input.customerId }, select: { organizationId: true } }),
-      tx.property.findUnique({ where: { id: input.propertyId }, select: { organizationId: true } }),
+      tx.customer.findUnique({
+        where: { id: input.customerId },
+        select: { organizationId: true },
+      }),
+      tx.property.findUnique({
+        where: { id: input.propertyId },
+        select: { organizationId: true },
+      }),
     ]);
     if (
       (customer && customer.organizationId !== organizationId) ||
@@ -72,7 +82,11 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
     }
     if (!customer) {
       await tx.customer.create({
-        data: { id: input.customerId, organizationId, displayName: "Customer to be added" },
+        data: {
+          id: input.customerId,
+          organizationId,
+          displayName: "Customer to be added",
+        },
       });
     }
     if (!property) {
@@ -160,6 +174,9 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
   }
 
   if (input.operationType === "walkthrough.review") {
+    if (!(await lockWalkthrough(tx, { organizationId, walkthroughId: input.entityId }))) {
+      notFound();
+    }
     const walkthrough = await tx.walkthrough.findFirst({
       where: { id: input.entityId, organizationId },
       select: { id: true },
@@ -178,12 +195,28 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
     return;
   }
 
-  if (input.operationType === "segment.video" || input.operationType === "segment.voice") {
-    const existing = await tx.walkthroughSegment.findUnique({ where: { id: input.entityId } });
+  if (
+    input.operationType === "segment.video" ||
+    input.operationType === "segment.voice"
+  ) {
+    if (
+      !(await lockWalkthrough(tx, { organizationId, walkthroughId: input.walkthroughId }))
+    ) {
+      notFound();
+    }
+    const kind = input.operationType === "segment.video" ? "VIDEO" : "VOICE";
+    const existing = await tx.walkthroughSegment.findUnique({
+      where: { id: input.entityId },
+    });
     if (existing) {
-      if (existing.organizationId !== organizationId) {
+      if (
+        existing.organizationId !== organizationId ||
+        existing.walkthroughId !== input.walkthroughId ||
+        existing.kind !== kind
+      ) {
         notFound();
       }
+      // Replaying a create acknowledges the original ID, never revives a tombstone.
       return;
     }
     await requireWalkthrough(tx, organizationId, input.walkthroughId);
@@ -192,7 +225,7 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
         id: input.entityId,
         organizationId,
         walkthroughId: input.walkthroughId,
-        kind: input.operationType === "segment.video" ? "VIDEO" : "VOICE",
+        kind,
         durationMs: input.durationMs,
         startedAt: new Date(input.startedAt),
         createdAt: new Date(input.startedAt),
@@ -273,7 +306,9 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
   }
 
   if (input.operationType === "entry.room") {
-    const existing = await tx.walkthroughAreaChange.findUnique({ where: { id: input.entityId } });
+    const existing = await tx.walkthroughAreaChange.findUnique({
+      where: { id: input.entityId },
+    });
     if (existing) {
       if (existing.organizationId !== organizationId) {
         notFound();
@@ -296,16 +331,32 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
   }
 
   if (input.operationType === "entry.bookmark" || input.operationType === "entry.photo") {
-    const existing = await tx.evidenceReference.findUnique({ where: { id: input.entityId } });
+    if (
+      !(await lockWalkthrough(tx, { organizationId, walkthroughId: input.walkthroughId }))
+    ) {
+      notFound();
+    }
+    const kind = input.operationType === "entry.bookmark" ? "BOOKMARK" : "PHOTO";
+    const existing = await tx.evidenceReference.findUnique({
+      where: { id: input.entityId },
+    });
     if (existing) {
-      if (existing.organizationId !== organizationId) {
+      if (
+        existing.organizationId !== organizationId ||
+        existing.walkthroughId !== input.walkthroughId ||
+        existing.kind !== kind
+      ) {
         notFound();
       }
       return;
     }
     await requireWalkthrough(tx, organizationId, input.walkthroughId);
     if (input.operationType === "entry.photo" && input.areaId) {
-      const walkthrough = await requireWalkthrough(tx, organizationId, input.walkthroughId);
+      const walkthrough = await requireWalkthrough(
+        tx,
+        organizationId,
+        input.walkthroughId,
+      );
       await requireArea(tx, organizationId, walkthrough.project.propertyId, input.areaId);
     }
     if (input.operationType === "entry.bookmark") {
@@ -314,6 +365,7 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
           id: input.segmentId,
           organizationId,
           walkthroughId: input.walkthroughId,
+          deletedAt: null,
         },
         select: { id: true },
       });
@@ -327,7 +379,7 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
         organizationId,
         walkthroughId: input.walkthroughId,
         segmentId: input.operationType === "entry.bookmark" ? input.segmentId : null,
-        kind: input.operationType === "entry.bookmark" ? "BOOKMARK" : "PHOTO",
+        kind,
         offsetMs: input.operationType === "entry.bookmark" ? input.offsetMs : null,
         createdAt: new Date(input.createdAt),
       },
@@ -346,7 +398,11 @@ function resultOf(input: SyncPush): SyncResult {
   });
 }
 
-async function existingReceipt(db: PrismaClient, actor: Actor, input: SyncPush): Promise<SyncResult | null> {
+async function existingReceipt(
+  db: PrismaClient,
+  actor: Actor,
+  input: SyncPush,
+): Promise<SyncResult | null> {
   const receipt = await db.syncReceipt.findUnique({
     where: {
       organizationId_idempotencyKey: {
@@ -358,7 +414,10 @@ async function existingReceipt(db: PrismaClient, actor: Actor, input: SyncPush):
   if (!receipt) {
     return null;
   }
-  if (receipt.entityId !== input.entityId || receipt.operationType !== input.operationType) {
+  if (
+    receipt.entityId !== input.entityId ||
+    receipt.operationType !== input.operationType
+  ) {
     badRequest("That idempotency key was already used.");
   }
   return resultOf(input);
@@ -383,6 +442,12 @@ export async function pushSync(actor: Actor, input: SyncPush): Promise<SyncResul
         },
       });
       if (again) {
+        if (
+          again.entityId !== input.entityId ||
+          again.operationType !== input.operationType
+        ) {
+          badRequest("That idempotency key was already used.");
+        }
         return;
       }
       await applyOperation(tx, actor, input);

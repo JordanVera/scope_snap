@@ -1,10 +1,12 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createId } from "@scopesnap/domain";
 import { getDb } from "@scopesnap/db";
 import { appRouter } from "./root";
 import type { Context } from "./context";
 
 const db = getDb();
+const triggerScope = vi.hoisted(() => vi.fn());
+vi.mock("@trigger.dev/sdk", () => ({ tasks: { trigger: triggerScope } }));
 const createdOrganizationIds: string[] = [];
 const createdUserIds: string[] = [];
 
@@ -51,6 +53,223 @@ afterAll(async () => {
 });
 
 describe("price book and estimate versions", () => {
+  it("submits a deletion revision once, hides stale suggestions, and rebuilds only the open draft", async () => {
+    const company = await createCompany("Revision estimator", "ESTIMATOR");
+    const unrelated = await createCompany("Unrelated company");
+    const viewer = appRouter.createCaller({
+      clerkUserId: "viewer",
+      userId: company.userId,
+      organizationId: company.organizationId,
+      membership: { organizationId: company.organizationId, role: "VIEWER" },
+    });
+    const customer = await company.caller.customers.create({
+      displayName: "Revision customer",
+    });
+    const property = await company.caller.properties.create({
+      customerId: customer.id,
+      name: "Revision property",
+      line1: "1 Test Street",
+      city: "Austin",
+      region: "TX",
+      postalCode: "78701",
+    });
+    const project = await company.caller.projects.create({
+      name: "Evidence revision",
+      customerId: customer.id,
+      propertyId: property.id,
+    });
+    const ids = {
+      walkthroughId: createId(),
+      scopeId: createId(),
+      sectionId: createId(),
+      approvedId: createId(),
+      suggestedId: createId(),
+      photoId: createId(),
+      keptPhotoId: createId(),
+      evidenceId: createId(),
+      oldRunId: createId(),
+    };
+    const tenant = { organizationId: company.organizationId };
+    const visit = { ...tenant, walkthroughId: ids.walkthroughId };
+    await db.walkthrough.create({
+      data: {
+        ...tenant,
+        id: ids.walkthroughId,
+        projectId: project.id,
+        status: "REVIEW",
+        startedAt: new Date(),
+        uploadsCompletedAt: new Date(),
+      },
+    });
+    await db.scope.create({ data: { ...visit, id: ids.scopeId } });
+    await db.scopeSection.create({
+      data: { ...tenant, id: ids.sectionId, scopeId: ids.scopeId, name: "General" },
+    });
+    await db.scopeItem.createMany({
+      data: [
+        { id: ids.approvedId, reviewState: "APPROVED" as const, title: "Keep reviewed work" },
+        { id: ids.suggestedId, reviewState: "SUGGESTED" as const, title: "Hide old suggestion" },
+      ].map((row) => ({
+        ...row,
+        modelTitle: row.title,
+        ...tenant,
+        scopeId: ids.scopeId,
+        sectionId: ids.sectionId,
+        requiresReview: false,
+        generation: 1,
+      })),
+    });
+    await db.mediaAsset.createMany({
+      data: [ids.photoId, ids.keptPhotoId].map((id) => ({
+        ...visit,
+        id,
+        objectKey: `test/${id}`,
+        kind: "PHOTO",
+        contentType: "image/jpeg",
+        byteSize: 1,
+      })),
+    });
+    await db.evidenceReference.create({
+      data: { ...visit, id: ids.evidenceId, mediaAssetId: ids.photoId, kind: "PHOTO" },
+    });
+    await db.evidenceLink.create({
+      data: {
+        ...visit,
+        id: createId(),
+        kind: "EVIDENCE",
+        evidenceReferenceId: ids.evidenceId,
+        ownerScopeItemId: ids.approvedId,
+      },
+    });
+    await db.aiRun.create({
+      data: {
+        ...visit,
+        id: ids.oldRunId,
+        startStage: "TRANSCRIBE",
+        generation: 1,
+        status: "PENDING",
+      },
+    });
+    const initial = await company.caller.estimates.build({ projectId: project.id });
+    const savedId = initial.version!.id;
+    await company.caller.estimates.saveVersion({ id: savedId });
+    const savedBefore = await company.caller.estimates.forProject({
+      projectId: project.id,
+      versionId: savedId,
+    });
+
+    await db.$transaction([
+      db.mediaAsset.update({
+        where: { id: ids.photoId },
+        data: { deletedAt: new Date() },
+      }),
+      db.evidenceReference.update({
+        where: { id: ids.evidenceId },
+        data: { deletedAt: new Date() },
+      }),
+      db.walkthrough.update({
+        where: { id: ids.walkthroughId },
+        data: { evidenceRevision: 1 },
+      }),
+    ]);
+
+    const submitted = { walkthroughId: ids.walkthroughId, expectedRevision: 1 };
+    vi.stubEnv("TRIGGER_SECRET_KEY", "revision-test");
+    try {
+      await expect(
+        viewer.walkthroughs.submitEvidenceRevision(submitted),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(
+        unrelated.caller.walkthroughs.submitEvidenceRevision(submitted),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(
+        company.caller.walkthroughs.submitEvidenceRevision({
+          ...submitted,
+          expectedRevision: 0,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      const stale = await company.caller.scope.review({
+        walkthroughId: ids.walkthroughId,
+      });
+      expect(stale).toMatchObject({
+        evidenceRevision: 1,
+        processedEvidenceRevision: 0,
+        run: null,
+      });
+      expect(stale.sections.flatMap((section) => section.items)).toMatchObject([
+        { id: ids.approvedId, evidenceRemoved: true, requiresReview: true, cites: [] },
+      ]);
+      await expect(
+        company.caller.scope.approveItem({ id: ids.suggestedId }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      expect(
+        await Promise.all([
+          company.caller.walkthroughs.submitEvidenceRevision(submitted),
+          company.caller.walkthroughs.submitEvidenceRevision(submitted),
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          { state: "queued", generation: 2 },
+          { state: "running", generation: 2 },
+        ]),
+      );
+      expect(triggerScope).toHaveBeenCalledTimes(1);
+      expect(triggerScope).toHaveBeenCalledWith(
+        expect.any(String),
+        {
+          ...visit,
+          generation: 2,
+          startStage: "transcribe",
+        },
+        { concurrencyKey: ids.walkthroughId },
+      );
+      const pending = await company.caller.scope.review({
+        walkthroughId: ids.walkthroughId,
+      });
+      expect(pending.run).toMatchObject({
+        generation: 2,
+        evidenceRevision: 1,
+        status: "pending",
+      });
+      expect(pending.pipeline.phase).not.toBe("ready_for_review");
+      expect(await db.aiRun.findUnique({ where: { id: ids.oldRunId } })).toMatchObject({
+        status: "FAILED",
+      });
+
+      const rebuilt = await company.caller.estimates.build({ projectId: project.id });
+      expect(rebuilt.version?.lines).toMatchObject([
+        { description: "Keep reviewed work", requiresReview: true },
+      ]);
+      expect(
+        await company.caller.estimates.forProject({
+          projectId: project.id,
+          versionId: savedId,
+        }),
+      ).toEqual(savedBefore);
+
+      await db.$transaction([
+        db.mediaAsset.update({
+          where: { id: ids.keptPhotoId },
+          data: { deletedAt: new Date() },
+        }),
+        db.walkthrough.update({
+          where: { id: ids.walkthroughId },
+          data: { evidenceRevision: 2 },
+        }),
+      ]);
+      await expect(
+        company.caller.walkthroughs.submitEvidenceRevision({
+          ...submitted,
+          expectedRevision: 2,
+        }),
+      ).resolves.toEqual({ state: "empty", generation: null });
+      expect(triggerScope).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("versions a CSV price change and leaves a saved estimate alone", async () => {
     const north = await createCompany("North prices");
     const south = await createCompany("South prices");
@@ -138,7 +357,7 @@ describe("price book and estimate versions", () => {
         sectionId,
         title: "Install toilet",
         modelTitle: "Install toilet",
-        reviewState: "APPROVED",
+          reviewState: "APPROVED" as const,
         requiresReview: false,
         quantity: "2",
         unit: "ea",
@@ -281,7 +500,7 @@ describe("price book and estimate versions", () => {
         sectionId,
         title: "Install toilet",
         modelTitle: "Install toilet",
-        reviewState: "SUGGESTED",
+          reviewState: "SUGGESTED" as const,
         requiresReview: true,
         quantity: "2",
         unit: "ea",

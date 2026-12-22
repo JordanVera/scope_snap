@@ -13,8 +13,8 @@ import {
 } from "@scopesnap/ui-native";
 import { router, useIsFocused } from "expo-router";
 import type { PipelinePhase } from "@scopesnap/validators";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Text, View } from "react-native";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { AppState, Platform, Text, View } from "react-native";
 import { useCompanySession } from "@/lib/use-company-client";
 import { useFieldConnection } from "@/lib/use-field-connection";
 import { LocalMedia } from "./playback";
@@ -51,6 +51,11 @@ const labels: Record<TimelineRow["kind"], string> = {
 };
 
 type ReviewProps = { walkthroughId: string; onBack: () => void };
+const IPhoneEvidenceReview = lazy(() =>
+  import("./evidence-review").then(({ IPhoneEvidenceReview }) => ({
+    default: IPhoneEvidenceReview,
+  })),
+);
 type LocalReview =
   | { kind: "loading" | "uncached" | "missing" | "error" }
   | {
@@ -548,17 +553,19 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
 export function ReviewScreen({ walkthroughId, onBack }: ReviewProps) {
   const focused = useIsFocused();
   const { isLoaded, isSignedIn, orgId, orgRole, sessionId, userId } = useAuth();
+  const ios = Platform.OS === "ios";
+  const title = ios ? "Evidence" : "Review";
 
   if (!focused || !isLoaded) {
     return (
-      <Screen title="Review" onBack={onBack} safeBottom>
+      <Screen title={title} onBack={onBack} safeBottom>
         <LoadingState label="Opening saved walkthrough" />
       </Screen>
     );
   }
   if (!isSignedIn || !sessionId || !userId || !orgId) {
     return (
-      <Screen title="Review" onBack={onBack} safeBottom scroll>
+      <Screen title={title} onBack={onBack} safeBottom scroll>
         <EmptyState
           title="Select a company to review"
           detail="Sign in and select the company that owns this walkthrough."
@@ -566,9 +573,26 @@ export function ReviewScreen({ walkthroughId, onBack }: ReviewProps) {
       </Screen>
     );
   }
+  const key = JSON.stringify([orgId, orgRole, userId, sessionId, walkthroughId]);
+  if (ios) {
+    return (
+      <Suspense fallback={
+        <Screen title={title} onBack={onBack} safeBottom>
+          <LoadingState label="Opening Evidence" />
+        </Screen>
+      }>
+        <IPhoneEvidenceReview
+          key={key}
+          orgId={orgId}
+          walkthroughId={walkthroughId}
+          onBack={onBack}
+        />
+      </Suspense>
+    );
+  }
   return (
     <ActiveReview
-      key={JSON.stringify([orgId, orgRole, userId, sessionId, walkthroughId])}
+      key={key}
       orgId={orgId}
       walkthroughId={walkthroughId}
       onBack={onBack}

@@ -30,6 +30,10 @@ Server limits: video `video/mp4` up to 1 GiB, voice `audio/mp4` up to 100 MiB, p
 
 A failed later stage does not repeat a checkpoint that already succeeded. Finding rooms waits until sampled frames and processed photos are ready. `ffmpeg` is resolved from `FFMPEG_PATH` when the Trigger extension sets it. Unit tests cover the skip decision and frame sampling and do not run FFmpeg.
 
+## Permanent evidence removal
+
+The iPhone Evidence screen can remove photos and videos from a draft. Submitted evidence removal also requires `estimate:edit` on the server. It removes ScopeSnap's copies, not the source in Apple Photos. The server hides deleted originals and derivatives from galleries and AI input immediately. Durable cleanup retries removal of storage objects and aborts unfinished multipart uploads; a final sweep clears objects from previously issued upload requests. The phone retains synced local bytes until server acknowledgment.
+
 ## Stills during video
 
 `expo-camera` does not document a still capture while `recordAsync` is running, and Android often cannot do both. The capture UI writes a timestamped bookmark. A still captured without stopping the recorder is used only after a physical device proves it. Until then the server extracts a frame at the bookmark. The UI names the method that actually ran. See [adr/0007-capture-bookmarks.md](adr/0007-capture-bookmarks.md).

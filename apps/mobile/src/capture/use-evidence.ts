@@ -2,6 +2,15 @@ import { useAuth } from "@clerk/expo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { useCompanySession } from "@/lib/use-company-client";
 import {
+  hasPendingEvidenceRemovals,
+  queueSubmittedEvidenceRemoval,
+  removeDraftEvidence,
+  requestEvidenceRevision,
+  type EvidenceItem,
+} from "./evidence-removal";
+import { evidenceGridActions, evidenceGridItems } from "./evidence-grid-model";
+import { discardEvidenceCacheCopy } from "./files";
+import {
   pickEvidence,
   saveLibraryEvidence,
   type LibraryEvidence,
@@ -9,6 +18,7 @@ import {
 import {
   finishWalkthrough,
   getCompanyWalkthrough,
+  listTimeline,
   visitUploadsRemaining,
 } from "./repository";
 import { markVisitUploadsComplete, reserveVisit, runSync } from "./sync-engine";
@@ -22,6 +32,7 @@ export function useEvidence({
   needsSync,
   refresh,
   onSubmitted,
+  persistent = false,
 }: {
   orgId: string;
   walkthroughId: string;
@@ -29,7 +40,8 @@ export function useEvidence({
   online: boolean;
   needsSync: boolean;
   refresh: () => void;
-  onSubmitted: () => void;
+  onSubmitted: (kind: "initial" | "revision") => void;
+  persistent?: boolean;
 }) {
   const { sessionId } = useAuth();
   const key = `${sessionId}:${orgId}`;
@@ -40,6 +52,9 @@ export function useEvidence({
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const pickerPending = useRef(false);
+  const removingBatch = useRef(false);
   const release = useRef<(() => void) | null>(null);
   const submitting = useRef(false);
   const mounted = useRef(false);
@@ -74,7 +89,7 @@ export function useEvidence({
 
   // A foreground sync can still be running at submit. Keep the existing outbox
   // moving on reconnect and after deferred retries, until completion is marked.
-  const staged = picking || files.length > 0 || saving;
+  const staged = picking || files.length > 0 || saving || removing;
   useEffect(() => {
     if (!online || !needsSync || staged) return;
     void sync(false);
@@ -101,13 +116,17 @@ export function useEvidence({
 
   function canAdd() {
     const visit = getCompanyWalkthrough(orgId, walkthroughId);
-    return isCurrentCompany() && visit?.canRecord && !visit.uploadsMarked;
+    return isCurrentCompany() && visit?.canRecord && !visit.uploadsMarked &&
+      (!persistent || evidenceGridActions(visit, 0).canAdd);
   }
 
   async function add() {
-    if (picking || submitting.current) return;
+    if (pickerPending.current || submitting.current || removingBatch.current) return;
+    pickerPending.current = true;
     setError(null);
     setPicking(true);
+    let skipped: string[] = [];
+    let picked: LibraryEvidence[] = [];
     try {
       release.current ??= reserveVisit(walkthroughId);
       if (!release.current || !canAdd()) {
@@ -118,28 +137,47 @@ export function useEvidence({
         clearReservation();
         return;
       }
-      const result = await pickEvidence();
+      const result = await pickEvidence({ normalizePhotos: persistent });
+      picked = result.files;
       if (!mounted.current || !isCurrentCompany()) {
         clearReservation();
         return;
       }
-      setFiles([...files, ...result.files]);
-      if (!files.length && !result.files.length) clearReservation();
-      if (result.errors.length) {
+      skipped = [...result.errors];
+      if (persistent) {
+        for (const file of result.files) {
+          if (!canAdd()) break;
+          try {
+            await saveLibraryEvidence(walkthroughId, file);
+          } catch {
+            skipped.push("A file could not be saved on this phone.");
+          }
+        }
+        refresh();
+      } else {
+        setFiles([...files, ...result.files]);
+        if (!files.length && !result.files.length) clearReservation();
+      }
+      if (skipped.length) {
         setError(
-          `${result.errors.length} skipped. ${[...new Set(result.errors)].join(" ")}`,
+          `${skipped.length} skipped. ${[...new Set(skipped)].join(" ")}`,
         );
       }
     } catch {
       if (!files.length) clearReservation();
       setError("Could not open the library. Check photo access and available storage.");
     } finally {
+      if (persistent) {
+        for (const file of picked) discardEvidenceCacheCopy(file.uri);
+        clearReservation();
+      }
+      pickerPending.current = false;
       setPicking(false);
     }
   }
 
   async function submit() {
-    if (submitting.current || picking) return;
+    if (submitting.current || pickerPending.current || removingBatch.current) return;
     submitting.current = true;
     setSaving(true);
     setError(null);
@@ -151,11 +189,31 @@ export function useEvidence({
         committed++;
       }
       const visit = getCompanyWalkthrough(orgId, walkthroughId);
-      if (!visit?.canRecord || !isCurrentCompany())
+      if (!visit || !isCurrentCompany())
         throw new Error("Walkthrough unavailable");
-      if (visit.status === "recording") finishWalkthrough(walkthroughId);
+
+      if (persistent) {
+        const actions = evidenceGridActions(
+          visit,
+          evidenceGridItems(listTimeline(walkthroughId)).length,
+          hasPendingEvidenceRemovals(walkthroughId),
+        );
+        if (!actions.canSubmit) return;
+        if (actions.draft) {
+          finishWalkthrough(walkthroughId);
+        } else {
+          requestEvidenceRevision(walkthroughId);
+          onSubmitted("revision");
+          if (online) await sync(true);
+          return;
+        }
+      } else {
+        if (!visit.canRecord) throw new Error("Walkthrough unavailable");
+        if (visit.status === "recording") finishWalkthrough(walkthroughId);
+      }
       clearReservation();
-      onSubmitted();
+      onSubmitted("initial");
+      if (persistent && !online) return;
       await sync(true);
       if (
         isCurrentCompany() &&
@@ -185,5 +243,34 @@ export function useEvidence({
     if (!rest.length) clearReservation();
   }
 
-  return { files, error, picking, saving, syncing, message, add, remove, submit };
+  async function removeItems(items: EvidenceItem[]) {
+    if (!items.length || pickerPending.current || submitting.current || removingBatch.current) {
+      return false;
+    }
+    removingBatch.current = true;
+    setRemoving(true);
+    setError(null);
+    try {
+      const visit = getCompanyWalkthrough(orgId, walkthroughId);
+      if (!isCurrentCompany() || !visit) throw new Error("Walkthrough unavailable");
+      const { draft, canRemove } = evidenceGridActions(visit, items.length);
+      if (!canRemove) throw new Error("Evidence cannot be removed");
+      const removeEvidence = draft ? removeDraftEvidence : queueSubmittedEvidenceRemoval;
+      removeEvidence(walkthroughId, items);
+      if (online && hasPendingEvidenceRemovals(walkthroughId)) void sync(true);
+      return true;
+    } catch {
+      setError("Could not remove the selected evidence.");
+      return false;
+    } finally {
+      refresh();
+      removingBatch.current = false;
+      setRemoving(false);
+    }
+  }
+
+  return {
+    files, error, picking, saving, removing, syncing, message,
+    add, remove, removeItems, submit, sync,
+  };
 }

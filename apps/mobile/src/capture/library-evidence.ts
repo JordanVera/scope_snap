@@ -1,4 +1,5 @@
 import type { ImagePickerAsset } from "expo-image-picker";
+import { discardEvidenceCacheCopy } from "./files";
 import { savePhoto, saveVideoSegment } from "./repository";
 
 export type LibraryEvidence = { uri: string; size: number } & (
@@ -43,7 +44,7 @@ export function inspectEvidence(
   return `Unsupported format (${asset.mimeType || "unknown"}). Choose a photo or video from the library.`;
 }
 
-export async function pickEvidence() {
+export async function pickEvidence({ normalizePhotos = false } = {}) {
   const picker = await import("expo-image-picker");
   const { File } = await import("expo-file-system");
   const permission = await picker.requestMediaLibraryPermissionsAsync();
@@ -54,7 +55,7 @@ export async function pickEvidence() {
     mediaTypes: ["images", "videos"],
     allowsMultipleSelection: true,
     selectionLimit: 0,
-    // Compatible asks iOS for JPEG and MP4 instead of the camera-roll HEIC or MOV original.
+    // Use iOS's compatible picker representation and export videos as MP4.
     preferredAssetRepresentationMode:
       picker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
     videoExportPreset: picker.VideoExportPreset.HighestQuality,
@@ -63,12 +64,30 @@ export async function pickEvidence() {
   const files: LibraryEvidence[] = [];
   const errors: string[] = [];
   for (const asset of result.assets ?? []) {
+    let uri = asset.uri;
     try {
-      const file = inspectEvidence(asset, new File(asset.uri).size);
-      if (typeof file === "string") errors.push(file);
-      else files.push(file);
+      let mimeType = asset.mimeType;
+      // PHPicker can still return HEIC, PNG, or another native photo format
+      // in compatible mode. Keep the existing JPEG upload contract.
+      if (normalizePhotos && asset.type === "image" && libraryMime(asset) !== "image/jpeg") {
+        const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
+        const context = ImageManipulator.manipulate(uri);
+        const image = await context.renderAsync();
+        const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
+        uri = saved.uri;
+        mimeType = "image/jpeg";
+        discardEvidenceCacheCopy(asset.uri);
+      }
+      const file = inspectEvidence({ ...asset, uri, mimeType }, new File(uri).size);
+      if (typeof file === "string") {
+        errors.push(file);
+        if (normalizePhotos) discardEvidenceCacheCopy(uri);
+      } else {
+        files.push(file);
+      }
     } catch {
       errors.push("The file could not be opened on this phone.");
+      if (normalizePhotos) discardEvidenceCacheCopy(uri);
     }
   }
   return { files, errors };

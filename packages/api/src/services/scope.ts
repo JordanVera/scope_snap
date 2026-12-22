@@ -8,18 +8,19 @@ import {
 } from "@scopesnap/ai";
 import { roleHasPermission } from "@scopesnap/auth";
 import { createId } from "@scopesnap/domain";
-import { getDb } from "@scopesnap/db";
+import { getDb, type Prisma } from "@scopesnap/db";
 import { deriveArea } from "@scopesnap/estimating";
 import { scopeReviewSchema, type ScopeReview } from "@scopesnap/validators";
 import { TRPCError } from "@trpc/server";
 import { buildEstimateDraft } from "./estimate";
+import { deletedEvidenceCite, lockEvidenceRevision } from "./evidence-revision";
 import { resumePendingMedia, retryFailedVisitMedia } from "./media";
 import { visitAudioReady, visitMediaFailed, type MediaJobSnapshot } from "./media-ready";
 import { decideAutoPrepare } from "./auto-prepare";
 import { derivePipeline } from "./pipeline";
 import { errorName, logPipeline } from "./pipeline-log";
 import type { Actor } from "./records";
-import { badRequest, isUniqueViolation, notFound, writeAudit } from "./records";
+import { badRequest, notFound, writeAudit } from "./records";
 
 const stageToEnum = {
   transcribe: "TRANSCRIBE",
@@ -73,12 +74,28 @@ export async function getScopeReview(
   actor: Actor,
   walkthroughId: string,
 ): Promise<ScopeReview> {
-  const walkthrough = await walkthroughOrNotFound(actor, walkthroughId);
+  await walkthroughOrNotFound(actor, walkthroughId);
   await autoPrepareScope({ organizationId: actor.organizationId, walkthroughId });
-  const db = getDb();
-  const [runs, scope, transcripts] = await Promise.all([
+  return getDb().$transaction((tx) => readScopeReview(tx, actor, walkthroughId), {
+    isolationLevel: "RepeatableRead",
+  });
+}
+
+async function readScopeReview(
+  db: Prisma.TransactionClient,
+  actor: Actor,
+  walkthroughId: string,
+): Promise<ScopeReview> {
+  const where = { organizationId: actor.organizationId, walkthroughId };
+  const walkthrough = await db.walkthrough.findFirst({
+    where: { id: walkthroughId, organizationId: actor.organizationId },
+  });
+  if (!walkthrough) notFound();
+  const { evidenceRevision, processedEvidenceRevision } = walkthrough;
+  const stale = evidenceRevision !== processedEvidenceRevision;
+  const [runs, scope, transcripts, removedLinks] = await Promise.all([
     db.aiRun.findMany({
-      where: { organizationId: actor.organizationId, walkthroughId },
+      where: { ...where, evidenceRevision },
       orderBy: { generation: "desc" },
       include: { stages: true },
     }),
@@ -98,11 +115,37 @@ export async function getScopeReview(
       },
     }),
     db.transcript.findMany({
-      where: { organizationId: actor.organizationId, walkthroughId },
+      where: { ...where, mediaAsset: { deletedAt: null } },
       include: { segments: true },
     }),
+    db.evidenceLink.findMany({
+      where: { ...where, ...deletedEvidenceCite },
+      select: {
+        id: true,
+        ownerObservationId: true,
+        ownerScopeItemId: true,
+        ownerQuestionId: true,
+        ownerGapId: true,
+        ownerGap: { select: { promotedScopeItemId: true } },
+      },
+    }),
   ]);
+  const removedLinkIds = new Set(removedLinks.map((link) => link.id));
+  const affected = new Set(
+    removedLinks.flatMap((link) => [
+      link.ownerObservationId,
+      link.ownerScopeItemId,
+      link.ownerQuestionId,
+      link.ownerGapId,
+      link.ownerGap?.promotedScopeItemId,
+    ]),
+  );
+  const visible = (row: { reviewState: string }) =>
+    !stale || row.reviewState === "APPROVED" || row.reviewState === "EDITED";
   const latest = runs[0] ?? null;
+  const observationGeneration = runs.find((run) =>
+    run.stages.some((stage) => stage.stage === "OBSERVE" && stage.status === "SUCCEEDED"),
+  )?.generation;
   // A stage that ran in an earlier generation still counts. Revising rooms starts a new
   // generation at the observation stage, and transcription is not repeated.
   const stages = aiStages.map((stage) => {
@@ -122,13 +165,21 @@ export async function getScopeReview(
   });
   const [proposed, confirmed, mediaAssets] = await Promise.all([
     db.roomProposal.count({
-      where: { organizationId: actor.organizationId, walkthroughId, status: "PROPOSED" },
+      where: {
+        ...where,
+        status: "PROPOSED",
+        ...(evidenceRevision > 0 ? { generation: latest?.generation ?? 0 } : {}),
+      },
     }),
     db.roomProposal.count({
-      where: { organizationId: actor.organizationId, walkthroughId, status: "CONFIRMED" },
+      where: {
+        ...where,
+        status: "CONFIRMED",
+        ...(stale ? { generation: latest?.generation ?? 0 } : {}),
+      },
     }),
     db.mediaAsset.findMany({
-      where: { organizationId: actor.organizationId, walkthroughId, parentAssetId: null },
+      where: { ...where, parentAssetId: null, deletedAt: null },
       select: {
         kind: true,
         parentAssetId: true,
@@ -149,7 +200,7 @@ export async function getScopeReview(
     run: latest
       ? {
           status:
-            latest.status === "SUCCEEDED"
+            latest.status === "SUCCEEDED" && !stale
               ? "succeeded"
               : latest.status === "FAILED"
                 ? "failed"
@@ -158,26 +209,6 @@ export async function getScopeReview(
       : null,
     roomsState,
   });
-  if (pipeline.phase === "ready_for_review") {
-    try {
-      await buildEstimateDraft({
-        organizationId: actor.organizationId,
-        projectId: walkthrough.projectId,
-        actorUserId: null,
-      });
-    } catch (error) {
-      logPipeline(
-        "estimate.draft.fail",
-        {
-          organizationId: actor.organizationId,
-          walkthroughId,
-          projectId: walkthrough.projectId,
-          errorName: errorName(error),
-        },
-        "warn",
-      );
-    }
-  }
   const latestSegments = transcripts.flatMap((transcript) => {
     const max = transcript.segments.reduce(
       (highest, segment) => Math.max(highest, segment.revision),
@@ -188,13 +219,16 @@ export async function getScopeReview(
   return scopeReviewSchema.parse({
     walkthroughId,
     projectId: walkthrough.projectId,
-    mock: scope?.mock ?? latest?.mock ?? false,
+    evidenceRevision,
+    processedEvidenceRevision,
+    mock: (stale ? latest?.mock : scope?.mock) ?? latest?.mock ?? false,
     processingConfigured: Boolean(process.env.TRIGGER_SECRET_KEY),
     gatewayConfigured: Boolean(process.env.AI_GATEWAY_API_KEY),
     canEdit: roleHasPermission(actor.role, "estimate:edit"),
     run: latest
       ? {
           generation: latest.generation,
+          evidenceRevision: latest.evidenceRevision,
           status:
             latest.status === "SUCCEEDED"
               ? "succeeded"
@@ -224,60 +258,93 @@ export async function getScopeReview(
                 text: segment.text,
               })),
           },
-    observations: (scope?.observations ?? []).map((observation) => ({
-      id: observation.id,
-      kind: observation.kind,
-      reviewState: observation.reviewState,
-      requiresReview: observation.requiresReview,
-      body: observation.body,
-      modelBody: observation.modelBody,
-    })),
-    sections: (scope?.sections ?? []).map((section) => ({
-      id: section.id,
-      name: section.name,
-      items: section.items.map((item) => ({
-        id: item.id,
-        title: item.title,
-        detail: item.detail,
-        modelTitle: item.modelTitle,
-        reviewState: item.reviewState,
-        requiresReview: item.requiresReview,
-        quantity: item.quantity?.toString() ?? null,
-        unit: item.unit,
-        quantityOrigin: item.quantityOrigin,
-        cites: item.evidenceLinks.flatMap((link) => {
-          const id =
-            link.transcriptSegmentId ??
-            link.evidenceReferenceId ??
-            link.measurementId ??
-            link.userObservationId ??
-            link.extractedObservationId;
-          return id ? [{ kind: link.kind, id }] : [];
-        }),
+    observations: (scope?.observations ?? [])
+      .filter(
+        (observation) =>
+          visible(observation) &&
+          (observation.reviewState !== "SUGGESTED" ||
+            observationGeneration === undefined ||
+            observation.generation === observationGeneration),
+      )
+      .map((observation) => ({
+        id: observation.id,
+        kind: observation.kind,
+        reviewState: observation.reviewState,
+        requiresReview: observation.requiresReview || affected.has(observation.id),
+        evidenceRemoved: affected.has(observation.id),
+        body: observation.body,
+        modelBody: observation.modelBody,
       })),
-    })),
-    questions: (scope?.questions ?? []).map((question) => ({
-      id: question.id,
-      body: question.body,
-      reason: question.reason,
-      critical: question.critical,
-      status: question.status,
-      answer: question.answers[0]?.body ?? null,
-    })),
-    gaps: (scope?.gaps ?? []).map((gap) => ({
+    sections: (scope?.sections ?? [])
+      .map((section) => ({
+        id: section.id,
+        name: section.name,
+        items: section.items.filter(visible).map((item) => ({
+          id: item.id,
+          title: item.title,
+          detail: item.detail,
+          modelTitle: item.modelTitle,
+          reviewState: item.reviewState,
+          requiresReview: item.requiresReview || affected.has(item.id),
+          evidenceRemoved: affected.has(item.id),
+          quantity: item.quantity?.toString() ?? null,
+          unit: item.unit,
+          quantityOrigin: item.quantityOrigin,
+          cites: item.evidenceLinks.flatMap((link) => {
+            if (removedLinkIds.has(link.id)) return [];
+            const id =
+              link.transcriptSegmentId ??
+              link.evidenceReferenceId ??
+              link.measurementId ??
+              link.userObservationId ??
+              link.extractedObservationId;
+            return id ? [{ kind: link.kind, id }] : [];
+          }),
+        })),
+      }))
+      .filter((section) => !stale || section.items.length > 0),
+    questions: (scope?.questions ?? [])
+      .filter((question) => !stale || question.status === "ANSWERED")
+      .map((question) => ({
+        id: question.id,
+        body: question.body,
+        reason: question.reason,
+        critical: question.critical,
+        status: question.status,
+        answer: question.answers[0]?.body ?? null,
+        evidenceRemoved: affected.has(question.id),
+      })),
+    gaps: (scope?.gaps ?? []).filter(visible).map((gap) => ({
       id: gap.id,
       title: gap.title,
       detail: gap.detail,
       reviewState: gap.reviewState,
+      evidenceRemoved: affected.has(gap.id),
     })),
-    checks: (scope?.checks ?? []).map((check) => ({
+    checks: (stale ? [] : (scope?.checks ?? [])).map((check) => ({
       code: check.code,
       message: check.message,
     })),
   });
 }
 
-export type ScopeQueueState = "not_configured" | "running" | "ready" | "queued";
+export type ScopeQueueState =
+  "not_configured" | "running" | "ready" | "queued" | "empty" | "awaiting_submission";
+
+type ScopeQueueResult = { state: ScopeQueueState; generation: number | null };
+
+export async function submitEvidenceRevision(
+  actor: Actor,
+  input: { walkthroughId: string; expectedRevision: number },
+): Promise<ScopeQueueResult> {
+  assertEdit(actor);
+  return queueScopeRun({
+    organizationId: actor.organizationId,
+    walkthroughId: input.walkthroughId,
+    requestedStart: null,
+    expectedRevision: input.expectedRevision,
+  });
+}
 
 export async function prepareScope(
   actor: Actor,
@@ -331,105 +398,144 @@ export async function queueScopeRun(input: {
   organizationId: string;
   walkthroughId: string;
   requestedStart: AiStageName | null;
-}): Promise<{ state: ScopeQueueState; generation: number | null }> {
-  const { organizationId, walkthroughId, requestedStart } = input;
+  expectedRevision?: number;
+}): Promise<ScopeQueueResult> {
+  const { organizationId, walkthroughId, requestedStart, expectedRevision } = input;
   const db = getDb();
-  const runs = await db.aiRun.findMany({
-    where: { organizationId, walkthroughId },
-    orderBy: { generation: "desc" },
-    include: { stages: true },
-  });
-  const latest = runs[0] ?? null;
-  const failedStage = latest
-    ? (aiStages.find((stage) =>
-        latest.stages.some(
-          (row) => enumToStage[row.stage] === stage && row.status === "FAILED",
-        ),
-      ) ?? null)
-    : null;
-  const plan = planAiRun({
-    hasPending: runs.some((run) => run.status === "PENDING"),
-    latestGeneration: latest?.generation ?? 0,
-    requestedStart,
-    // A run that failed while queueing has no failed stage. Start it again from where it began.
-    failedStage:
-      failedStage ??
-      (latest?.status === "FAILED" ? enumToStage[latest.startStage] : null),
-  });
-  if (plan.kind === "busy") {
+  const queued = await db.$transaction(
+    async (
+      tx,
+    ): Promise<
+      | ScopeQueueResult
+      | {
+          runId: string;
+          generation: number;
+          start: AiStageName;
+        }
+    > => {
+      const walkthrough = await lockEvidenceRevision(tx, input);
+      if (!walkthrough) notFound();
+      const revision = walkthrough.evidenceRevision;
+      const stale = revision !== walkthrough.processedEvidenceRevision;
+      if (expectedRevision !== undefined) {
+        if (expectedRevision !== revision) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Evidence changed. Refresh before submitting.",
+          });
+        }
+        if (walkthrough.status !== "REVIEW") {
+          badRequest("Finish the walkthrough before submitting evidence.");
+        }
+      }
+      if (expectedRevision !== undefined || revision > 0) {
+        const asset = await tx.mediaAsset.findFirst({
+          where: {
+            organizationId,
+            walkthroughId,
+            deletedAt: null,
+            parentAssetId: null,
+            kind: { in: ["PHOTO", "VIDEO"] },
+          },
+          select: { id: true },
+        });
+        if (!asset) return { state: "empty", generation: null };
+      }
+
+      const newest = await tx.aiRun.findFirst({
+        where: { organizationId, walkthroughId },
+        orderBy: { generation: "desc" },
+        include: { stages: true },
+      });
+      const current = newest?.evidenceRevision === revision ? newest : null;
+      if (
+        stale &&
+        expectedRevision === undefined &&
+        (!current || requestedStart !== null)
+      ) {
+        return { state: "awaiting_submission", generation: current?.generation ?? null };
+      }
+      if (current?.status === "PENDING") {
+        return { state: "running", generation: current.generation };
+      }
+      const failedStage =
+        current?.status === "FAILED"
+          ? (aiStages.find((stage) =>
+              current.stages.some(
+                (row) => enumToStage[row.stage] === stage && row.status === "FAILED",
+              ),
+            ) ?? enumToStage[current.startStage])
+          : null;
+      const plan = planAiRun({
+        hasPending: false,
+        latestGeneration: newest?.generation ?? 0,
+        requestedStart: !current && stale ? "transcribe" : requestedStart,
+        failedStage,
+      });
+      if (plan.kind !== "start")
+        return { state: "ready", generation: current?.generation ?? null };
+      if (!process.env.TRIGGER_SECRET_KEY)
+        return { state: "not_configured", generation: null };
+
+      // The pending uniqueness constraint applies across revisions. Superseded jobs may
+      // still be running, but their next guarded write will see the new walkthrough revision.
+      await tx.aiRun.updateMany({
+        where: {
+          organizationId,
+          walkthroughId,
+          status: "PENDING",
+          evidenceRevision: { not: revision },
+        },
+        data: { status: "FAILED", finishedAt: new Date() },
+      });
+      const data = {
+        status: "PENDING",
+        startStage: stageToEnum[plan.start],
+        finishedAt: null,
+      } as const;
+      const runId = current?.generation === plan.generation ? current.id : createId();
+      if (current?.id === runId) {
+        await tx.aiRun.update({ where: { id: runId }, data });
+      } else {
+        await tx.aiRun.create({
+          data: {
+            ...data,
+            id: runId,
+            organizationId,
+            walkthroughId,
+            generation: plan.generation,
+            evidenceRevision: revision,
+          },
+        });
+      }
+      return { runId, generation: plan.generation, start: plan.start };
+    },
+  );
+  if ("state" in queued) {
     logPipeline("scope.queue", {
       organizationId,
       walkthroughId,
-      generation: latest?.generation ?? null,
-      status: "running",
-      reason: "pending_run",
+      ...queued,
+      status: queued.state,
     });
-    return { state: "running", generation: latest?.generation ?? null };
+    return queued;
   }
-  if (plan.kind === "complete") {
-    logPipeline("scope.queue", {
-      organizationId,
-      walkthroughId,
-      generation: latest?.generation ?? null,
-      status: "ready",
-      reason: "already_complete",
-    });
-    return { state: "ready", generation: latest?.generation ?? null };
-  }
-  if (!process.env.TRIGGER_SECRET_KEY) {
-    logPipeline(
-      "scope.queue",
+  const { runId, generation, start } = queued;
+  try {
+    const { tasks } = await import("@trigger.dev/sdk");
+    await tasks.trigger(
+      aiScopeTaskId,
       {
         organizationId,
         walkthroughId,
-        status: "not_configured",
-        reason: "missing_trigger_secret",
+        generation,
+        startStage: start,
       },
-      "warn",
+      { concurrencyKey: walkthroughId },
     );
-    return { state: "not_configured", generation: null };
-  }
-  const existingSame = runs.find((run) => run.generation === plan.generation);
-  const runId = existingSame?.id ?? createId();
-  try {
-    if (existingSame) {
-      await db.aiRun.update({
-        where: { id: existingSame.id },
-        data: {
-          status: "PENDING",
-          startStage: stageToEnum[plan.start],
-          finishedAt: null,
-        },
-      });
-    } else {
-      await db.aiRun.create({
-        data: {
-          id: runId,
-          organizationId,
-          walkthroughId,
-          generation: plan.generation,
-          status: "PENDING",
-          startStage: stageToEnum[plan.start],
-        },
-      });
-    }
   } catch (error) {
-    if (isUniqueViolation(error)) {
-      return { state: "running", generation: plan.generation };
-    }
-    throw error;
-  }
-  try {
-    const { tasks } = await import("@trigger.dev/sdk");
-    await tasks.trigger(aiScopeTaskId, {
-      organizationId,
-      walkthroughId,
-      generation: plan.generation,
-      startStage: plan.start,
-    });
-  } catch (error) {
-    await db.aiRun.update({
-      where: { id: runId },
+    await db.aiRun.updateMany({
+      where: { id: runId, status: "PENDING" },
       data: { status: "FAILED", finishedAt: new Date() },
     });
     logPipeline(
@@ -438,8 +544,8 @@ export async function queueScopeRun(input: {
         organizationId,
         walkthroughId,
         runId,
-        generation: plan.generation,
-        startStage: plan.start,
+        generation,
+        startStage: start,
         status: "failed",
         errorName: errorName(error),
       },
@@ -454,11 +560,11 @@ export async function queueScopeRun(input: {
     organizationId,
     walkthroughId,
     runId,
-    generation: plan.generation,
-    startStage: plan.start,
+    generation,
+    startStage: start,
     status: "queued",
   });
-  return { state: "queued", generation: plan.generation };
+  return { state: "queued", generation };
 }
 
 export type AutoPrepareResult =
@@ -469,12 +575,14 @@ const scopeResumeAfterMs = 90_000;
 async function resumeStaleScopeRun(input: {
   organizationId: string;
   walkthroughId: string;
+  evidenceRevision: number;
 }): Promise<void> {
   const db = getDb();
   const run = await db.aiRun.findFirst({
     where: {
       organizationId: input.organizationId,
       walkthroughId: input.walkthroughId,
+      evidenceRevision: input.evidenceRevision,
       status: "PENDING",
     },
     orderBy: { generation: "desc" },
@@ -491,18 +599,23 @@ async function resumeStaleScopeRun(input: {
   if (Date.now() - touchedAt < scopeResumeAfterMs) {
     return;
   }
+  const claimed = await db.aiRun.updateMany({
+    where: { id: run.id, status: "PENDING", updatedAt: run.updatedAt },
+    data: { updatedAt: new Date() },
+  });
+  if (claimed.count === 0) return;
   try {
     const { tasks } = await import("@trigger.dev/sdk");
-    await tasks.trigger(aiScopeTaskId, {
-      organizationId: input.organizationId,
-      walkthroughId: input.walkthroughId,
-      generation: run.generation,
-      startStage: enumToStage[run.startStage],
-    });
-    await db.aiRun.update({
-      where: { id: run.id },
-      data: { status: "PENDING" },
-    });
+    await tasks.trigger(
+      aiScopeTaskId,
+      {
+        organizationId: input.organizationId,
+        walkthroughId: input.walkthroughId,
+        generation: run.generation,
+        startStage: enumToStage[run.startStage],
+      },
+      { concurrencyKey: input.walkthroughId },
+    );
   } catch {
     // The next review poll tries again.
   }
@@ -513,7 +626,7 @@ async function loadMediaSnapshots(
   walkthroughId: string,
 ): Promise<MediaJobSnapshot[]> {
   return getDb().mediaAsset.findMany({
-    where: { organizationId, walkthroughId, parentAssetId: null },
+    where: { organizationId, walkthroughId, parentAssetId: null, deletedAt: null },
     select: {
       kind: true,
       parentAssetId: true,
@@ -534,7 +647,12 @@ export async function autoPrepareScope(input: {
   const db = getDb();
   const walkthrough = await db.walkthrough.findFirst({
     where: { id: input.walkthroughId, organizationId: input.organizationId },
-    select: { status: true, uploadsCompletedAt: true },
+    select: {
+      status: true,
+      uploadsCompletedAt: true,
+      evidenceRevision: true,
+      processedEvidenceRevision: true,
+    },
   });
   const early = decideAutoPrepare({
     walkthrough,
@@ -560,6 +678,17 @@ export async function autoPrepareScope(input: {
     return early.status;
   }
   await resumePendingMedia(input);
+  if (
+    walkthrough &&
+    walkthrough.evidenceRevision !== walkthrough.processedEvidenceRevision
+  ) {
+    await resumeStaleScopeRun({
+      ...input,
+      evidenceRevision: walkthrough.evidenceRevision,
+    });
+    // Deletion alone does not submit a new revision or accept stale proposed rooms.
+    return "exists";
+  }
   const pending = await db.aiRun.count({
     where: {
       organizationId: input.organizationId,
@@ -588,7 +717,10 @@ export async function autoPrepareScope(input: {
     existingRunCount: existing,
   });
   if (decision.status === "exists" && decision.reason === "pending_run") {
-    await resumeStaleScopeRun(input);
+    await resumeStaleScopeRun({
+      ...input,
+      evidenceRevision: walkthrough?.evidenceRevision ?? 0,
+    });
     logPipeline("scope.autoPrepare", {
       organizationId: input.organizationId,
       walkthroughId: input.walkthroughId,
@@ -750,14 +882,51 @@ async function refreshDraftEstimate(
   }
 }
 
-async function itemOrNotFound(actor: Actor, id: string) {
-  const item = await getDb().scopeItem.findFirst({
+async function itemOrNotFound(db: Prisma.TransactionClient, actor: Actor, id: string) {
+  const found = await db.scopeItem.findFirst({
+    where: { id, organizationId: actor.organizationId },
+    include: { scope: { select: { walkthroughId: true } } },
+  });
+  if (!found) notFound();
+  const walkthroughId = found.scope.walkthroughId;
+  const walkthrough = await lockEvidenceRevision(db, {
+    organizationId: actor.organizationId,
+    walkthroughId,
+  });
+  const item = await db.scopeItem.findFirst({
     where: { id, organizationId: actor.organizationId },
   });
-  if (!item) {
-    notFound();
+  if (!item || !walkthrough) notFound();
+  assertFreshSuggestion(walkthrough, item.reviewState === "SUGGESTED");
+  return { ...item, walkthroughId };
+}
+
+function assertFreshSuggestion(
+  walkthrough: { evidenceRevision: number; processedEvidenceRevision: number },
+  suggestion: boolean,
+) {
+  if (
+    suggestion &&
+    walkthrough.evidenceRevision !== walkthrough.processedEvidenceRevision
+  ) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "Submit the remaining evidence before reviewing suggestions.",
+    });
   }
-  return item;
+}
+
+async function lockScopeReview(
+  tx: Prisma.TransactionClient,
+  actor: Actor,
+  walkthroughId: string,
+) {
+  const walkthrough = await lockEvidenceRevision(tx, {
+    organizationId: actor.organizationId,
+    walkthroughId,
+  });
+  if (!walkthrough) notFound();
+  return walkthrough;
 }
 
 export async function setScopeItemState(
@@ -766,10 +935,13 @@ export async function setScopeItemState(
   reviewState: "APPROVED" | "REJECTED",
 ): Promise<void> {
   assertEdit(actor);
-  const item = await itemOrNotFound(actor, id);
-  await getDb().scopeItem.update({
-    where: { id: item.id },
-    data: { reviewState, requiresReview: reviewState !== "APPROVED" },
+  const item = await getDb().$transaction(async (tx) => {
+    const row = await itemOrNotFound(tx, actor, id);
+    await tx.scopeItem.update({
+      where: { id: row.id },
+      data: { reviewState, requiresReview: reviewState !== "APPROVED" },
+    });
+    return row;
   });
   await writeAudit({
     organizationId: actor.organizationId,
@@ -794,18 +966,21 @@ export async function editScopeItem(
   },
 ): Promise<void> {
   assertEdit(actor);
-  const item = await itemOrNotFound(actor, input.id);
-  await getDb().scopeItem.update({
-    where: { id: item.id },
-    data: {
-      title: input.title,
-      detail: input.detail,
-      quantity: input.quantity,
-      unit: input.unit,
-      quantityOrigin: input.quantity ? "STATED" : "MISSING",
-      reviewState: "EDITED",
-      requiresReview: !input.quantity,
-    },
+  const item = await getDb().$transaction(async (tx) => {
+    const row = await itemOrNotFound(tx, actor, input.id);
+    await tx.scopeItem.update({
+      where: { id: row.id },
+      data: {
+        title: input.title,
+        detail: input.detail,
+        quantity: input.quantity,
+        unit: input.unit,
+        quantityOrigin: input.quantity ? "STATED" : "MISSING",
+        reviewState: "EDITED",
+        requiresReview: !input.quantity,
+      },
+    });
+    return row;
   });
   await writeAudit({
     organizationId: actor.organizationId,
@@ -823,15 +998,21 @@ export async function setObservationState(
   reviewState: "APPROVED" | "REJECTED",
 ): Promise<void> {
   assertEdit(actor);
-  const row = await getDb().extractedObservation.findFirst({
-    where: { id, organizationId: actor.organizationId },
-  });
-  if (!row) {
-    notFound();
-  }
-  await getDb().extractedObservation.update({
-    where: { id: row.id },
-    data: { reviewState, requiresReview: reviewState !== "APPROVED" },
+  await getDb().$transaction(async (tx) => {
+    const row = await tx.extractedObservation.findFirst({
+      where: { id, organizationId: actor.organizationId },
+    });
+    if (!row) notFound();
+    const walkthrough = await lockScopeReview(tx, actor, row.walkthroughId);
+    const latest = await tx.extractedObservation.findFirst({
+      where: { id: row.id, organizationId: actor.organizationId },
+    });
+    if (!latest) notFound();
+    assertFreshSuggestion(walkthrough, latest.reviewState === "SUGGESTED");
+    await tx.extractedObservation.update({
+      where: { id: row.id },
+      data: { reviewState, requiresReview: reviewState !== "APPROVED" },
+    });
   });
 }
 
@@ -841,14 +1022,9 @@ export async function answerQuestion(
   body: string,
 ): Promise<void> {
   assertEdit(actor);
-  const question = await getDb().followUpQuestion.findFirst({
-    where: { id: questionId, organizationId: actor.organizationId },
-  });
-  if (!question) {
-    notFound();
-  }
-  await getDb().$transaction([
-    getDb().followUpAnswer.create({
+  await getDb().$transaction(async (tx) => {
+    const question = await reviewQuestion(tx, actor, questionId);
+    await tx.followUpAnswer.create({
       data: {
         id: createId(),
         organizationId: actor.organizationId,
@@ -856,25 +1032,40 @@ export async function answerQuestion(
         authorUserId: actor.userId,
         body,
       },
-    }),
-    getDb().followUpQuestion.update({
+    });
+    await tx.followUpQuestion.update({
       where: { id: question.id },
       data: { status: "ANSWERED" },
-    }),
-  ]);
+    });
+  });
+}
+
+async function reviewQuestion(
+  tx: Prisma.TransactionClient,
+  actor: Actor,
+  questionId: string,
+) {
+  const found = await tx.followUpQuestion.findFirst({
+    where: { id: questionId, organizationId: actor.organizationId },
+  });
+  if (!found) notFound();
+  const walkthrough = await lockScopeReview(tx, actor, found.walkthroughId);
+  const question = await tx.followUpQuestion.findFirst({
+    where: { id: found.id, organizationId: actor.organizationId },
+  });
+  if (!question) notFound();
+  assertFreshSuggestion(walkthrough, question.status === "OPEN");
+  return question;
 }
 
 export async function dismissQuestion(actor: Actor, questionId: string): Promise<void> {
   assertEdit(actor);
-  const question = await getDb().followUpQuestion.findFirst({
-    where: { id: questionId, organizationId: actor.organizationId },
-  });
-  if (!question) {
-    notFound();
-  }
-  await getDb().followUpQuestion.update({
-    where: { id: question.id },
-    data: { status: "DISMISSED" },
+  await getDb().$transaction(async (tx) => {
+    const question = await reviewQuestion(tx, actor, questionId);
+    await tx.followUpQuestion.update({
+      where: { id: question.id },
+      data: { status: "DISMISSED" },
+    });
   });
 }
 
@@ -884,66 +1075,75 @@ export async function setGapState(
   reviewState: "APPROVED" | "REJECTED",
 ): Promise<void> {
   assertEdit(actor);
-  const db = getDb();
-  const gap = await db.gapSuggestion.findFirst({
-    where: { id, organizationId: actor.organizationId },
-  });
-  if (!gap) {
-    notFound();
-  }
-  if (reviewState === "REJECTED") {
-    await db.gapSuggestion.update({ where: { id: gap.id }, data: { reviewState } });
-    return;
-  }
-  if (gap.promotedScopeItemId) {
+  const scopeId = await getDb().$transaction(async (db) => {
+    const found = await db.gapSuggestion.findFirst({
+      where: { id, organizationId: actor.organizationId },
+    });
+    if (!found) notFound();
+    const walkthrough = await lockScopeReview(db, actor, found.walkthroughId);
+    const gap = await db.gapSuggestion.findFirst({
+      where: { id, organizationId: actor.organizationId },
+    });
+    if (!gap) {
+      notFound();
+    }
+    assertFreshSuggestion(walkthrough, gap.reviewState === "SUGGESTED");
+    if (reviewState === "REJECTED") {
+      await db.gapSuggestion.update({ where: { id: gap.id }, data: { reviewState } });
+      return;
+    }
+    if (gap.promotedScopeItemId) {
+      await db.gapSuggestion.update({
+        where: { id: gap.id },
+        data: { reviewState: "APPROVED" },
+      });
+      return;
+    }
+    const section = await db.scopeSection.findFirst({
+      where: {
+        organizationId: actor.organizationId,
+        scopeId: gap.scopeId,
+        areaId: gap.areaId,
+      },
+    });
+    const sectionId =
+      section?.id ??
+      (
+        await db.scopeSection.create({
+          data: {
+            id: createId(),
+            organizationId: actor.organizationId,
+            scopeId: gap.scopeId,
+            areaId: gap.areaId,
+            name: "Suggested gaps",
+          },
+        })
+      ).id;
+    const itemId = createId();
+    await db.scopeItem.create({
+      data: {
+        id: itemId,
+        organizationId: actor.organizationId,
+        scopeId: gap.scopeId,
+        sectionId,
+        title: gap.title,
+        detail: gap.detail,
+        modelTitle: gap.title,
+        modelDetail: gap.detail,
+        reviewState: "APPROVED",
+        requiresReview: true,
+        quantityOrigin: "MISSING",
+        generation: gap.generation,
+      },
+    });
     await db.gapSuggestion.update({
       where: { id: gap.id },
-      data: { reviewState: "APPROVED" },
+      data: { reviewState: "APPROVED", promotedScopeItemId: itemId },
     });
-    return;
-  }
-  const section = await db.scopeSection.findFirst({
-    where: {
-      organizationId: actor.organizationId,
-      scopeId: gap.scopeId,
-      areaId: gap.areaId,
-    },
+    return gap.scopeId;
   });
-  const sectionId =
-    section?.id ??
-    (
-      await db.scopeSection.create({
-        data: {
-          id: createId(),
-          organizationId: actor.organizationId,
-          scopeId: gap.scopeId,
-          areaId: gap.areaId,
-          name: "Suggested gaps",
-        },
-      })
-    ).id;
-  const itemId = createId();
-  await db.scopeItem.create({
-    data: {
-      id: itemId,
-      organizationId: actor.organizationId,
-      scopeId: gap.scopeId,
-      sectionId,
-      title: gap.title,
-      detail: gap.detail,
-      modelTitle: gap.title,
-      modelDetail: gap.detail,
-      reviewState: "APPROVED",
-      requiresReview: true,
-      quantityOrigin: "MISSING",
-      generation: gap.generation,
-    },
-  });
-  await db.gapSuggestion.update({
-    where: { id: gap.id },
-    data: { reviewState: "APPROVED", promotedScopeItemId: itemId },
-  });
-  await refreshDraftEstimate(actor, gap.scopeId, { onlyIfEstimateExists: false });
+  if (scopeId)
+    await refreshDraftEstimate(actor, scopeId, { onlyIfEstimateExists: false });
 }
 
 export async function correctTranscript(
@@ -952,41 +1152,58 @@ export async function correctTranscript(
   text: string,
 ): Promise<void> {
   assertEdit(actor);
-  const db = getDb();
-  const segment = await db.transcriptSegment.findFirst({
-    where: { id: segmentId, organizationId: actor.organizationId },
-  });
-  if (!segment) {
-    notFound();
-  }
-  const peers = await db.transcriptSegment.findMany({
-    where: { organizationId: actor.organizationId, transcriptId: segment.transcriptId },
-  });
-  const next = reviseTranscript({
-    segments: peers.map((row) => ({
-      id: row.id,
-      revision: row.revision,
-      sequence: row.sequence,
-      startMs: row.startMs,
-      endMs: row.endMs,
-      text: row.text,
-      speakerLabel: row.speakerLabel,
-    })),
-    segmentId,
-    text,
-  });
-  await db.transcriptSegment.createMany({
-    data: next.map((row) => ({
-      id: createId(),
-      organizationId: actor.organizationId,
-      transcriptId: segment.transcriptId,
-      revision: row.revision,
-      sequence: row.sequence,
-      startMs: row.startMs,
-      endMs: row.endMs,
-      text: row.text,
-      speakerLabel: row.speakerLabel,
-    })),
+  await getDb().$transaction(async (db) => {
+    const segment = await db.transcriptSegment.findFirst({
+      where: {
+        id: segmentId,
+        organizationId: actor.organizationId,
+        transcript: { mediaAsset: { deletedAt: null } },
+      },
+      include: { transcript: { select: { walkthroughId: true, mediaAssetId: true } } },
+    });
+    if (!segment) {
+      notFound();
+    }
+    await lockScopeReview(db, actor, segment.transcript.walkthroughId);
+    if (
+      !(await db.mediaAsset.count({
+        where: {
+          id: segment.transcript.mediaAssetId,
+          organizationId: actor.organizationId,
+          deletedAt: null,
+        },
+      }))
+    )
+      notFound();
+    const peers = await db.transcriptSegment.findMany({
+      where: { organizationId: actor.organizationId, transcriptId: segment.transcriptId },
+    });
+    const next = reviseTranscript({
+      segments: peers.map((row) => ({
+        id: row.id,
+        revision: row.revision,
+        sequence: row.sequence,
+        startMs: row.startMs,
+        endMs: row.endMs,
+        text: row.text,
+        speakerLabel: row.speakerLabel,
+      })),
+      segmentId,
+      text,
+    });
+    await db.transcriptSegment.createMany({
+      data: next.map((row) => ({
+        id: createId(),
+        organizationId: actor.organizationId,
+        transcriptId: segment.transcriptId,
+        revision: row.revision,
+        sequence: row.sequence,
+        startMs: row.startMs,
+        endMs: row.endMs,
+        text: row.text,
+        speakerLabel: row.speakerLabel,
+      })),
+    });
   });
 }
 
@@ -997,50 +1214,45 @@ export async function deriveScopeArea(
   widthMeasurementId: string,
 ) {
   assertEdit(actor);
-  const db = getDb();
-  const item = await db.scopeItem.findFirst({
-    where: { id: scopeItemId, organizationId: actor.organizationId },
-    include: { scope: true },
-  });
-  if (!item) {
-    notFound();
-  }
-  const length = await db.measurement.findFirst({
-    where: {
-      id: lengthMeasurementId,
-      organizationId: actor.organizationId,
-      walkthroughId: item.scope.walkthroughId,
-    },
-  });
-  const width = await db.measurement.findFirst({
-    where: {
-      id: widthMeasurementId,
-      organizationId: actor.organizationId,
-      walkthroughId: item.scope.walkthroughId,
-    },
-  });
-  if (!length || !width || length.id === width.id) {
-    badRequest("Choose two measurements from this walkthrough.");
-  }
-  const area = deriveArea(length.quantity.toString(), width.quantity.toString());
-  await db.scopeItem.update({
-    where: { id: item.id },
-    data: {
-      quantity: area,
-      unit: length.unit === width.unit ? length.unit : item.unit,
-      quantityOrigin: "DERIVED",
-      reviewState: item.reviewState === "SUGGESTED" ? "EDITED" : item.reviewState,
-      requiresReview: length.unit !== width.unit,
-    },
-  });
-  await db.evidenceLink.createMany({
-    data: [length.id, width.id].map((measurementId) => ({
-      id: createId(),
-      organizationId: actor.organizationId,
-      walkthroughId: item.scope.walkthroughId,
-      kind: "MEASUREMENT" as const,
-      measurementId,
-      ownerScopeItemId: item.id,
-    })),
+  return getDb().$transaction(async (db) => {
+    const item = await itemOrNotFound(db, actor, scopeItemId);
+    const length = await db.measurement.findFirst({
+      where: {
+        id: lengthMeasurementId,
+        organizationId: actor.organizationId,
+        walkthroughId: item.walkthroughId,
+      },
+    });
+    const width = await db.measurement.findFirst({
+      where: {
+        id: widthMeasurementId,
+        organizationId: actor.organizationId,
+        walkthroughId: item.walkthroughId,
+      },
+    });
+    if (!length || !width || length.id === width.id) {
+      badRequest("Choose two measurements from this walkthrough.");
+    }
+    const area = deriveArea(length.quantity.toString(), width.quantity.toString());
+    await db.scopeItem.update({
+      where: { id: item.id },
+      data: {
+        quantity: area,
+        unit: length.unit === width.unit ? length.unit : item.unit,
+        quantityOrigin: "DERIVED",
+        reviewState: item.reviewState === "SUGGESTED" ? "EDITED" : item.reviewState,
+        requiresReview: length.unit !== width.unit,
+      },
+    });
+    await db.evidenceLink.createMany({
+      data: [length.id, width.id].map((measurementId) => ({
+        id: createId(),
+        organizationId: actor.organizationId,
+        walkthroughId: item.walkthroughId,
+        kind: "MEASUREMENT" as const,
+        measurementId,
+        ownerScopeItemId: item.id,
+      })),
+    });
   });
 }

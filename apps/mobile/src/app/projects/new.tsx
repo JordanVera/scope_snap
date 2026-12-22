@@ -69,19 +69,20 @@ function NewEvidenceProject({ scope }: { scope: ProjectScope }) {
 
   useEffect(() => {
     if (!orgId || isExpoGo()) return;
+    const organization = orgId;
     let active = true;
     async function open() {
       try {
         const repo = await import("@/capture/repository");
         if (!active || !isCurrent()) return;
-        if (!repo.readActiveOrganizationId(orgId!)) {
+        if (!repo.readActiveOrganizationId(organization)) {
           if (connection === "checking") return;
           if (connection === "offline") throw new Error("Company is not cached.");
           const workspace = await client.workspace.current.query();
           if (!active || !isCurrent()) return;
           repo.saveSession({
             organizationId: workspace.organizationId,
-            clerkOrganizationId: orgId!,
+            clerkOrganizationId: organization,
             role: workspace.role,
           });
         }

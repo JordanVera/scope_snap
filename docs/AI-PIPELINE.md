@@ -41,6 +41,8 @@ The phone calls `walkthroughs.uploadsComplete` once every outbox row for a visit
 
 When the run reaches ready for review, the draft estimate is built from suggested, approved, and edited scope. Suggested lines are labeled unapproved and stay out of the confirmed total. After a scope item is approved or edited, or a gap is approved, the API rebuilds the draft estimate. Rejecting an item rebuilds only when an estimate already exists. The rebuild is the same hash-idempotent `buildEstimateDraft`, so it skips when nothing changed. A failure is logged by error name only and does not block the approval. The AI sets no price.
 
+On iPhone, removing submitted evidence does not start a run. Submit explicitly queues the current evidence revision once removals reach the server. An empty evidence set cannot start a run. Regeneration uses only the remaining evidence, preserves approved and edited scope, and flags affected citations for review. Only the open draft estimate is rebuilt; saved versions are unchanged.
+
 ### Phases shown to the user
 
 `scope.review` returns one phase: preparing media, finding rooms, drafting scope, ready to review, needs a retry, or waiting to start. The phone adds an "Uploading" state from its own outbox before that. No percentage is shown.
