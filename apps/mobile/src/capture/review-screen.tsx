@@ -454,7 +454,7 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
                       ? `${evidence.files.length} selected`
                       : "Add walkthrough evidence"
                   }
-                  detail="JPEG photos up to 30 MiB and MP4 videos up to 1 GiB each. Submit to save on this phone and sync."
+                  detail="Photos and videos from your camera roll. Photos up to 30 MiB and videos up to 1 GiB each. Submit to save on this phone and sync."
                 />
                 {evidence.files.map((file, index) => (
                   <ListRow

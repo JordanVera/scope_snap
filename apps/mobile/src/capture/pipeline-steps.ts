@@ -48,7 +48,10 @@ export function pipelineSteps({
     : waitingForSync
       ? `Waiting to sync. ${remaining ? count : "Files stay on this phone."}`
       : count;
-  const started = !uploading && phase !== "not_started" && phase !== "preparing_media";
+  const mediaFailed =
+    phase === "failed" && stages.every((stage) => stage.status === "not_started");
+  const started =
+    !uploading && phase !== "not_started" && phase !== "preparing_media" && !mediaFailed;
   const transcribe = statuses.get("transcribe");
   const rooms = statuses.get("rooms");
   const checks = statuses.get("checks");
@@ -67,11 +70,13 @@ export function pipelineSteps({
       label: "Preparing media",
       state: uploading
         ? "upcoming"
-        : phase === "not_started"
-          ? "waiting"
-          : phase === "preparing_media"
-            ? "active"
-            : "done",
+        : mediaFailed
+          ? "failed"
+          : phase === "not_started"
+            ? "waiting"
+            : phase === "preparing_media"
+              ? "active"
+              : "done",
       ...(!uploading && phase === "not_started"
         ? { detail: "Waiting for the server to start processing." }
         : {}),

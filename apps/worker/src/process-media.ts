@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import "./load-env";
 import { autoPrepareScope } from "@scopesnap/api";
 import { createId } from "@scopesnap/domain";
 import { getDb } from "@scopesnap/db";

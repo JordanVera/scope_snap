@@ -38,6 +38,16 @@ it("shows drafting as one step after rooms, not four serial labels", () => {
   expect(steps.some((step) => step.label === "Confirm rooms")).toBe(false);
 });
 
+it("marks preparing media failed when no AI stage has started", () => {
+  const steps = pipelineSteps({
+    remaining: 0,
+    phase: "failed",
+    stages: [],
+  });
+  expect(steps[1]).toMatchObject({ label: "Preparing media", state: "failed" });
+  expect(steps.slice(2).every((step) => step.state === "upcoming")).toBe(true);
+});
+
 it("marks the failed drafting step and leaves later stages upcoming", () => {
   const steps = pipelineSteps({
     remaining: 0,

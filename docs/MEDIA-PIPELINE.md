@@ -17,7 +17,7 @@ Consent copy is shown before the first recording, when capture exists. Retention
 
 The phone does not hash a whole video in memory. The probe stage streams the object and stores SHA-256. A repeated complete returns the existing asset.
 
-Server limits: video `video/mp4` up to 1 GiB, voice `audio/mp4` up to 100 MiB, photo `image/jpeg` up to 30 MiB. Part size is 8 MiB. A client-supplied organization id is never trusted over the session. Object keys stay on the server.
+Server limits: video `video/mp4` up to 1 GiB, voice `audio/mp4` up to 100 MiB, photo `image/jpeg` up to 30 MiB. Part size is 8 MiB. A client-supplied organization id is never trusted over the session. Object keys stay on the server. The Evidence tab asks the photo library for a compatible JPEG or MP4 copy, so camera-roll HEIC and MOV files can be added.
 
 ## Processing
 

@@ -1,3 +1,4 @@
+import "./load-env";
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { mkdtemp, rm } from "node:fs/promises";

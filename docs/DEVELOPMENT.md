@@ -1,6 +1,6 @@
 # Development
 
-**Status:** Commands below match the repository through Phase 4. `pnpm dev` starts web and mobile. The Trigger.dev worker is not started by that command and is not deployed.
+**Status:** Commands below match the repository through Phase 4. `pnpm dev` starts web, mobile, and the Trigger.dev worker. The worker is not deployed.
 
 ## Install and run
 
@@ -16,6 +16,8 @@ pnpm dev
 Web: http://localhost:3000
 
 Mobile: Expo prints a dev-server URL. Camera, microphone, and SQLite durability need a development build. Verify recording with `expo run:ios` or `expo run:android`. Expo Go shows that the camera is unavailable. It is enough to check Uniwind on the shell screens only. A simulator recording is not proof.
+
+The worker needs `TRIGGER_SECRET_KEY` and a logged-in Trigger.dev CLI (`pnpm --filter @scopesnap/worker exec trigger login`). Without a running worker, uploaded files stay queued and the estimate stays on Preparing media.
 
 ## Clerk
 

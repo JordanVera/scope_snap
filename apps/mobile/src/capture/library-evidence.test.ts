@@ -115,6 +115,13 @@ it("accepts the exact limits but rejects unsupported, empty, oversized or durati
   expect(inspectEvidence({ ...video, mimeType: "video/quicktime" }, 12)).toContain(
     "quicktime",
   );
+  expect(inspectEvidence({ ...photo, mimeType: undefined }, 12)).toMatchObject({ kind: "photo" });
+  expect(inspectEvidence({ ...video, mimeType: undefined }, 12)).toMatchObject({
+    kind: "video",
+  });
+  expect(inspectEvidence({ ...photo, mimeType: "image/jpg" }, 12)).toMatchObject({
+    kind: "photo",
+  });
   expect(inspectEvidence(photo, 0)).toContain("empty");
   expect(inspectEvidence(photo, 30 * 1024 ** 2 + 1)).toContain("30 MiB");
   expect(inspectEvidence(video, 1024 ** 3 + 1)).toContain("1 GiB");
