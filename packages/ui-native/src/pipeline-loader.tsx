@@ -168,7 +168,7 @@ export function PipelineLoader({
   return (
     <View
       accessibilityViewIsModal
-      style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}
+      style={[StyleSheet.absoluteFill, { overflow: "hidden", zIndex: 50, elevation: 50 }]}
     >
       <GlassBackdrop blurTarget={blurTarget} />
       <View

@@ -15,6 +15,7 @@ export const TAB_BAR_HEIGHT = 68;
 type ChromeValue = {
   trailing?: ReactNode;
   overlayTabBar?: boolean;
+  hideTopBar?: boolean;
 };
 
 const ChromeContext = createContext<ChromeValue>({});
@@ -22,10 +23,12 @@ const ChromeContext = createContext<ChromeValue>({});
 export function ChromeProvider({
   trailing,
   overlayTabBar,
+  hideTopBar,
   children,
 }: {
   trailing?: ReactNode;
   overlayTabBar?: boolean;
+  hideTopBar?: boolean;
   children: ReactNode;
 }) {
   const parent = useContext(ChromeContext);
@@ -34,6 +37,7 @@ export function ChromeProvider({
       value={{
         trailing: trailing ?? parent.trailing,
         overlayTabBar: overlayTabBar ?? parent.overlayTabBar,
+        hideTopBar: hideTopBar ?? parent.hideTopBar,
       }}
     >
       {children}
@@ -69,6 +73,8 @@ export function TopBar({
   const theme = useFieldTheme();
   const chrome = useChrome();
   const end = trailing === undefined ? chrome.trailing : trailing;
+
+  if (chrome.hideTopBar) return null;
 
   return (
     <View

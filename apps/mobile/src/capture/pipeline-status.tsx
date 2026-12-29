@@ -1,6 +1,7 @@
 import {
   Banner,
   Button,
+  ChromeProvider,
   PipelineLoader,
   SectionHeader,
 } from "@scopesnap/ui-native";
@@ -72,12 +73,14 @@ export function PipelineLoaderHost({
 }) {
   const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
   return (
-    <View className="flex-1">
-      <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
-        {children}
-      </BlurTargetView>
-      {show ? <PipelineLoaderModal progress={progress} blurTarget={blurTarget} /> : null}
-    </View>
+    <ChromeProvider hideTopBar={show}>
+      <View className="flex-1">
+        <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+          {children}
+        </BlurTargetView>
+        {show ? <PipelineLoaderModal progress={progress} blurTarget={blurTarget} /> : null}
+      </View>
+    </ChromeProvider>
   );
 }
 
