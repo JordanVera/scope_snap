@@ -709,17 +709,21 @@ export function MoneyText({
   amount,
   currency,
   emphasis = false,
+  compact = false,
 }: {
   amount: string;
   currency?: string;
   emphasis?: boolean;
+  compact?: boolean;
 }) {
   return (
     <Text
       className={
         emphasis
           ? "font-sans text-2xl text-foreground"
-          : "font-sans text-base text-foreground"
+          : compact
+            ? "font-sans text-xs text-foreground"
+            : "font-sans text-base text-foreground"
       }
       style={{ fontFamily: "Inter_700Bold", fontVariant: ["tabular-nums"] }}
     >

@@ -546,9 +546,9 @@ function LineStatBar({
       className="flex-row overflow-hidden rounded-md border border-border bg-surface-2"
     >
       <View className="min-h-12 flex-1 items-center justify-center gap-0.5 px-2 py-2">
-        <Text className="font-sans text-xs text-muted">Quantity</Text>
+        <Text className="font-sans text-[10px] text-muted">Quantity</Text>
         <Text
-          className="font-sans text-base text-foreground"
+          className="font-sans text-xs text-foreground"
           style={{ fontFamily: "Inter_700Bold", fontVariant: ["tabular-nums"] }}
         >
           {quantity}
@@ -556,9 +556,9 @@ function LineStatBar({
       </View>
       <View className="w-px bg-border" />
       <View className="min-h-12 flex-1 items-center justify-center gap-0.5 px-2 py-2">
-        <Text className="font-sans text-xs text-muted">Unit</Text>
+        <Text className="font-sans text-[10px] text-muted">Unit</Text>
         <Text
-          className="font-sans text-base text-foreground"
+          className="font-sans text-xs text-foreground"
           style={{ fontFamily: "Inter_700Bold" }}
         >
           {unit}
@@ -566,11 +566,11 @@ function LineStatBar({
       </View>
       <View className="w-px bg-border" />
       <View className="min-h-12 flex-1 items-center justify-center gap-0.5 px-2 py-2">
-        <Text className="font-sans text-xs text-muted">Unit price</Text>
+        <Text className="font-sans text-[10px] text-muted">Unit price</Text>
         {unitPrice ? (
-          <MoneyText amount={unitPrice} currency={currency} />
+          <MoneyText amount={unitPrice} currency={currency} compact />
         ) : (
-          <Text className="font-sans text-base text-muted">—</Text>
+          <Text className="font-sans text-xs text-muted">—</Text>
         )}
       </View>
     </View>

@@ -11,7 +11,7 @@ import {
   Screen,
   SectionHeader,
 } from "@scopesnap/ui-native";
-import { router, useIsFocused } from "expo-router";
+import { router, useIsFocused, usePreventRemove } from "expo-router";
 import type { PipelinePhase } from "@scopesnap/validators";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform, Text, View } from "react-native";
@@ -35,7 +35,7 @@ import {
   processingNotConfiguredMessage,
   storageNotConfiguredMessage,
 } from "./sync-engine";
-import { PipelineLoaderModal, PipelineStatus } from "./pipeline-status";
+import { PipelineLoaderHost, PipelineStatus } from "./pipeline-status";
 import { ScopeApprovalList } from "./scope-approval";
 import { useEvidence } from "./use-evidence";
 import { usePipelineProgress } from "./use-pipeline-progress";
@@ -258,6 +258,7 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
     submitted,
     configurationError,
   });
+  usePreventRemove(pipeline.current !== null, () => undefined);
 
   if (local.kind !== "ready") {
     return (
@@ -356,14 +357,13 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
   };
 
   return (
-    <>
-      <PipelineLoaderModal progress={pipeline} />
+    <PipelineLoaderHost progress={pipeline} show={pipeline.current !== null}>
       <Screen
         key={evidence.saving ? "saving" : "review"}
         title={walkthrough.projectName}
         subtitle={walkthrough.propertyName}
         eyebrow="Walkthrough review"
-        onBack={evidence.saving ? undefined : leaveReview}
+        onBack={evidence.saving || pipeline.current !== null ? undefined : leaveReview}
         safeBottom
         scroll
         footer={
@@ -544,7 +544,7 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
           </View>
         ) : null}
       </Screen>
-    </>
+    </PipelineLoaderHost>
   );
 }
 

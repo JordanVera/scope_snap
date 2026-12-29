@@ -1,6 +1,18 @@
+import { BlurView } from "expo-blur";
+import {
+  GlassView,
+  isGlassEffectAPIAvailable,
+  isLiquidGlassAvailable,
+} from "expo-glass-effect";
 import { Circle, CircleAlert, CircleCheck, LoaderCircle } from "lucide-react-native";
-import { type ReactNode, useEffect } from "react";
-import { Text, View } from "react-native";
+import { type ReactNode, type RefObject, useEffect, useState } from "react";
+import {
+  AccessibilityInfo,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -13,7 +25,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { RailStep } from "./step-rail";
-import { Atmosphere, useFieldTheme } from "./theme";
+import { useFieldTheme } from "./theme";
 
 const ROW = 56;
 
@@ -34,6 +46,78 @@ function focusIndex(steps: readonly RailStep[]): number {
     index = lastDone < 0 ? 0 : lastDone;
   }
   return index;
+}
+
+function liquidGlassAvailable(): boolean {
+  if (Platform.OS !== "ios") return false;
+  try {
+    return isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
+  } catch {
+    return false;
+  }
+}
+
+function LoaderBackdrop({
+  blurTarget,
+}: {
+  blurTarget?: RefObject<View | null>;
+}) {
+  const theme = useFieldTheme();
+  const [reduceTransparency, setReduceTransparency] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void AccessibilityInfo.isReduceTransparencyEnabled().then((enabled) => {
+      if (live) setReduceTransparency(enabled);
+    });
+    const subscription = AccessibilityInfo.addEventListener(
+      "reduceTransparencyChanged",
+      setReduceTransparency,
+    );
+    return () => {
+      live = false;
+      subscription.remove();
+    };
+  }, []);
+
+  if (reduceTransparency) {
+    return (
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor: theme.light
+              ? "rgba(246, 241, 235, 0.92)"
+              : "rgba(0, 0, 0, 0.88)",
+          },
+        ]}
+      />
+    );
+  }
+
+  if (liquidGlassAvailable()) {
+    return (
+      <GlassView
+        pointerEvents="none"
+        glassEffectStyle="regular"
+        colorScheme={theme.light ? "light" : "dark"}
+        tintColor={theme.light ? "rgba(246, 241, 235, 0.28)" : "rgba(0, 0, 0, 0.32)"}
+        style={StyleSheet.absoluteFill}
+      />
+    );
+  }
+
+  return (
+    <BlurView
+      pointerEvents="none"
+      intensity={72}
+      tint={theme.light ? "light" : "dark"}
+      blurTarget={blurTarget}
+      blurMethod="dimezisBlurView"
+      style={StyleSheet.absoluteFill}
+    />
+  );
 }
 
 function CircleLoader({ color }: { color: string }) {
@@ -63,7 +147,7 @@ function CircleLoader({ color }: { color: string }) {
       importantForAccessibility="no"
       style={style}
     >
-      <LoaderCircle color={color} size={18} strokeWidth={2} />
+      <LoaderCircle color={color} size={24} strokeWidth={1.75} />
     </Animated.View>
   );
 }
@@ -101,6 +185,8 @@ function StepRow({
         <CircleAlert color={theme.danger} size={24} strokeWidth={1.75} />
       ) : step.state === "done" ? (
         <CircleCheck color={color} size={24} strokeWidth={1.75} />
+      ) : generating ? (
+        <CircleLoader color={accent} />
       ) : (
         <Circle color={current ? accent : theme.muted} size={24} strokeWidth={1.75} />
       )}
@@ -110,23 +196,25 @@ function StepRow({
       >
         {step.label}
       </Text>
-      {generating ? <CircleLoader color={accent} /> : null}
     </View>
   );
 }
 
 /**
- * Full-screen multi-step progress for work the person cannot skip. The list is
- * driven by real pipeline state. It has no back or cancel control; the caller
- * decides when to release it and may pass an action, such as retry, as children.
+ * Multi-step progress over the current page. The glass backdrop blurs that page.
+ * The list is driven by real pipeline state. It has no back or cancel control;
+ * the caller decides when to release it and may pass an action, such as retry,
+ * as children.
  */
 export function PipelineLoader({
   steps,
   footnote,
+  blurTarget,
   children,
 }: {
   steps: readonly RailStep[];
   footnote?: string;
+  blurTarget?: RefObject<View | null>;
   children?: ReactNode;
 }) {
   const theme = useFieldTheme();
@@ -152,9 +240,9 @@ export function PipelineLoader({
   return (
     <View
       accessibilityViewIsModal
-      style={{ flex: 1, backgroundColor: theme.background, overflow: "hidden" }}
+      style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}
     >
-      <Atmosphere />
+      <LoaderBackdrop blurTarget={blurTarget} />
       <View
         style={{
           flex: 1,
@@ -211,7 +299,7 @@ export function PipelineLoader({
       {footnote ? (
         <Text
           className="absolute text-center font-sans text-sm text-muted"
-          style={{ left: 28, right: 28, bottom: insets.bottom + 20 }}
+          style={{ left: 28, right: 28, bottom: insets.bottom + 20, color: theme.muted }}
         >
           {footnote}
         </Text>

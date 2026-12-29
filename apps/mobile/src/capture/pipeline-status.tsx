@@ -6,46 +6,74 @@ import {
   SectionHeader,
   StepRail,
 } from "@scopesnap/ui-native";
-import { Modal, View } from "react-native";
+import { BlurTargetView } from "expo-blur";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { BackHandler, View } from "react-native";
 import type { PipelineProgress } from "./use-pipeline-progress";
 
 /**
- * Full-screen cover for work the person cannot skip. A native modal blocks the
- * edge-swipe back gesture, and the Android back button is swallowed. The only
- * control it can show is "Try again" after a failure.
+ * Glass overlay on the current page for work the person cannot skip. The
+ * Android back button is swallowed. The only control it can show is "Try again"
+ * after a failure.
  */
-export function PipelineLoaderModal({ progress }: { progress: PipelineProgress }) {
+export function PipelineLoaderModal({
+  progress,
+  blurTarget,
+}: {
+  progress: PipelineProgress;
+  blurTarget?: RefObject<View | null>;
+}) {
   const { current, phase, retry, retrying, retryFailed, steps } = progress;
   const failed = phase === "failed";
+  const visible = current !== null;
+
+  useEffect(() => {
+    if (!visible) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => true);
+    return () => subscription.remove();
+  }, [visible]);
+
+  if (!visible) return null;
+
   return (
-    <Modal
-      visible={current !== null}
-      animationType="fade"
-      presentationStyle="fullScreen"
-      statusBarTranslucent
-      supportedOrientations={["portrait"]}
-      onRequestClose={() => undefined}
+    <PipelineLoader
+      steps={steps}
+      blurTarget={blurTarget}
+      footnote={
+        failed
+          ? "Your evidence is safe on this phone and on the server."
+          : "Files stay on this phone until the server confirms them."
+      }
     >
-      {current ? (
-        <PipelineLoader
-          steps={steps}
-          footnote={
-            failed
-              ? "Your evidence is safe on this phone and on the server."
-              : "Files stay on this phone until the server confirms them."
-          }
-        >
-          {failed ? (
-            <View className="gap-3">
-              {retryFailed ? (
-                <Banner title="Could not start the retry" tone="danger" />
-              ) : null}
-              <Button label="Try again" busy={retrying} onPress={retry} />
-            </View>
+      {failed ? (
+        <View className="gap-3">
+          {retryFailed ? (
+            <Banner title="Could not start the retry" tone="danger" />
           ) : null}
-        </PipelineLoader>
+          <Button label="Try again" busy={retrying} onPress={retry} />
+        </View>
       ) : null}
-    </Modal>
+    </PipelineLoader>
+  );
+}
+
+export function PipelineLoaderHost({
+  progress,
+  show,
+  children,
+}: {
+  progress: PipelineProgress;
+  show: boolean;
+  children: ReactNode;
+}) {
+  const blurTarget = useRef<View | null>(null);
+  return (
+    <View className="flex-1">
+      <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+        {children}
+      </BlurTargetView>
+      {show ? <PipelineLoaderModal progress={progress} blurTarget={blurTarget} /> : null}
+    </View>
   );
 }
 

@@ -16,7 +16,7 @@ import { useFieldConnection } from "@/lib/use-field-connection";
 import { EvidenceGrid } from "./evidence-grid";
 import { evidenceGridActions, evidenceGridItems } from "./evidence-grid-model";
 import { hasPendingEvidenceRemovals } from "./evidence-removal";
-import { PipelineLoaderModal, PipelineStatus } from "./pipeline-status";
+import { PipelineLoaderHost, PipelineStatus } from "./pipeline-status";
 import {
   acceptConsent,
   getCompanyWalkthrough,
@@ -203,6 +203,10 @@ export function IPhoneEvidenceReview({
     submitted: submitted !== null,
     configurationError,
   });
+  usePreventRemove(
+    pipeline.current !== null && pipeline.phase !== "failed",
+    () => undefined,
+  );
 
   function record(accepted = false) {
     if (
@@ -314,8 +318,7 @@ export function IPhoneEvidenceReview({
   }
 
   return (
-    <>
-      {showLoader ? <PipelineLoaderModal progress={pipeline} /> : null}
+    <PipelineLoaderHost progress={pipeline} show={showLoader}>
       <EvidenceGrid
         walkthroughId={walkthroughId}
         items={items}
@@ -411,6 +414,6 @@ export function IPhoneEvidenceReview({
       {consent ? (
         <ConsentSheet onClose={() => setConsent(false)} onAccept={() => record(true)} />
       ) : null}
-    </>
+    </PipelineLoaderHost>
   );
 }
