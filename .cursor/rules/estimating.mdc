@@ -15,3 +15,4 @@ This package does not exist until Phase 6. When it does:
 - Tax class comes from organization settings, not from a model.
 - Historical estimate rows are snapshots. Price book edits do not update them.
 - Tests must cover the 25% markup and 25% margin examples before the engine is used.
+- Room quantities come from `deriveRoomQuantities`. Convert units to feet first. Wall area is gross. The model does not do this arithmetic.

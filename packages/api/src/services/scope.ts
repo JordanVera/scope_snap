@@ -25,6 +25,7 @@ import { badRequest, notFound, writeAudit } from "./records";
 const stageToEnum = {
   transcribe: "TRANSCRIBE",
   rooms: "ROOMS",
+  dimensions: "DIMENSIONS",
   observe: "OBSERVE",
   scope: "SCOPE",
   clarify: "CLARIFY",
@@ -36,6 +37,7 @@ const stageToEnum = {
 const enumToStage: Record<(typeof stageToEnum)[AiStageName], AiStageName> = {
   TRANSCRIBE: "transcribe",
   ROOMS: "rooms",
+  DIMENSIONS: "dimensions",
   OBSERVE: "observe",
   SCOPE: "scope",
   CLARIFY: "clarify",
@@ -735,7 +737,7 @@ export async function autoPrepareScope(input: {
     try {
       const { acceptProposedRooms } = await import("./rooms");
       await acceptProposedRooms(input);
-      const queued = await queueScopeRun({ ...input, requestedStart: "observe" });
+      const queued = await queueScopeRun({ ...input, requestedStart: "dimensions" });
       const result = queued.state === "queued" ? "queued" : "exists";
       logPipeline("scope.autoPrepare", {
         organizationId: input.organizationId,

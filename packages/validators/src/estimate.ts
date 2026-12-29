@@ -99,6 +99,15 @@ export const deriveAreaSchema = z.object({
   widthMeasurementId: idSchema,
 });
 
+export const roomDimensionUpdateSchema = z.object({
+  versionId: idSchema,
+  sectionId: idSchema,
+  length: decimalStringSchema,
+  width: decimalStringSchema,
+  height: decimalStringSchema,
+  unit: z.string().trim().min(1).max(40),
+});
+
 const estimateLineViewSchema = z.object({
   id: z.string(),
   sectionId: z.string(),
@@ -155,7 +164,19 @@ export const estimateViewSchema = z.object({
       subtotal: z.string(),
       tax: z.string(),
       total: z.string(),
-      sections: z.array(z.object({ id: z.string(), name: z.string() })),
+      sections: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          areaId: z.string().nullable(),
+          dimensionNote: z.string().nullable(),
+          dimensionsEstimated: z.boolean(),
+          length: z.string().nullable(),
+          width: z.string().nullable(),
+          height: z.string().nullable(),
+          unit: z.string().nullable(),
+        }),
+      ),
       lines: z.array(estimateLineViewSchema),
       adjustments: z.array(
         z.object({

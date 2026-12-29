@@ -118,6 +118,14 @@ export function EstimateEditor({
                     <tr>
                       <td className="pt-4 pb-2 font-semibold" colSpan={5}>— {section.name.toUpperCase()} —</td>
                     </tr>
+                    {section.dimensionNote ? (
+                      <tr>
+                        <td className="text-muted pb-2 text-sm" colSpan={5}>
+                          {section.dimensionNote}
+                          {section.dimensionsEstimated ? " · Needs review" : ""}
+                        </td>
+                      </tr>
+                    ) : null}
                     {version.lines.filter((line) => line.sectionId === section.id).map((line) => (
                       <tr key={line.id} className="border-border border-b align-top">
                         <td className="py-2 pr-3">{line.productName}</td>
@@ -135,6 +143,20 @@ export function EstimateEditor({
           {version.sections.map((section) => (
             <section key={section.id} className="grid gap-3">
               <h2 className="text-xl font-semibold">{section.name}</h2>
+              {section.dimensionNote ? (
+                <p className="text-muted text-sm">
+                  {section.dimensionNote}
+                  {section.dimensionsEstimated ? " · Needs review" : ""}
+                </p>
+              ) : null}
+              {draft && section.areaId ? (
+                <RoomSizeForm
+                  section={section}
+                  versionId={version.id}
+                  pending={pending}
+                  onSave={(input) => run(() => webApi.estimates.updateRoomDimensions.mutate(input))}
+                />
+              ) : null}
               {version.lines.filter((line) => line.sectionId === section.id).map((line) => (
                 <LineEditor
                   key={`${line.id}:${line.productName}:${line.description}:${line.quantity}:${line.unit}:${line.unitPrice ?? ""}:${line.optional}:${line.selected}`}
@@ -238,6 +260,47 @@ export function EstimateEditor({
       ) : null}
       {message ? <p className="text-sm">{message}</p> : null}
     </div>
+  );
+}
+
+function RoomSizeForm({
+  section,
+  versionId,
+  pending,
+  onSave,
+}: {
+  section: NonNullable<EstimateView["version"]>["sections"][number];
+  versionId: string;
+  pending: boolean;
+  onSave: (input: {
+    versionId: string;
+    sectionId: string;
+    length: string;
+    width: string;
+    height: string;
+    unit: string;
+  }) => Promise<unknown>;
+}) {
+  const [length, setLength] = useState(section.length ?? "");
+  const [width, setWidth] = useState(section.width ?? "");
+  const [height, setHeight] = useState(section.height ?? "");
+  const [unit, setUnit] = useState(section.unit ?? "ft");
+  return (
+    <form
+      className="grid gap-3 md:grid-cols-5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSave({ versionId, sectionId: section.id, length, width, height, unit });
+      }}
+    >
+      <input className={`${field} numeric`} placeholder="Length" value={length} onChange={(event) => setLength(event.target.value)} required />
+      <input className={`${field} numeric`} placeholder="Width" value={width} onChange={(event) => setWidth(event.target.value)} required />
+      <input className={`${field} numeric`} placeholder="Height" value={height} onChange={(event) => setHeight(event.target.value)} required />
+      <input className={field} placeholder="Unit" value={unit} onChange={(event) => setUnit(event.target.value)} required />
+      <button className={button} disabled={pending} type="submit">
+        Save room size
+      </button>
+    </form>
   );
 }
 

@@ -51,13 +51,51 @@ export function sumDecimalStrings(values: readonly string[]): string | null {
 }
 
 export function groupEstimateByRoom<Line extends RoomEstimateLine>(
-  sections: readonly { id: string; name: string }[],
+  sections: readonly {
+    id: string;
+    name: string;
+    areaId?: string | null;
+    dimensionNote?: string | null;
+    dimensionsEstimated?: boolean;
+    length?: string | null;
+    width?: string | null;
+    height?: string | null;
+    unit?: string | null;
+  }[],
   lines: readonly Line[],
-): RoomEstimateGroup<Line>[] {
+): (RoomEstimateGroup<Line> & {
+  areaId: string | null;
+  dimensionNote: string | null;
+  dimensionsEstimated: boolean;
+  length: string | null;
+  width: string | null;
+  height: string | null;
+  unit: string | null;
+})[] {
   const known = new Set(sections.map((section) => section.id));
-  const groups = sections.map((section) => ({ id: section.id, name: section.name }));
+  const groups = sections.map((section) => ({
+    id: section.id,
+    name: section.name,
+    areaId: section.areaId ?? null,
+    dimensionNote: section.dimensionNote ?? null,
+    dimensionsEstimated: section.dimensionsEstimated ?? false,
+    length: section.length ?? null,
+    width: section.width ?? null,
+    height: section.height ?? null,
+    unit: section.unit ?? null,
+  }));
   if (lines.some((line) => !known.has(line.sectionId))) {
-    groups.push({ id: "", name: "Other" });
+    groups.push({
+      id: "",
+      name: "Other",
+      areaId: null,
+      dimensionNote: null,
+      dimensionsEstimated: false,
+      length: null,
+      width: null,
+      height: null,
+      unit: null,
+    });
   }
   return groups
     .map((group) => {
@@ -70,6 +108,13 @@ export function groupEstimateByRoom<Line extends RoomEstimateLine>(
       return {
         id: group.id,
         name: group.name,
+        areaId: group.areaId,
+        dimensionNote: group.dimensionNote,
+        dimensionsEstimated: group.dimensionsEstimated,
+        length: group.length,
+        width: group.width,
+        height: group.height,
+        unit: group.unit,
         lines: own,
         subtotal: sumDecimalStrings(priced),
         unpricedCount: own.filter((line) => line.customerAmount === null).length,

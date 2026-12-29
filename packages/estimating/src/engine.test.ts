@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
-import { currencyScale, deriveArea, priceEstimate, priceLine, type PricedLineInput } from "./index";
+import { currencyScale, deriveArea, deriveRoomQuantities, priceEstimate, priceLine, type PricedLineInput } from "./index";
 import { matchPriceBook } from "./match";
 import { parsePriceBookCsv } from "./csv";
 
@@ -132,6 +132,34 @@ describe("estimating engine", () => {
 
   it("derives area from length and width without a model", () => {
     expect(deriveArea("12", "14")).toBe("168");
+  });
+
+  it("derives floor, ceiling, perimeter, and gross walls from 12 by 14 by 8", () => {
+    expect(deriveRoomQuantities({ length: "12", width: "14", height: "8", unit: "ft" })).toEqual({
+      lengthFt: "12",
+      widthFt: "14",
+      heightFt: "8",
+      floorSf: "168",
+      ceilingSf: "168",
+      perimeterLf: "52",
+      wallSf: "416",
+    });
+  });
+
+  it("converts inches and meters to feet before deriving room quantities", () => {
+    const inches = deriveRoomQuantities({ length: "144", width: "168", height: "96", unit: "in" });
+    expect(inches.floorSf).toBe("168");
+    expect(inches.perimeterLf).toBe("52");
+    expect(inches.wallSf).toBe("416");
+    const meters = deriveRoomQuantities({ length: "3.048", width: "3.048", height: "2.4384", unit: "m" });
+    expect(meters.lengthFt).toBe("10");
+    expect(meters.floorSf).toBe("100");
+  });
+
+  it("rejects a non-decimal room dimension", () => {
+    expect(() => deriveRoomQuantities({ length: "1e2", width: "14", height: "8", unit: "ft" })).toThrow(
+      /decimal/i,
+    );
   });
 
   it("reads the minor-unit scale from the currency", () => {

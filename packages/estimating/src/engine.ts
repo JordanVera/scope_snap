@@ -178,6 +178,74 @@ export function deriveArea(length: string, width: string): string {
   return parse(length, "Length").mul(parse(width, "Width")).toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed();
 }
 
+const decimalPattern = /^-?\d+(\.\d+)?$/;
+const feetPerMeter = new Decimal("0.3048");
+
+export type RoomQuantities = {
+  lengthFt: string;
+  widthFt: string;
+  heightFt: string | null;
+  floorSf: string;
+  ceilingSf: string;
+  perimeterLf: string;
+  wallSf: string | null;
+};
+
+function quantity(value: string, scale = 4): string {
+  return new Decimal(value).toDecimalPlaces(scale, Decimal.ROUND_HALF_UP).toFixed();
+}
+
+/** Converts a stated length into feet. Inches and meters are accepted. */
+export function toFeet(value: string, unit: string): string {
+  if (!decimalPattern.test(value)) {
+    throw new EstimateMathError("Length is not a decimal.");
+  }
+  const amount = parse(value, "Length");
+  if (amount.lte(0)) {
+    throw new EstimateMathError("Length must be greater than zero.");
+  }
+  const normalized = unit.trim().toLowerCase();
+  if (normalized === "ft" || normalized === "feet" || normalized === "foot") {
+    return quantity(amount.toFixed());
+  }
+  if (normalized === "in" || normalized === "inch" || normalized === "inches") {
+    return quantity(amount.div(12).toFixed());
+  }
+  if (normalized === "m" || normalized === "meter" || normalized === "meters") {
+    return quantity(amount.div(feetPerMeter).toFixed());
+  }
+  throw new EstimateMathError(`${unit} cannot be converted to feet.`);
+}
+
+/**
+ * Rectangular-room quantities from length, width, and optional height.
+ * Wall area is gross. Openings are not deducted. The model does not do this arithmetic.
+ */
+export function deriveRoomQuantities(input: {
+  length: string;
+  width: string;
+  height?: string | null;
+  unit: string;
+}): RoomQuantities {
+  const lengthFt = toFeet(input.length, input.unit);
+  const widthFt = toFeet(input.width, input.unit);
+  const heightFt =
+    input.height && input.height.trim().length > 0 ? toFeet(input.height, input.unit) : null;
+  const floorSf = deriveArea(lengthFt, widthFt);
+  const perimeterLf = quantity(
+    new Decimal(lengthFt).plus(widthFt).mul(2).toFixed(),
+  );
+  return {
+    lengthFt,
+    widthFt,
+    heightFt,
+    floorSf,
+    ceilingSf: floorSf,
+    perimeterLf,
+    wallSf: heightFt ? quantity(new Decimal(perimeterLf).mul(heightFt).toFixed()) : null,
+  };
+}
+
 const minorUnits: Record<string, number> = {
   AUD: 2,
   CAD: 2,

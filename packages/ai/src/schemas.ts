@@ -34,6 +34,15 @@ export const roomOutputSchema = z.object({
   ),
 });
 
+export const scopeSurfaceSchema = z.enum([
+  "floor",
+  "walls",
+  "ceiling",
+  "perimeter",
+  "count",
+  "explicit",
+]);
+
 export const scopeOutputSchema = z.object({
   items: z.array(
     z.object({
@@ -42,6 +51,28 @@ export const scopeOutputSchema = z.object({
       areaId: z.string().nullable(),
       quantity: z.string().nullable(),
       unit: z.string().nullable(),
+      surface: scopeSurfaceSchema.nullable().optional(),
+      cites: citesSchema,
+    }),
+  ),
+});
+
+const dimensionDecimalSchema = z
+  .string()
+  .regex(/^\d+(\.\d+)?$/, "Expected a base-10 decimal string")
+  .nullable();
+
+export const dimensionOutputSchema = z.object({
+  rooms: z.array(
+    z.object({
+      areaId: z.string().min(1),
+      length: dimensionDecimalSchema,
+      width: dimensionDecimalSchema,
+      height: dimensionDecimalSchema,
+      unit: z.string().min(1).max(40),
+      lengthOrigin: z.enum(["stated", "estimated"]).nullable(),
+      widthOrigin: z.enum(["stated", "estimated"]).nullable(),
+      heightOrigin: z.enum(["stated", "estimated"]).nullable(),
       cites: citesSchema,
     }),
   ),
@@ -106,6 +137,7 @@ export const verifierOutputSchema = z.object({
 export type ObservationOutput = z.infer<typeof observationOutputSchema>;
 export type RoomOutput = z.infer<typeof roomOutputSchema>;
 export type ScopeOutput = z.infer<typeof scopeOutputSchema>;
+export type DimensionOutput = z.infer<typeof dimensionOutputSchema>;
 export type QuestionOutput = z.infer<typeof questionOutputSchema>;
 export type GapOutput = z.infer<typeof gapOutputSchema>;
 export type VerifierOutput = z.infer<typeof verifierOutputSchema>;

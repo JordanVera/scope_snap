@@ -4,7 +4,7 @@
 
 ## Promise
 
-A contractor walks a residential or commercial property, speaks about the work, captures evidence, and leaves with what is needed to price an estimate.
+A contractor walks a residential or commercial property, speaks about the work, captures evidence, and leaves with what is needed to price an estimate. When a room size is stated, the draft uses that size for floor, base, wall, and ceiling quantities. When no size is stated, the draft uses a labeled estimate from the photos.
 
 **Capture. Estimate. Propose. Win.**
 

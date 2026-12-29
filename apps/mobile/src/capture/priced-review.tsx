@@ -16,6 +16,7 @@ import { TRPCClientError } from "@trpc/client";
 import { useLayoutEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { createMobileClient } from "@/lib/trpc";
+import { measurementAccepted } from "./decisions";
 import { canReadReviewEstimate, presentReviewEstimate } from "./review-presenter";
 import { groupEstimateByRoom } from "./room-estimate";
 
@@ -56,6 +57,14 @@ function EstimateRead({
   const [editing, setEditing] = useState<Line | null>(null);
   const [removing, setRemoving] = useState<Line | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editingRoom, setEditingRoom] = useState<{
+    id: string;
+    name: string;
+    length: string | null;
+    width: string | null;
+    height: string | null;
+    unit: string | null;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -213,11 +222,23 @@ function EstimateRead({
           <SectionHeader
             title={room.name.toUpperCase()}
             detail={
-              room.lines[0]
+              room.dimensionNote ??
+              (room.lines[0]
                 ? `Preliminary measured quantity ${room.lines[0].quantity} ${room.lines[0].unit}. Field verify prior to ordering.`
-                : undefined
+                : undefined)
             }
           />
+          {room.dimensionsEstimated ? (
+            <Chip label="Estimated room size" tone="warning" />
+          ) : null}
+          {editable && room.areaId ? (
+            <Button
+              label="Correct room size"
+              variant="secondary"
+              disabled={busy}
+              onPress={() => setEditingRoom(room)}
+            />
+          ) : null}
           {room.lines.map((line) => (
             <Pressable
               key={line.id}
@@ -299,6 +320,23 @@ function EstimateRead({
           emphasis
         />
       </Card>
+      {editingRoom ? (
+        <RoomSizeSheet
+          room={editingRoom}
+          busy={busy}
+          onClose={() => setEditingRoom(null)}
+          onSave={(input) =>
+            void run(async () => {
+              await client.estimates.updateRoomDimensions.mutate({
+                versionId: estimate.versionId,
+                sectionId: editingRoom.id,
+                ...input,
+              });
+              setEditingRoom(null);
+            })
+          }
+        />
+      ) : null}
       {editing ? (
         <LineSheet
           line={editing}
@@ -344,6 +382,59 @@ function EstimateRead({
         />
       ) : null}
     </View>
+  );
+}
+
+function RoomSizeSheet({
+  room,
+  busy,
+  onClose,
+  onSave,
+}: {
+  room: {
+    name: string;
+    length: string | null;
+    width: string | null;
+    height: string | null;
+    unit: string | null;
+  };
+  busy: boolean;
+  onClose: () => void;
+  onSave: (input: { length: string; width: string; height: string; unit: string }) => void;
+}) {
+  const [length, setLength] = useState(room.length ?? "");
+  const [width, setWidth] = useState(room.width ?? "");
+  const [height, setHeight] = useState(room.height ?? "");
+  const [unit, setUnit] = useState(room.unit ?? "ft");
+  const [error, setError] = useState("");
+  return (
+    <Sheet title={`Correct ${room.name} size`} onClose={onClose}>
+      <TextField label="Length" value={length} onChangeText={setLength} />
+      <TextField label="Width" value={width} onChangeText={setWidth} />
+      <TextField label="Height" value={height} onChangeText={setHeight} />
+      <TextField label="Unit" value={unit} onChangeText={setUnit} />
+      {error ? <Banner title={error} tone="danger" /> : null}
+      <Button
+        label="Save room size"
+        busy={busy}
+        onPress={() => {
+          if (
+            !measurementAccepted(length.trim()) ||
+            !measurementAccepted(width.trim()) ||
+            !measurementAccepted(height.trim())
+          ) {
+            setError("Enter decimals such as 12 or 12.5.");
+            return;
+          }
+          onSave({
+            length: length.trim(),
+            width: width.trim(),
+            height: height.trim(),
+            unit: unit.trim() || "ft",
+          });
+        }}
+      />
+    </Sheet>
   );
 }
 

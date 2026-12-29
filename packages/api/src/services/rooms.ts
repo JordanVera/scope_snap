@@ -519,6 +519,6 @@ export async function confirmRooms(
   return queueScopeRun({
     organizationId: actor.organizationId,
     walkthroughId: input.walkthroughId,
-    requestedStart: "observe",
+    requestedStart: "dimensions",
   });
 }

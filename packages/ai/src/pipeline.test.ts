@@ -200,6 +200,7 @@ describe("fixtures", () => {
           detail: item.detail,
           areaId: item.areaId,
           cites: item.cites,
+          surface: null,
           quantity: classifyQuantity({
             quantity: item.quantity,
             unit: item.unit,

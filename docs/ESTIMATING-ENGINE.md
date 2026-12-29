@@ -4,6 +4,8 @@
 
 The package is pure TypeScript and `decimal.js`. It does not import Prisma, React, or an AI SDK. The model may propose a quantity and a price-book item id. The engine computes money.
 
+`deriveRoomQuantities` converts length, width, and height to feet, then computes floor area (`length × width`), ceiling area, floor perimeter (`2 × (length + width)`), and gross wall area (`perimeter × height`). Doors and windows are not deducted. A missing scope quantity for those surfaces is filled from that result. A stated or measured line quantity stays. Estimated room sizes still produce quantities, marked for review, and those quantities enter the draft total.
+
 ## Line types
 
 Labor, materials, equipment, subcontractor, combined labor and materials, allowance, fixed-price service, discount, optional, contingency, custom.

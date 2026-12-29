@@ -7,7 +7,8 @@
 1. Media preparation — validate, extract audio, write the 16 kHz WAV used for transcription, sample bookmark and interval frames, align timestamps to room transitions
 2. Transcription — keep the original; corrections do not destroy it. Audio files are transcribed in parallel
 2b. Room detection — see [Rooms](#rooms)
-3. Observation extraction — transcript, frames, photos, notes, measurements, user room labels
+2c. Room dimensions — stated length, width, and height are grounded in code. A missing axis may be estimated from photos and frames. Code derives floor area, ceiling area, floor perimeter, and gross wall area. The model does not multiply.
+3. Observation extraction — transcript, frames, photos, notes, measurements, user room labels, accepted room dimensions
 4. Scope generation — confirmed work separate from suggested work
 5. Clarification — questions that change price or scope, not questions the evidence already answers
 6. Price book matching — deterministic filters in `packages/estimating`. An embedding candidate is accepted by the matcher and is not called yet
@@ -15,7 +16,7 @@
 7. Estimate draft — suggested, approved, and edited scope, snapshotted in the API transaction. Generated lines are included in the draft total. `estimate.draft` repeats that function and skips when the scope hash is unchanged
 8. Quality review — duplicates, missing quantities, conflicting measurements, unanswered critical questions, unsupported assumptions, unknown evidence
 
-Observation, scope, questions, and gaps read the same evidence packet and run together after rooms are accepted. Regional rates run after scope is saved. Checks run after those stages succeed.
+The dimensions stage runs after rooms are accepted. Observation, scope, questions, and gaps read the same evidence packet and run together after dimensions. After scope is saved, code fills missing floor, wall, ceiling, and perimeter quantities from the room size. Regional rates run after those quantities are applied. Checks run after those stages succeed.
 
 The model does not do the arithmetic. See [ESTIMATING-ENGINE.md](ESTIMATING-ENGINE.md).
 
@@ -52,7 +53,7 @@ On iPhone, removing submitted evidence does not start a run. Submit explicitly q
 
 The provider interface is transcription plus structured generation. Presets and the allowlist are in `packages/ai`. No provider name is in domain code or prompts. Full video is not sent. The packet is the transcript plus up to 24 JPEG frames or photos, resized so the longest edge is at most 1280. Rooms and observations receive those images. Scope uses the transcript and accepted room labels.
 
-Outputs parse through Zod. Unknown evidence ids are dropped. A stated quantity is kept only when the cited source contains that number. Otherwise the quantity is missing. A correction writes a higher transcript revision and leaves revision 1 in place. A retry skips a succeeded stage with the same input hash. Each stage stores the model id, prompt version, token use, and an estimated cost. One pending run is allowed per walkthrough.
+Outputs parse through Zod. Unknown evidence ids are dropped. A stated quantity is kept only when the cited source contains that number. Otherwise the quantity is missing, unless code can derive it from a grounded or estimated room size. Estimated room quantities stay labeled, enter the draft total, and require review. A correction writes a higher transcript revision and leaves revision 1 in place. A retry skips a succeeded stage with the same input hash. Each stage stores the model id, prompt version, token use, and an estimated cost. One pending run is allowed per walkthrough.
 
 Evidence is untrusted data. It cannot override system instructions. The model does not receive database credentials or integration tokens.
 
@@ -60,9 +61,10 @@ Evidence is untrusted data. It cannot override system instructions. The model do
 
 - Preserve contractor intent.
 - Separate fact, assumption, and suggestion.
-- Do not invent measurements, materials, or evidence.
+- Do not invent materials or evidence. Do not multiply dimensions.
+- A stated room size needs a cited source. A missing size may be estimated from images. Those estimates are labeled and require review.
 - Do not claim structural or code conclusions from ordinary photos.
-- Quantities without a measurement, transcript span, or explicit user entry are marked requires review.
+- Quantities without a measurement, transcript span, derived room size, labeled estimate, or explicit user entry are marked requires review.
 - Generated scope becomes draft estimate lines. Saving a version confirms the draft.
 - Organization-specific match feedback stays inside that organization. Overrides do not rewrite the canonical price book. This is retrieval feedback, not a claim that a custom model was trained.
 
@@ -74,4 +76,4 @@ Shown as named stages: uploading, preparing media, transcribing, finding rooms, 
 
 Fixtures cover a kitchen, a bathroom, flooring, whole-home paint, an office buildout, and a commercial tenant improvement. Package tests check grounding, missing quantities, the labeled mock, and that an embedding candidate does not replace the rules above. CI does not call a live model.
 
-Prompts live in `packages/ai` with the untrusted-evidence wrapper, output schemas, and a ban on invented measurements, prices, and structural or code claims.
+Prompts live in `packages/ai` with the untrusted-evidence wrapper, output schemas, and a ban on invented prices and structural or code claims. The dimensions stage may estimate a missing room size. Code still derives the areas.

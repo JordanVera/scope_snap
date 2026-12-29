@@ -3,6 +3,7 @@ import { createId } from "@scopesnap/domain";
 import { getDb } from "@scopesnap/db";
 import { appRouter } from "./root";
 import type { Context } from "./context";
+import { applyRoomQuantities } from "./services/room-dimensions";
 
 const db = getDb();
 const triggerScope = vi.hoisted(() => vi.fn());
@@ -698,6 +699,181 @@ describe("price book and estimate versions", () => {
         priceBookItemId: null,
         discountKind: null,
         discountValue: null,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("applies estimated room quantities to the draft total and keeps a contractor quantity edit", async () => {
+    const north = await createCompany("Dimension estimator");
+    const south = await createCompany("Other dimension company");
+    const customer = await north.caller.customers.create({ displayName: "Room customer" });
+    const property = await north.caller.properties.create({
+      customerId: customer.id,
+      name: "Room property",
+      line1: "3 Test Street",
+      city: "Austin",
+      region: "TX",
+      postalCode: "78701",
+    });
+    const area = await north.caller.areas.create({ propertyId: property.id, name: "Kitchen" });
+    const project = await north.caller.projects.create({
+      name: "Room size",
+      customerId: customer.id,
+      propertyId: property.id,
+    });
+    await north.caller.priceBook.saveItem({
+      category: "Flooring",
+      name: "Install the flooring",
+      unit: "SF",
+      unitCost: "1",
+      unitPrice: "2",
+      method: "unit",
+      markupRate: "0",
+      marginRate: null,
+      taxClass: "exempt",
+      minimumCharge: null,
+      optional: false,
+    });
+    const walkthroughId = createId();
+    const scopeId = createId();
+    const sectionId = createId();
+    const floorId = createId();
+    const spokenId = createId();
+    await db.walkthrough.create({
+      data: {
+        id: walkthroughId,
+        organizationId: north.organizationId,
+        projectId: project.id,
+        status: "REVIEW",
+        startedAt: new Date(),
+      },
+    });
+    await db.scope.create({
+      data: { id: scopeId, organizationId: north.organizationId, walkthroughId },
+    });
+    await db.scopeSection.create({
+      data: {
+        id: sectionId,
+        organizationId: north.organizationId,
+        scopeId,
+        areaId: area.id,
+        name: "Kitchen",
+      },
+    });
+    await db.roomDimension.create({
+      data: {
+        id: createId(),
+        organizationId: north.organizationId,
+        walkthroughId,
+        areaId: area.id,
+        length: "12",
+        width: "14",
+        height: "8",
+        unit: "ft",
+        lengthOrigin: "ESTIMATED",
+        widthOrigin: "ESTIMATED",
+        heightOrigin: "ESTIMATED",
+        requiresReview: true,
+        generation: 1,
+        citedSegmentIds: [],
+        citedEvidenceIds: [],
+        citedMeasurementIds: [],
+        citedNoteIds: [],
+      },
+    });
+    await db.scopeItem.create({
+      data: {
+        id: floorId,
+        organizationId: north.organizationId,
+        scopeId,
+        sectionId,
+        title: "Install the flooring",
+        modelTitle: "Install the flooring",
+        reviewState: "SUGGESTED",
+        requiresReview: true,
+        quantity: null,
+        unit: null,
+        quantityOrigin: "MISSING",
+        surface: "floor",
+        generation: 1,
+      },
+    });
+    await db.scopeItem.create({
+      data: {
+        id: spokenId,
+        organizationId: north.organizationId,
+        scopeId,
+        sectionId,
+        title: "Patch the opening",
+        modelTitle: "Patch the opening",
+        reviewState: "SUGGESTED",
+        requiresReview: false,
+        quantity: "400",
+        unit: "sq ft",
+        quantityOrigin: "STATED",
+        surface: "explicit",
+        generation: 1,
+      },
+    });
+
+    await applyRoomQuantities({
+      organizationId: north.organizationId,
+      walkthroughId,
+    });
+    const floor = await db.scopeItem.findFirst({ where: { id: floorId } });
+    const spoken = await db.scopeItem.findFirst({ where: { id: spokenId } });
+    expect(floor?.quantity?.toString()).toBe("168");
+    expect(floor?.quantityOrigin).toBe("ESTIMATED");
+    expect(floor?.requiresReview).toBe(true);
+    expect(spoken?.quantity?.toString()).toBe("400");
+
+    const built = await north.caller.estimates.build({ projectId: project.id });
+    await db.estimateSection.updateMany({
+      where: { organizationId: north.organizationId, versionId: built.version!.id },
+      data: { areaId: null },
+    });
+    const draft = await north.caller.estimates.forProject({ projectId: project.id });
+    expect(draft.version?.sections[0]?.areaId).toBe(area.id);
+    const floorLine = draft.version?.lines.find((line) => line.productName === "Install the flooring");
+    expect(floorLine?.quantity).toBe("168");
+    expect(floorLine?.requiresReview).toBe(true);
+    expect(draft.version?.sections[0]?.dimensionsEstimated).toBe(true);
+    expect(draft.version?.sections[0]?.dimensionNote).toMatch(/Estimated/);
+    expect(draft.version?.total).not.toBe("0.00");
+
+    await north.caller.estimates.updateLine({
+      id: floorLine!.id,
+      productName: floorLine!.productName,
+      description: floorLine!.description,
+      quantity: "150",
+      unit: "SF",
+      selected: true,
+      optional: false,
+      priceBookItemId: floorLine!.priceBookItemId,
+      unitPrice: floorLine!.unitPrice,
+      discountKind: null,
+      discountValue: null,
+    });
+    await north.caller.estimates.updateRoomDimensions({
+      versionId: draft.version!.id,
+      sectionId: draft.version!.sections[0]!.id,
+      length: "10",
+      width: "10",
+      height: "8",
+      unit: "ft",
+    });
+    const corrected = await north.caller.estimates.forProject({ projectId: project.id });
+    expect(corrected.version?.lines.find((line) => line.id === floorLine!.id)?.quantity).toBe("150");
+    expect(corrected.version?.sections[0]?.length).toBe("10");
+
+    await expect(
+      south.caller.estimates.updateRoomDimensions({
+        versionId: draft.version!.id,
+        sectionId: draft.version!.sections[0]!.id,
+        length: "9",
+        width: "9",
+        height: "8",
+        unit: "ft",
       }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });

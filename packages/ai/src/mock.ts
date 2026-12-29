@@ -54,6 +54,7 @@ export function mockScope(packet: EvidencePacket): ScopeOutput {
         areaId,
         quantity: null,
         unit: null,
+        surface: null,
         cites: {
           transcriptSegmentIds: packet.segments[0] ? [packet.segments[0].id] : [],
           evidenceIds: [],

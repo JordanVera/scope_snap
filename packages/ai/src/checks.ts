@@ -6,7 +6,8 @@ export type CheckCode =
   | "CONFLICTING_MEASUREMENT"
   | "CRITICAL_QUESTION"
   | "UNSUPPORTED_ASSUMPTION"
-  | "UNKNOWN_EVIDENCE";
+  | "UNKNOWN_EVIDENCE"
+  | "ESTIMATED_DIMENSIONS";
 
 export type ScopeCheckDraft = {
   code: CheckCode;
@@ -24,6 +25,7 @@ export function reviewChecks(input: {
   questions: { body: string; critical: boolean; status: "OPEN" | "ANSWERED" | "DISMISSED" }[];
   assumptions: { body: string; reviewState: "SUGGESTED" | "APPROVED" | "REJECTED" | "EDITED" }[];
   droppedUnknown: number;
+  estimatedRooms?: { areaId: string; label: string }[];
 }): ScopeCheckDraft[] {
   const checks: ScopeCheckDraft[] = [];
   const seen = new Map<string, string>();
@@ -94,6 +96,14 @@ export function reviewChecks(input: {
     checks.push({
       code: "UNKNOWN_EVIDENCE",
       message: "The model cited evidence that was not in the packet. Those links were removed.",
+      itemTitle: null,
+    });
+  }
+
+  for (const room of input.estimatedRooms ?? []) {
+    checks.push({
+      code: "ESTIMATED_DIMENSIONS",
+      message: `${room.label} uses an estimated room size. Confirm the length, width, and height.`,
       itemTitle: null,
     });
   }

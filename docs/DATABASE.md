@@ -58,7 +58,8 @@ Forward migration `20261215120000_phase5_ai_scope`.
 - `OrganizationAiSettings` — preset, allowlisted model ids, non-ZDR opt-in, encrypted key slots, last four characters
 - `AiRun`, `AiStageRun` — one pending run per walkthrough. Stage rows checkpoint model, prompt version, and estimated cost. Stages include `RATES`
 - `Transcript`, `TranscriptSegment` — revision 1 stays when a person corrects the text
-- `Scope`, `ScopeSection`, `ScopeItem` — suggested, approved, rejected, or edited. Model wording is kept. A scope stores finish tier, rate locality, and regional unit rates
+- `Scope`, `ScopeSection`, `ScopeItem` — suggested, approved, rejected, or edited. Model wording is kept. A scope stores finish tier, rate locality, and regional unit rates. A scope item may store a surface used to apply room quantities
+- `RoomDimension` — one row per walkthrough area. Length, width, and optional height, with per-axis origin `STATED`, `MEASURED`, or `ESTIMATED`. Unique `(organizationId, walkthroughId, areaId)`
 - `ExtractedObservation`, `FollowUpQuestion`, `FollowUpAnswer`, `GapSuggestion`, `EvidenceLink`, `ScopeCheck`
 
 ## Phase 6 tables
@@ -69,7 +70,7 @@ Forward migration `20261215130000_phase6_price_book`. One open draft per estimat
 - `PriceBookSynonym`, `PricingSuggestion`, `PricingFeedback` — company phrases. Feedback does not rename the item
 - `EstimateTaxRule` — named class and rate fraction. `standard` and `exempt` are recognized without a row
 - `Estimate`, `EstimateVersion` — `DRAFT` or `SAVED`. Totals are stored decimals. A draft stores finish tier and rate locality
-- `EstimateSection`, `EstimateLineItem`, `EstimateAdjustment` — a line stores `productName` and copies the price-book version it used, or a regional or manual unit price. `rateSource` is price book, regional, manual, or unpriced. Contractor edits set `contractorEdited` so a rebuild keeps them. Unpriced amounts are null
+- `EstimateSection`, `EstimateLineItem`, `EstimateAdjustment` — a section may store the room `areaId`. A line stores `productName` and copies the price-book version it used, or a regional or manual unit price. `rateSource` is price book, regional, manual, or unpriced. Contractor edits set `contractorEdited` so a rebuild keeps them. Unpriced amounts are null. Quantity origin may be `ESTIMATED`
 
 ## Planned entities
 

@@ -11,12 +11,15 @@ import {
   createGatewayStructured,
   createGatewayTranscription,
   decryptSecret,
+  dimensionsPrompt,
   draftFromMock,
   estimateTokenCost,
   gapPrompt,
+  groundRoomDimensions,
   imageCap,
   inputHash,
   knownArea,
+  mockDimensions,
   mockRates,
   mockRooms,
   mockTranscript,
@@ -42,6 +45,7 @@ import {
   type EvidencePacket,
 } from "@scopesnap/ai";
 import {
+  dimensionOutputSchema,
   gapOutputSchema,
   groundCites,
   observationOutputSchema,
@@ -52,6 +56,7 @@ import {
 } from "@scopesnap/ai";
 import {
   acceptProposedRooms,
+  applyRoomQuantities,
   buildEstimateDraft,
   companyMatchLists,
   matchCompanyItem,
@@ -74,6 +79,7 @@ import { getStorageClient } from "@scopesnap/storage";
 const stageEnum = {
   transcribe: "TRANSCRIBE",
   rooms: "ROOMS",
+  dimensions: "DIMENSIONS",
   observe: "OBSERVE",
   scope: "SCOPE",
   clarify: "CLARIFY",
@@ -396,6 +402,25 @@ export async function processScope(job: {
       packet = await loadPacket(payload);
     }
 
+    if (stages.has("dimensions")) {
+      await waitForVisitMedia(payload, "visual");
+      packet = await loadPacket(payload);
+      const dimensionImages = mock
+        ? []
+        : await loadImages(payload.organizationId, payload.walkthroughId);
+      await runDimensions({
+        payload,
+        runId: run.id,
+        packet,
+        images: dimensionImages.slice(0, imageCap),
+        mock,
+        provider,
+        models,
+        byok,
+      });
+      packet = await loadPacket(payload);
+    }
+
     if (
       stages.has("observe") ||
       stages.has("scope") ||
@@ -441,6 +466,12 @@ export async function processScope(job: {
       if (failed && failed.status === "rejected") {
         throw failed.reason;
       }
+    }
+    if (stages.has("scope") || stages.has("dimensions") || stages.has("rates")) {
+      await applyRoomQuantities({
+        organizationId: payload.organizationId,
+        walkthroughId: payload.walkthroughId,
+      });
     }
     if (stages.has("rates")) {
       await runRates({
@@ -868,6 +899,7 @@ async function loadPacket(
     evidence,
     questions,
     confirmedRooms,
+    dimensions,
   ] = await Promise.all([
     db.walkthrough.findFirst({
       where: { id: walkthroughId, organizationId },
@@ -912,6 +944,9 @@ async function loadPacket(
         status: "CONFIRMED",
         areaId: { not: null },
       },
+    }),
+    db.roomDimension.findMany({
+      where: { organizationId, walkthroughId },
     }),
   ]);
   await assertCurrentRevision(input);
@@ -1020,6 +1055,17 @@ async function loadPacket(
       areaId: measurement.areaId,
       quantity: measurement.quantity.toString(),
       unit: measurement.unit,
+    })),
+    dimensions: dimensions.map((dimension) => ({
+      areaId: dimension.areaId,
+      length: dimension.length.toString(),
+      width: dimension.width.toString(),
+      height: dimension.height?.toString() ?? null,
+      unit: dimension.unit,
+      lengthOrigin: dimension.lengthOrigin,
+      widthOrigin: dimension.widthOrigin,
+      heightOrigin: dimension.heightOrigin,
+      requiresReview: dimension.requiresReview,
     })),
     answers: questions.flatMap((question) =>
       question.answers.map((answer) => ({ questionId: question.id, body: answer.body })),
@@ -1481,6 +1527,139 @@ async function runRooms(input: {
   }
 }
 
+async function runDimensions(input: {
+  payload: ScopeGeneration;
+  runId: string;
+  packet: EvidencePacket;
+  images: { mediaType: string; data: Uint8Array }[];
+  mock: boolean;
+  provider: ReturnType<typeof createGatewayStructured> | null;
+  models: { generatorModelId: string; fallbackModelId: string };
+  byok: Record<string, { apiKey: string }[]> | undefined;
+}): Promise<void> {
+  const hash = inputHash({
+    stage: "dimensions",
+    areas: input.packet.areas,
+    segments: input.packet.segments,
+    notes: input.packet.notes,
+    measurements: input.packet.measurements,
+    frames: input.packet.frames,
+  });
+  const stage = await stageRow({
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+    runId: input.runId,
+    scopeKey: walkthroughScopeKey,
+    stage: "dimensions",
+    generation: input.payload.generation,
+    nextHash: hash,
+  });
+  if (stage.skip) {
+    return;
+  }
+  logPipeline("scope.stage.start", {
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+    runId: input.runId,
+    generation: input.payload.generation,
+    stage: "dimensions",
+    mock: input.mock,
+    imageCount: input.images.length,
+    areaCount: input.packet.areas.length,
+  });
+  try {
+    let modelId = input.mock ? "mock" : input.models.generatorModelId;
+    let tokensIn = 0;
+    let tokensOut = 0;
+    const output = await (async () => {
+      if (input.mock || !input.provider) {
+        return mockDimensions(input.packet);
+      }
+      const prompt = dimensionsPrompt(input.packet);
+      const live = await input.provider.generate({
+        model: input.models.generatorModelId,
+        fallbackModel: input.models.fallbackModelId,
+        schema: dimensionOutputSchema,
+        system: prompt.system,
+        user: prompt.user,
+        images: input.images,
+        byok: input.byok,
+      });
+      tokensIn = live.usage.inputTokens;
+      tokensOut = live.usage.outputTokens;
+      modelId = live.usage.modelId;
+      return live.value;
+    })();
+    const grounded = groundRoomDimensions(input.packet, output);
+    await withCurrentRevision(input.payload, async (db) => {
+      await db.roomDimension.deleteMany({
+        where: {
+          organizationId: input.payload.organizationId,
+          walkthroughId: input.payload.walkthroughId,
+        },
+      });
+      if (grounded.length > 0) {
+        await db.roomDimension.createMany({
+          data: grounded.map((room) => ({
+            id: createId(),
+            organizationId: input.payload.organizationId,
+            walkthroughId: input.payload.walkthroughId,
+            areaId: room.areaId,
+            length: room.length,
+            width: room.width,
+            height: room.height,
+            unit: room.unit,
+            lengthOrigin: room.lengthOrigin,
+            widthOrigin: room.widthOrigin,
+            heightOrigin: room.heightOrigin,
+            requiresReview: room.requiresReview || input.mock,
+            generation: input.payload.generation,
+            citedSegmentIds: room.cites.transcriptSegmentIds,
+            citedEvidenceIds: room.cites.evidenceIds,
+            citedMeasurementIds: room.cites.measurementIds,
+            citedNoteIds: room.cites.noteIds,
+          })),
+        });
+      }
+      await finishStage(
+        {
+          id: stage.id,
+          modelId,
+          inputTokens: tokensIn,
+          outputTokens: tokensOut,
+        },
+        db,
+      );
+    });
+    logPipeline("scope.stage.succeed", {
+      organizationId: input.payload.organizationId,
+      walkthroughId: input.payload.walkthroughId,
+      runId: input.runId,
+      generation: input.payload.generation,
+      stage: "dimensions",
+      modelId,
+      inputTokens: tokensIn,
+      outputTokens: tokensOut,
+      roomCount: grounded.length,
+    });
+  } catch (error) {
+    await failStage(stage.id, error);
+    logPipeline(
+      "scope.stage.fail",
+      {
+        organizationId: input.payload.organizationId,
+        walkthroughId: input.payload.walkthroughId,
+        runId: input.runId,
+        generation: input.payload.generation,
+        stage: "dimensions",
+        errorName: errorName(error),
+      },
+      "warn",
+    );
+    throw error;
+  }
+}
+
 async function runObserve(input: {
   payload: ScopeGeneration;
   runId: string;
@@ -1648,6 +1827,7 @@ async function runScopeStage(input: {
     stage: "scope",
     segments: input.packet.segments,
     measurements: input.packet.measurements,
+    dimensions: input.packet.dimensions,
     answers: input.packet.answers,
   });
   const stage = await stageRow({
@@ -1673,7 +1853,23 @@ async function runScopeStage(input: {
   });
   try {
     const prompt = scopePrompt(input.packet);
-    let items = input.mock ? draftFromMock(input.packet).items : [];
+    let items: {
+      title: string;
+      detail: string;
+      areaId: string | null;
+      cites: Cites;
+      quantity: ReturnType<typeof classifyQuantity>;
+      surface: string | null;
+    }[] = input.mock
+      ? draftFromMock(input.packet).items.map((item) => ({
+          title: item.title,
+          detail: item.detail,
+          areaId: item.areaId,
+          cites: item.cites,
+          quantity: item.quantity,
+          surface: item.surface,
+        }))
+      : [];
     let modelId = input.mock ? "mock" : input.models.generatorModelId;
     let tokensIn = 0;
     let tokensOut = 0;
@@ -1704,6 +1900,7 @@ async function runScopeStage(input: {
             segments: input.packet.segments,
             measurements: input.packet.measurements,
           }),
+          surface: item.surface ?? null,
         };
       });
     }
@@ -1745,6 +1942,7 @@ async function runScopeStage(input: {
             quantity: item.quantity.quantity,
             unit: item.quantity.unit,
             quantityOrigin: item.quantity.origin,
+            surface: item.surface,
             requiresReview: item.quantity.requiresReview,
             generation: input.payload.generation,
           },
@@ -2327,6 +2525,14 @@ async function runChecks(input: {
             reviewState: observation.reviewState,
           })),
         droppedUnknown: 0,
+        estimatedRooms: input.packet.dimensions
+          .filter((dimension) => dimension.requiresReview)
+          .map((dimension) => ({
+            areaId: dimension.areaId,
+            label:
+              input.packet.areas.find((area) => area.id === dimension.areaId)?.label ??
+              "A room",
+          })),
       });
       if (scope) {
         await db.scopeCheck.deleteMany({

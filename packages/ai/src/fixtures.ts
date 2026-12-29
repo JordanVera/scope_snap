@@ -42,6 +42,7 @@ export function fixturePacket(name: FixtureName): EvidencePacket {
       { id: `measure-${name}`, areaId: `area-${name}`, quantity: "12.5", unit: "ft" },
       { id: `measure-${name}-b`, areaId: `area-${name}`, quantity: "10", unit: "ft" },
     ],
+    dimensions: [],
     answers: [],
     frameCount: 1,
   };

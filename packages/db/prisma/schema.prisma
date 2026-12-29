@@ -56,6 +56,7 @@ model Organization {
   mediaUploads   MediaUpload[]
   observations   Observation[]
   measurements   Measurement[]
+  roomDimensions RoomDimension[]
   evidence       EvidenceReference[]
   processingJobs ProcessingJob[]
   syncReceipts   SyncReceipt[]
@@ -239,7 +240,9 @@ model PropertyArea {
   measurements Measurement[]
   extractedObservations ExtractedObservation[]
   scopeSections ScopeSection[]
+  estimateSections EstimateSection[]
   gapSuggestions GapSuggestion[]
+  roomDimensions RoomDimension[]
 
   @@unique([id, organizationId])
   @@index([organizationId, propertyId])
@@ -361,6 +364,7 @@ model Walkthrough {
   uploads      MediaUpload[]
   observations Observation[]
   measurements Measurement[]
+  roomDimensions RoomDimension[]
   evidence     EvidenceReference[]
   aiRuns       AiRun[]
   aiStageRuns  AiStageRun[]
@@ -525,6 +529,37 @@ model Measurement {
   @@index([organizationId, walkthroughId])
 }
 
+/// Stated, measured, or estimated room size for one walkthrough area. Code derives floor, perimeter, walls, and ceiling.
+model RoomDimension {
+  id                   String           @id @db.Uuid
+  organizationId       String           @db.Uuid
+  walkthroughId        String           @db.Uuid
+  areaId               String           @db.Uuid
+  length               Decimal          @db.Decimal(14, 4)
+  width                Decimal          @db.Decimal(14, 4)
+  height               Decimal?         @db.Decimal(14, 4)
+  unit                 String
+  lengthOrigin         DimensionOrigin
+  widthOrigin          DimensionOrigin
+  heightOrigin         DimensionOrigin?
+  requiresReview       Boolean          @default(false)
+  generation           Int
+  citedSegmentIds      String[]         @db.Uuid
+  citedEvidenceIds     String[]         @db.Uuid
+  citedMeasurementIds  String[]         @db.Uuid
+  citedNoteIds         String[]         @db.Uuid
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  walkthrough  Walkthrough  @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  area         PropertyArea @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, walkthroughId, areaId])
+  @@index([organizationId, walkthroughId])
+}
+
 model EvidenceReference {
   id             String       @id @db.Uuid
   organizationId String       @db.Uuid
@@ -589,6 +624,7 @@ enum AiPreset {
 enum AiStage {
   TRANSCRIBE
   ROOMS
+  DIMENSIONS
   OBSERVE
   SCOPE
   CLARIFY
@@ -633,6 +669,13 @@ enum QuantityOrigin {
   MEASURED
   MISSING
   DERIVED
+  ESTIMATED
+}
+
+enum DimensionOrigin {
+  STATED
+  MEASURED
+  ESTIMATED
 }
 
 enum QuestionStatus {
@@ -656,6 +699,7 @@ enum ScopeCheckCode {
   CRITICAL_QUESTION
   UNSUPPORTED_ASSUMPTION
   UNKNOWN_EVIDENCE
+  ESTIMATED_DIMENSIONS
 }
 
 /// Company model preset and encrypted provider keys. Ciphertext never leaves the server.
@@ -874,6 +918,8 @@ model ScopeItem {
   quantity        Decimal?       @db.Decimal(14, 4)
   unit            String?
   quantityOrigin  QuantityOrigin @default(MISSING)
+  /// floor, walls, ceiling, perimeter, count, or explicit. Used to apply room quantities.
+  surface         String?
   generation      Int
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -1255,14 +1301,16 @@ model EstimateVersion {
 }
 
 model EstimateSection {
-  id             String @id @db.Uuid
-  organizationId String @db.Uuid
-  versionId      String @db.Uuid
+  id             String  @id @db.Uuid
+  organizationId String  @db.Uuid
+  versionId      String  @db.Uuid
+  areaId         String? @db.Uuid
   name           String
-  sortOrder      Int    @default(0)
+  sortOrder      Int     @default(0)
 
   organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   version      EstimateVersion    @relation(fields: [versionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  area         PropertyArea?      @relation(fields: [areaId, organizationId], references: [id, organizationId], onDelete: Restrict)
   lines        EstimateLineItem[]
 
   @@unique([id, organizationId])

@@ -15,6 +15,7 @@ import {
   priceEstimate,
   type PricingMethod,
 } from "@scopesnap/estimating";
+import { dimensionsForProject } from "./room-dimensions";
 import type { EstimateView } from "@scopesnap/validators";
 import { TRPCError } from "@trpc/server";
 import { companyMatchLists, matchCompanyItem } from "./price-book";
@@ -148,7 +149,17 @@ export function toEstimateView(
       subtotal: Money;
       tax: Money;
       total: Money;
-      sections: { id: string; name: string }[];
+      sections: {
+        id: string;
+        name: string;
+        areaId?: string | null;
+        dimensionNote?: string | null;
+        dimensionsEstimated?: boolean;
+        length?: string | null;
+        width?: string | null;
+        height?: string | null;
+        unit?: string | null;
+      }[];
       lines: LineRow[];
       adjustments: { id: string; label: string; kind: string; value: Money }[];
     } | null;
@@ -227,6 +238,13 @@ export function toEstimateView(
           sections: input.version.sections.map((section) => ({
             id: section.id,
             name: section.name,
+            areaId: section.areaId ?? null,
+            dimensionNote: section.dimensionNote ?? null,
+            dimensionsEstimated: section.dimensionsEstimated ?? false,
+            length: section.length ?? null,
+            width: section.width ?? null,
+            height: section.height ?? null,
+            unit: section.unit ?? null,
           })),
           lines: input.version.lines.map((line) => presentLine(line)),
           adjustments: input.version.adjustments.map((adjustment) => ({
@@ -369,6 +387,11 @@ export async function getEstimate(
           include: draftEvidenceInclude,
         });
   const sourceById = new Map(sources.map((source) => [source.id, source]));
+  const roomDimensions = await dimensionsForProject(actor.organizationId, projectId);
+  const backfilledAreas =
+    current?.status === "DRAFT"
+      ? await backfillDraftSectionAreas(actor.organizationId, projectId, current.id)
+      : new Map<string, string>();
   const presented =
     current?.status === "DRAFT"
       ? {
@@ -393,13 +416,32 @@ export async function getEstimate(
           }),
         }
       : current;
+  const versionWithDimensions = presented
+    ? {
+        ...presented,
+        sections: presented.sections.map((section) => {
+          const areaId = section.areaId ?? backfilledAreas.get(section.id) ?? null;
+          const dimension = areaId ? roomDimensions.get(areaId) : undefined;
+          return {
+            ...section,
+            areaId,
+            dimensionNote: dimension?.dimensionNote ?? null,
+            dimensionsEstimated: dimension?.dimensionsEstimated ?? false,
+            length: dimension?.length ?? null,
+            width: dimension?.width ?? null,
+            height: dimension?.height ?? null,
+            unit: dimension?.unit ?? null,
+          };
+        }),
+      }
+    : presented;
   const view = toEstimateView(
     {
       projectId,
       currencyCode,
       ...header,
       versions: estimate.versions,
-      version: presented,
+      version: versionWithDimensions,
     },
     viewFinancials,
   );
@@ -566,21 +608,70 @@ async function ensureDraft(
   return { estimate, draft: created };
 }
 
+async function backfillDraftSectionAreas(
+  organizationId: string,
+  projectId: string,
+  versionId: string,
+): Promise<Map<string, string>> {
+  const db = getDb();
+  const missing = await db.estimateSection.findMany({
+    where: { organizationId, versionId, areaId: null },
+    select: { id: true, name: true },
+  });
+  const filled = new Map<string, string>();
+  if (missing.length === 0) {
+    return filled;
+  }
+  const scopeSections = await db.scopeSection.findMany({
+    where: {
+      organizationId,
+      areaId: { not: null },
+      scope: { walkthrough: { projectId, organizationId } },
+    },
+    select: { name: true, areaId: true },
+  });
+  const areaByName = new Map<string, string>();
+  for (const row of scopeSections) {
+    if (row.areaId && !areaByName.has(row.name)) {
+      areaByName.set(row.name, row.areaId);
+    }
+  }
+  for (const section of missing) {
+    const areaId = areaByName.get(section.name);
+    if (!areaId) {
+      continue;
+    }
+    await db.estimateSection.update({
+      where: { id: section.id },
+      data: { areaId },
+    });
+    filled.set(section.id, areaId);
+  }
+  return filled;
+}
+
 async function sectionFor(
   tx: Prisma.TransactionClient,
   organizationId: string,
   versionId: string,
   name: string,
   sortOrder: number,
+  areaId: string | null,
 ) {
   const existing = await tx.estimateSection.findFirst({
     where: { organizationId, versionId, name },
   });
   if (existing) {
+    if (!existing.areaId && areaId) {
+      return tx.estimateSection.update({
+        where: { id: existing.id },
+        data: { areaId },
+      });
+    }
     return existing;
   }
   return tx.estimateSection.create({
-    data: { id: createId(), organizationId, versionId, name, sortOrder },
+    data: { id: createId(), organizationId, versionId, name, sortOrder, areaId },
   });
 }
 
@@ -726,6 +817,13 @@ export async function buildEstimateDraft(
         walkthrough: { projectId: input.projectId, organizationId: input.organizationId },
       },
     });
+    const dimensions = await tx.roomDimension.findMany({
+      where: {
+        organizationId: input.organizationId,
+        walkthrough: { projectId: input.projectId, organizationId: input.organizationId },
+      },
+      orderBy: { areaId: "asc" },
+    });
     const storedRates = scopes
       .map((scope) => readStoredRates(scope.regionalRates))
       .filter((rates): rates is NonNullable<typeof rates> => rates !== null);
@@ -764,6 +862,13 @@ export async function buildEstimateDraft(
         locality: location?.locality ?? null,
         rates: mergedRates,
         includeGenerated: true,
+        dimensions: dimensions.map((row) => ({
+          areaId: row.areaId,
+          length: row.length.toString(),
+          width: row.width.toString(),
+          height: row.height?.toString() ?? null,
+          unit: row.unit,
+        })),
       }),
     );
     const lists = await companyMatchLists(input.organizationId);
@@ -847,6 +952,7 @@ export async function buildEstimateDraft(
         draft.id,
         item.section.name,
         item.section.sortOrder,
+        item.section.areaId,
       );
       const priorSnapshot: Snapshot | null = prior?.priceBookItemVersionId
         ? {
@@ -904,7 +1010,8 @@ export async function buildEstimateDraft(
           snapshot.requiresReview ||
           isAffected(item) ||
           item.quantity === null ||
-          item.quantityOrigin === "MISSING",
+          item.quantityOrigin === "MISSING" ||
+          item.quantityOrigin === "ESTIMATED",
         unapproved: false,
         sortOrder: sort,
       };
@@ -1137,6 +1244,7 @@ export async function refreshEstimatePrices(actor: Actor, versionId: string) {
             draft.id,
             section?.name ?? "Scope",
             section?.sortOrder ?? 0,
+            section?.areaId ?? null,
           );
           await tx.estimateLineItem.create({
             data: {

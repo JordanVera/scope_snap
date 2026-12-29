@@ -41,6 +41,7 @@ function packet(overrides: Partial<EvidencePacket> = {}): EvidencePacket {
     ],
     notes: [],
     measurements: [],
+    dimensions: [],
     answers: [],
     ...overrides,
     frames,
@@ -74,13 +75,16 @@ describe("room names", () => {
 
 describe("room stage order", () => {
   it("runs rooms after transcription and before observation", () => {
-    expect(stagesFrom("transcribe").slice(0, 3)).toEqual([
+    expect(stagesFrom("transcribe").slice(0, 4)).toEqual([
       "transcribe",
       "rooms",
+      "dimensions",
       "observe",
     ]);
     expect(stagesFrom("observe")).not.toContain("rooms");
+    expect(stagesFrom("observe")).not.toContain("dimensions");
     expect(stageLabels.rooms).toBe("Finding rooms");
+    expect(stageLabels.dimensions).toBe("Estimating room size");
   });
 });
 

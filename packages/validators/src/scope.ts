@@ -9,6 +9,7 @@ export const aiPresetSchema = z.enum(["accuracy", "balanced", "fast"]);
 export const aiStageSchema = z.enum([
   "transcribe",
   "rooms",
+  "dimensions",
   "observe",
   "scope",
   "clarify",
@@ -208,7 +209,7 @@ export const scopeReviewSchema = z.object({
           evidenceRemoved: z.boolean(),
           quantity: decimalStringSchema.nullable(),
           unit: z.string().nullable(),
-          quantityOrigin: z.enum(["STATED", "MEASURED", "MISSING", "DERIVED"]),
+          quantityOrigin: z.enum(["STATED", "MEASURED", "MISSING", "DERIVED", "ESTIMATED"]),
           cites: z.array(citeSchema),
         }),
       ),

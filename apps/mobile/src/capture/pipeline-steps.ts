@@ -2,7 +2,7 @@ import type { RailStep } from "@scopesnap/ui-native";
 import type { PipelinePhase, ScopeReview } from "@scopesnap/validators";
 
 type Stage = ScopeReview["stages"][number];
-const draftingStages = ["observe", "scope", "clarify", "gaps", "rates"] as const;
+const draftingStages = ["dimensions", "observe", "scope", "clarify", "gaps", "rates"] as const;
 
 type Progress = {
   remaining: number;

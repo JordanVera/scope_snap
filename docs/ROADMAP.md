@@ -30,7 +30,7 @@ Not run: a live R2 bucket, a Trigger.dev deploy, and playback on a physical phon
 
 ## Phase 5 — AI scope
 
-In the repo. Transcription, observations, scope, evidence links, follow-up questions, gap suggestions, regional rates, and the review screens. Generated scope becomes draft estimate lines. Saving a version confirms the draft. A succeeded stage is skipped on retry. Empty gateway credentials use the labeled mock, which has no prices. A live model call was not run.
+In the repo. Transcription, room detection, room dimensions, observations, scope, evidence links, follow-up questions, gap suggestions, regional rates, and the review screens. Generated scope becomes draft estimate lines. Saving a version confirms the draft. A succeeded stage is skipped on retry. Empty gateway credentials use the labeled mock, which has no prices. A live model call was not run.
 
 ## Phase 6 — Price book and estimates
 

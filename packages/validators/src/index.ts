@@ -102,6 +102,7 @@ export type {
 } from "./scope";
 export {
   deriveAreaSchema,
+  roomDimensionUpdateSchema,
   estimateAdjustmentSchema,
   estimateFinishTierSchema,
   estimateLineCreateSchema,

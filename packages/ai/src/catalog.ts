@@ -1,5 +1,5 @@
 export const aiScopeTaskId = "ai.scope";
-export const promptVersion = "2026-12-28.1";
+export const promptVersion = "2026-12-29.1";
 export const imageCap = 24;
 export const walkthroughScopeKey = "walkthrough";
 export const mockBanner = "Sample — AI is not configured";
@@ -8,12 +8,13 @@ export const embeddingModelId = "amazon/titan-embed-text-v2";
 export const aiPresets = ["accuracy", "balanced", "fast"] as const;
 export type AiPresetName = (typeof aiPresets)[number];
 
-export const aiStages = ["transcribe", "rooms", "observe", "scope", "clarify", "gaps", "rates", "checks"] as const;
+export const aiStages = ["transcribe", "rooms", "dimensions", "observe", "scope", "clarify", "gaps", "rates", "checks"] as const;
 export type AiStageName = (typeof aiStages)[number];
 
 export const stageLabels: Record<AiStageName, string> = {
   transcribe: "Transcribing",
   rooms: "Finding rooms",
+  dimensions: "Estimating room size",
   observe: "Identifying work",
   scope: "Organizing scope",
   clarify: "Preparing questions",

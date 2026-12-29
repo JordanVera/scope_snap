@@ -6,6 +6,7 @@ import {
   estimateLineUpdateSchema,
   estimateProjectSchema,
   estimateSectionSchema,
+  roomDimensionUpdateSchema,
   idInputSchema,
   priceBookCsvSchema,
   priceBookItemSchema,
@@ -26,6 +27,7 @@ import {
   setEstimateFinishTier,
   updateEstimateLine,
 } from "../services/estimate";
+import { updateRoomDimensions } from "../services/room-dimensions";
 import {
   archivePriceBookItem,
   commitPriceBookCsv,
@@ -118,6 +120,9 @@ export const estimatesRouter = router({
   ),
   setFinishTier: estimateRead.input(estimateFinishTierSchema).mutation(({ ctx, input }) =>
     setEstimateFinishTier(actorOf(ctx), input.versionId, input.finishTier),
+  ),
+  updateRoomDimensions: estimateRead.input(roomDimensionUpdateSchema).mutation(({ ctx, input }) =>
+    updateRoomDimensions(actorOf(ctx), input),
   ),
   addSection: estimateRead.input(estimateSectionSchema).mutation(({ ctx, input }) =>
     addEstimateSection(actorOf(ctx), input.versionId, input.name),

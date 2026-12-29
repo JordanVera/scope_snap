@@ -27,6 +27,18 @@ export type PacketFrame = {
   offsetMs: number | null;
 };
 
+export type PacketRoomDimension = {
+  areaId: string;
+  length: string;
+  width: string;
+  height: string | null;
+  unit: string;
+  lengthOrigin: "STATED" | "MEASURED" | "ESTIMATED";
+  widthOrigin: "STATED" | "MEASURED" | "ESTIMATED";
+  heightOrigin: "STATED" | "MEASURED" | "ESTIMATED" | null;
+  requiresReview: boolean;
+};
+
 export type EvidencePacket = {
   walkthroughId: string;
   durationMs: number;
@@ -37,6 +49,7 @@ export type EvidencePacket = {
   evidenceIds: string[];
   notes: { id: string; body: string; areaId: string | null }[];
   measurements: PacketMeasurement[];
+  dimensions: PacketRoomDimension[];
   answers: { questionId: string; body: string }[];
   frameCount: number;
 };

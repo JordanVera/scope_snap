@@ -46,7 +46,17 @@ export function presentReviewEstimate(
     subtotal: version.subtotal,
     tax: version.tax,
     total: version.total,
-    sections: version.sections.map((section) => ({ id: section.id, name: section.name })),
+    sections: version.sections.map((section) => ({
+      id: section.id,
+      name: section.name,
+      areaId: section.areaId,
+      dimensionNote: section.dimensionNote,
+      dimensionsEstimated: section.dimensionsEstimated,
+      length: section.length,
+      width: section.width,
+      height: section.height,
+      unit: section.unit,
+    })),
     lines: version.lines.map((line) => ({
       id: line.id,
       sectionId: line.sectionId,

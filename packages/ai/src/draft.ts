@@ -36,6 +36,7 @@ export type DraftItem = {
   areaId: string | null;
   cites: Cites;
   quantity: QuantityDecision;
+  surface: "floor" | "walls" | "ceiling" | "perimeter" | "count" | "explicit" | null;
 };
 
 export type DraftQuestion = {
@@ -117,7 +118,7 @@ export function assembleDraft(input: {
 
 function fromModel(packet: EvidencePacket, raw: {
   observations: { kind: "FACT" | "ASSUMPTION" | "SUGGESTION"; body: string; areaId: string | null; cites: Cites }[];
-  items: { title: string; detail: string; areaId: string | null; quantity: string | null; unit: string | null; cites: Cites }[];
+  items: { title: string; detail: string; areaId: string | null; quantity: string | null; unit: string | null; surface?: "floor" | "walls" | "ceiling" | "perimeter" | "count" | "explicit" | null; cites: Cites }[];
   questions: { body: string; reason: string; critical: boolean; cites: Cites }[];
   gaps: { title: string; detail: string; areaId: string | null; cites: Cites }[];
 }, modelId: string | null, mock: boolean, tokens: { input: number; output: number }): ScopeDraft {
@@ -151,6 +152,7 @@ function fromModel(packet: EvidencePacket, raw: {
       areaId: knownArea(item.areaId, ids),
       cites: grounded.cites,
       quantity: citeCount(grounded.cites) === 0 ? { ...quantity, requiresReview: true, origin: quantity.origin === "MISSING" ? "MISSING" as const : quantity.origin } : quantity,
+      surface: item.surface ?? null,
     };
   });
   const questions = raw.questions.map((question) => {

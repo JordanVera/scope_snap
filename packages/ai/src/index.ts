@@ -20,6 +20,8 @@ export {
 } from "./catalog";
 export type { AiPresetName, AiStageName, ResolvedModels } from "./catalog";
 export { estimateTokenCost } from "./cost";
+export { groundRoomDimensions, mockDimensionNote, mockDimensions } from "./dimensions";
+export type { GroundedRoomDimension } from "./dimensions";
 export { reviewChecks, normalizeTitle } from "./checks";
 export type { CheckCode, ScopeCheckDraft } from "./checks";
 export { assembleDraft, draftFromMock, draftFromProvider } from "./draft";
@@ -39,9 +41,10 @@ export type {
   PacketIds,
   PacketMarker,
   PacketMeasurement,
+  PacketRoomDimension,
   PacketSegment,
 } from "./packet";
-export { gapPrompt, observePrompt, questionPrompt, ratesPrompt, roomsPrompt, scopePrompt, verifierPrompt } from "./prompts";
+export { dimensionsPrompt, gapPrompt, observePrompt, questionPrompt, ratesPrompt, roomsPrompt, scopePrompt, verifierPrompt } from "./prompts";
 export {
   assignSegmentAreas,
   maxRooms,
@@ -58,6 +61,7 @@ export { classifyQuantity } from "./quantity";
 export type { QuantityDecision } from "./quantity";
 export {
   citesSchema,
+  dimensionOutputSchema,
   gapOutputSchema,
   observationOutputSchema,
   questionOutputSchema,
@@ -68,6 +72,7 @@ export {
 } from "./schemas";
 export type {
   Cites,
+  DimensionOutput,
   GapOutput,
   ObservationOutput,
   QuestionOutput,

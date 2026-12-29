@@ -20,6 +20,7 @@ export {
   visitVisualReady,
 } from "./services/media-ready";
 export { buildEstimateDraft, estimateDraftTaskId } from "./services/estimate";
+export { applyRoomQuantities } from "./services/room-dimensions";
 export { companyMatchLists, matchCompanyItem } from "./services/price-book";
 export { resolveRateLocation } from "./services/regional-rates";
 export { errorName, logPipeline } from "./services/pipeline-log";
