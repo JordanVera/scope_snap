@@ -5,7 +5,13 @@ import {
   isLiquidGlassAvailable,
 } from "expo-glass-effect";
 import { Circle, CircleAlert, CircleCheck, LoaderCircle } from "lucide-react-native";
-import { type ReactNode, type RefObject, useEffect, useState } from "react";
+import {
+  type ComponentRef,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useState,
+} from "react";
 import {
   AccessibilityInfo,
   Platform,
@@ -24,8 +30,14 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { RailStep } from "./step-rail";
 import { useFieldTheme } from "./theme";
+
+export type RailStep = {
+  id: string;
+  label: string;
+  detail?: string;
+  state: "done" | "active" | "waiting" | "upcoming" | "failed";
+};
 
 const ROW = 56;
 
@@ -60,7 +72,7 @@ function liquidGlassAvailable(): boolean {
 function LoaderBackdrop({
   blurTarget,
 }: {
-  blurTarget?: RefObject<View | null>;
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
 }) {
   const theme = useFieldTheme();
   const [reduceTransparency, setReduceTransparency] = useState(false);
@@ -214,7 +226,7 @@ export function PipelineLoader({
 }: {
   steps: readonly RailStep[];
   footnote?: string;
-  blurTarget?: RefObject<View | null>;
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   children?: ReactNode;
 }) {
   const theme = useFieldTheme();

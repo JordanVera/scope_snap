@@ -374,7 +374,6 @@ export function IPhoneEvidenceReview({
             {processing && !ready ? (
               <PipelineStatus
                 progress={pipeline}
-                remaining={remaining}
                 configurationError={configurationError}
               />
             ) : null}

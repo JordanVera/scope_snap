@@ -407,7 +407,6 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
           <View className="gap-3">
             <PipelineStatus
               progress={pipeline}
-              remaining={remaining}
               configurationError={configurationError}
             />
             {needsSync &&

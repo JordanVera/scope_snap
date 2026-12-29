@@ -1,13 +1,17 @@
 import {
   Banner,
   Button,
-  Card,
   PipelineLoader,
   SectionHeader,
-  StepRail,
 } from "@scopesnap/ui-native";
 import { BlurTargetView } from "expo-blur";
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import {
+  type ComponentRef,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+} from "react";
 import { BackHandler, View } from "react-native";
 import type { PipelineProgress } from "./use-pipeline-progress";
 
@@ -21,7 +25,7 @@ export function PipelineLoaderModal({
   blurTarget,
 }: {
   progress: PipelineProgress;
-  blurTarget?: RefObject<View | null>;
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
 }) {
   const { current, phase, retry, retrying, retryFailed, steps } = progress;
   const failed = phase === "failed";
@@ -66,7 +70,7 @@ export function PipelineLoaderHost({
   show: boolean;
   children: ReactNode;
 }) {
-  const blurTarget = useRef<View | null>(null);
+  const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
   return (
     <View className="flex-1">
       <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
@@ -79,11 +83,9 @@ export function PipelineLoaderHost({
 
 export function PipelineStatus({
   progress,
-  remaining,
   configurationError,
 }: {
   progress: PipelineProgress;
-  remaining: number;
   configurationError: string | null;
 }) {
   const {
@@ -91,7 +93,6 @@ export function PipelineStatus({
     review,
     phase,
     blocked,
-    steps,
     checkServer,
     retry,
     retrying,
@@ -129,20 +130,6 @@ export function PipelineStatus({
       ) : null}
       {blocked ? (
         <Banner title={blocked} tone="warning" detail="Saved files stay on this phone." />
-      ) : null}
-      {complete ? (
-        <SectionHeader
-          title="Ready for review"
-          detail="Suggestions need your approval."
-        />
-      ) : !blocked || remaining > 0 || phase === "failed" ? (
-        <Card>
-          {review &&
-          !steps.some((step) => step.state === "active" || step.state === "waiting") ? (
-            <SectionHeader title={review.pipeline.label} />
-          ) : null}
-          <StepRail steps={steps} />
-        </Card>
       ) : null}
       {phase === "failed" ? (
         <>
