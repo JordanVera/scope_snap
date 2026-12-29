@@ -278,6 +278,10 @@ function buildPush(row: OutboxRow): SyncPush | null {
         customerId?: unknown;
         propertyId?: unknown;
         name?: unknown;
+        line1?: unknown;
+        city?: unknown;
+        region?: unknown;
+        postalCode?: unknown;
       };
       if (
         typeof draft.customerId !== "string" ||
@@ -292,6 +296,45 @@ function buildPush(row: OutboxRow): SyncPush | null {
         customerId: draft.customerId,
         propertyId: draft.propertyId,
         name: draft.name,
+        ...(typeof draft.line1 === "string" ? { line1: draft.line1 } : {}),
+        ...(typeof draft.city === "string" ? { city: draft.city } : {}),
+        ...(typeof draft.region === "string" ? { region: draft.region } : {}),
+        ...(typeof draft.postalCode === "string" ? { postalCode: draft.postalCode } : {}),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  if (row.operation_type === "property.address") {
+    try {
+      const address = JSON.parse(row.payload) as {
+        projectId?: unknown;
+        name?: unknown;
+        line1?: unknown;
+        city?: unknown;
+        region?: unknown;
+        postalCode?: unknown;
+      };
+      if (
+        typeof address.projectId !== "string" ||
+        typeof address.name !== "string" ||
+        typeof address.line1 !== "string" ||
+        typeof address.city !== "string" ||
+        typeof address.region !== "string" ||
+        typeof address.postalCode !== "string"
+      ) {
+        return null;
+      }
+      return {
+        operationType: "property.address",
+        ...identity,
+        projectId: address.projectId,
+        name: address.name,
+        line1: address.line1,
+        city: address.city,
+        region: address.region,
+        postalCode: address.postalCode,
       };
     } catch {
       return null;

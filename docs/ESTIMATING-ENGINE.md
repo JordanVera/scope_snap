@@ -28,7 +28,7 @@ Intermediate scale is 8. Rounding is half away from zero (`ROUND_HALF_UP`).
 5. Round the customer line amount to the currency minor unit. `currencyScale` reads the currency. USD is 2. JPY is 0. An unknown code is rejected.
 6. Tax the configured base. Tax class and organization settings decide taxability. The model does not. Default is per-line tax so displayed tax sums match the total. An organization may later choose tax on the estimate total.
 7. Estimate-level adjustments after line totals, then one rounding.
-8. Unselected optional items and unapproved suggested lines are excluded from the confirmed total. Unapproved lines can still show a preview amount.
+8. Unselected optional items are excluded from the total. Generated draft lines are included.
 
 Customer snapshots copy the rounded lines, the price-book item id, and the item version id. A later price-book edit inserts a version and does not update estimate rows. Refresh prices recopies current versions onto the open draft. If the person is looking at a saved version, refresh changes the draft and leaves the saved rows in place. Internal cost, markup, margin, and extended cost are omitted from the API payload unless the caller has `estimate:view_financials`. They are not hidden with CSS.
 
@@ -43,7 +43,8 @@ CSV import previews, then commits in a transaction. The natural key is category 
 3. Approved synonym
 4. Previously approved company price, when that history exists
 5. AI suggestion, marked unverified
-6. Unpriced, requiring review
+6. Regional unit rate for the job or service-area address, when the book misses
+7. Unpriced, requiring review
 
 ## Tests required before the engine is called done
 

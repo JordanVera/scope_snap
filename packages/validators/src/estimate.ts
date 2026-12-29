@@ -50,16 +50,26 @@ export const estimateProjectSchema = z.object({
   versionId: idSchema.optional(),
 });
 
+export const finishTierSchema = z.enum(["standard", "high_end"]);
+export const rateSourceSchema = z.enum(["price_book", "regional", "manual", "unpriced"]);
+
 export const estimateLineUpdateSchema = z.object({
   id: idSchema,
+  productName: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().min(1).max(400),
   quantity: decimalStringSchema,
   unit: z.string().trim().min(1).max(40),
   selected: z.boolean(),
   optional: z.boolean(),
   priceBookItemId: idSchema.nullable(),
+  unitPrice: decimalStringSchema.nullable().optional(),
   discountKind: z.enum(["percent", "fixed"]).nullable(),
   discountValue: decimalStringSchema.nullable(),
+});
+
+export const estimateFinishTierSchema = z.object({
+  versionId: idSchema,
+  finishTier: finishTierSchema,
 });
 
 export const estimateLineCreateSchema = z.object({
@@ -92,6 +102,7 @@ export const deriveAreaSchema = z.object({
 const estimateLineViewSchema = z.object({
   id: z.string(),
   sectionId: z.string(),
+  productName: z.string(),
   description: z.string(),
   quantity: z.string(),
   unit: z.string(),
@@ -103,6 +114,7 @@ const estimateLineViewSchema = z.object({
   selected: z.boolean(),
   requiresReview: z.boolean(),
   unapproved: z.boolean().default(false),
+  rateSource: rateSourceSchema.default("unpriced"),
   priceBookItemId: z.string().nullable(),
   unitCost: z.string().nullable().optional(),
   markupRate: z.string().nullable().optional(),
@@ -115,6 +127,13 @@ export const estimateViewSchema = z.object({
   canEdit: z.boolean(),
   canViewFinancials: z.boolean(),
   currencyCode: z.string(),
+  customerName: z.string(),
+  propertyAddress: z.string(),
+  companyName: z.string(),
+  companyPhone: z.string().nullable(),
+  companyEmail: z.string().nullable(),
+  companyWebsite: z.string().nullable(),
+  needsLocation: z.boolean(),
   versions: z.array(
     z.object({
       id: z.string(),
@@ -130,6 +149,9 @@ export const estimateViewSchema = z.object({
       id: z.string(),
       number: z.number(),
       status: z.enum(["DRAFT", "SAVED"]),
+      createdAt: z.string(),
+      finishTier: finishTierSchema,
+      rateLocality: z.string().nullable(),
       subtotal: z.string(),
       tax: z.string(),
       total: z.string(),

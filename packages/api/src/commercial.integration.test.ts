@@ -437,7 +437,7 @@ describe("price book and estimate versions", () => {
     expect(hidden.canViewFinancials).toBe(true);
   });
 
-  it("prices suggested scope as unapproved and moves it into the confirmed total after approval", async () => {
+  it("includes generated scope in the draft total without per-item approval", async () => {
     const north = await createCompany("North suggested");
     const customer = await north.caller.customers.create({
       displayName: "Suggested customer",
@@ -511,13 +511,194 @@ describe("price book and estimate versions", () => {
 
     const draft = await north.caller.estimates.build({ projectId: project.id });
     expect(draft.version?.lines).toHaveLength(1);
-    expect(draft.version?.lines[0]?.unapproved).toBe(true);
+    expect(draft.version?.lines[0]?.unapproved).toBe(false);
+    expect(draft.version?.lines[0]?.optional).toBe(false);
+    expect(draft.version?.lines[0]?.selected).toBe(true);
     expect(draft.version?.lines[0]?.customerAmount).toBe("500.00");
-    expect(draft.version?.total).toBe("0.00");
+    expect(draft.version?.total).toBe("500.00");
+    expect(draft.version?.lines[0]?.rateSource).toBe("price_book");
+    expect(scopeItemId).toBeTruthy();
+  });
 
-    await north.caller.scope.approveItem({ id: scopeItemId });
-    const approved = await north.caller.estimates.forProject({ projectId: project.id });
-    expect(approved.version?.lines[0]?.unapproved).toBe(false);
-    expect(approved.version?.total).toBe("500.00");
+  it("uses a regional rate only when the price book misses, then keeps a manual price and a removal", async () => {
+    const north = await createCompany("North regional");
+    const south = await createCompany("South regional");
+    const customer = await north.caller.customers.create({
+      displayName: "Regional customer",
+    });
+    const property = await north.caller.properties.create({
+      customerId: customer.id,
+      name: "Regional property",
+      line1: "9 Market Street",
+      city: "Houston",
+      region: "TX",
+      postalCode: "77002",
+    });
+    const project = await north.caller.projects.create({
+      customerId: customer.id,
+      propertyId: property.id,
+      name: "Regional project",
+    });
+    await north.caller.priceBook.saveItem({
+      category: "Flooring",
+      name: "Install toilet",
+      unit: "ea",
+      unitCost: "100",
+      unitPrice: "250",
+      method: "unit",
+      markupRate: null,
+      marginRate: null,
+      taxClass: "exempt",
+      minimumCharge: null,
+      optional: false,
+    });
+    const walkthroughId = createId();
+    const scopeId = createId();
+    const sectionId = createId();
+    const matchedId = createId();
+    const unmatchedId = createId();
+    await db.walkthrough.create({
+      data: {
+        id: walkthroughId,
+        organizationId: north.organizationId,
+        projectId: project.id,
+        status: "REVIEW",
+        startedAt: new Date(),
+      },
+    });
+    await db.scope.create({
+      data: {
+        id: scopeId,
+        organizationId: north.organizationId,
+        walkthroughId,
+        finishTier: "STANDARD",
+        rateLocality: "Houston, TX, 77002",
+        regionalRates: {
+          finishTier: "standard",
+          locality: "Houston, TX, 77002",
+          items: [
+            {
+              scopeItemId: matchedId,
+              unit: "ea",
+              basis: "EA",
+              standardUnitPrice: "9.00",
+              highEndUnitPrice: "19.00",
+            },
+            {
+              scopeItemId: unmatchedId,
+              unit: "SF",
+              basis: "SF",
+              standardUnitPrice: "1.25",
+              highEndUnitPrice: "2.50",
+            },
+          ],
+        },
+      },
+    });
+    await db.scopeSection.create({
+      data: {
+        id: sectionId,
+        organizationId: north.organizationId,
+        scopeId,
+        name: "Kitchen",
+      },
+    });
+    await db.scopeItem.create({
+      data: {
+        id: matchedId,
+        organizationId: north.organizationId,
+        scopeId,
+        sectionId,
+        title: "Install toilet",
+        modelTitle: "Install toilet",
+        reviewState: "SUGGESTED",
+        quantity: "2",
+        unit: "ea",
+        quantityOrigin: "STATED",
+        generation: 1,
+      },
+    });
+    await db.scopeItem.create({
+      data: {
+        id: unmatchedId,
+        organizationId: north.organizationId,
+        scopeId,
+        sectionId,
+        title: "Kitchen — Install New LVP",
+        detail: "Install floating LVP.",
+        modelTitle: "Kitchen — Install New LVP",
+        reviewState: "SUGGESTED",
+        quantity: "304",
+        unit: "SF",
+        quantityOrigin: "STATED",
+        generation: 1,
+      },
+    });
+
+    const draft = await north.caller.estimates.build({ projectId: project.id });
+    const matched = draft.version?.lines.find((line) => line.productName === "Install toilet");
+    const unmatched = draft.version?.lines.find((line) =>
+      line.productName.includes("Install New LVP"),
+    );
+    expect(matched?.rateSource).toBe("price_book");
+    expect(matched?.unitPrice).toBe("250.00");
+    expect(unmatched?.rateSource).toBe("regional");
+    expect(unmatched?.optional).toBe(false);
+    expect(unmatched?.selected).toBe(true);
+    expect(unmatched?.unitPrice).toBe("1.25");
+    expect(unmatched?.customerAmount).toBe("380.00");
+
+    await north.caller.estimates.setFinishTier({
+      versionId: draft.version!.id,
+      finishTier: "high_end",
+    });
+    const high = await north.caller.estimates.forProject({ projectId: project.id });
+    expect(high.version?.lines.find((line) => line.id === matched?.id)?.unitPrice).toBe("250.00");
+    expect(high.version?.lines.find((line) => line.id === unmatched?.id)?.unitPrice).toBe("2.50");
+
+    await north.caller.estimates.updateLine({
+      id: unmatched!.id,
+      productName: unmatched!.productName,
+      description: unmatched!.description,
+      quantity: unmatched!.quantity,
+      unit: unmatched!.unit,
+      selected: true,
+      optional: false,
+      priceBookItemId: null,
+      unitPrice: "3.00",
+      discountKind: null,
+      discountValue: null,
+    });
+    await north.caller.estimates.build({ projectId: project.id });
+    const edited = await north.caller.estimates.forProject({ projectId: project.id });
+    expect(edited.version?.lines.find((line) => line.productName.includes("Install New LVP"))?.unitPrice).toBe(
+      "3.00",
+    );
+    const matchedAfterRebuild = edited.version?.lines.find(
+      (line) => line.productName === "Install toilet",
+    );
+    expect(matchedAfterRebuild?.id).toBe(matched?.id);
+
+    await north.caller.estimates.removeLine({ id: matchedAfterRebuild!.id });
+    await north.caller.estimates.build({ projectId: project.id });
+    const removed = await north.caller.estimates.forProject({ projectId: project.id });
+    expect(removed.version?.lines.some((line) => line.productName === "Install toilet")).toBe(false);
+
+    await expect(
+      south.caller.estimates.removeLine({ id: unmatched!.id }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      south.caller.estimates.updateLine({
+        id: unmatched!.id,
+        description: "Hijack",
+        quantity: "1",
+        unit: "ea",
+        selected: true,
+        optional: false,
+        priceBookItemId: null,
+        discountKind: null,
+        discountValue: null,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

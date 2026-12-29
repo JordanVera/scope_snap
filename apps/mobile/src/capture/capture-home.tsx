@@ -6,31 +6,51 @@ import {
   Chip,
   ConsentSheet,
   EmptyState,
-  ListRow,
   LoadingState,
   Screen,
   SectionHeader,
+  Sheet,
   TextField,
 } from "@scopesnap/ui-native";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
+import { Platform } from "react-native";
 import { isPrecondition } from "@/lib/trpc";
 import { useCompanySession } from "@/lib/use-company-client";
 import { useFieldConnection } from "@/lib/use-field-connection";
 import {
+  emptyJobAddress,
+  formatJobAddress,
+  jobAddressIsReal,
+  readCurrentJobFix,
+  type JobAddress,
+  type JobFix,
+} from "./job-location";
+import { pickEvidence, saveLibraryEvidence } from "./library-evidence";
+import {
   acceptConsent,
   canStartQuick,
+  fillWalkthroughAddress,
+  getWalkthrough,
   hasConsent,
   loadCaptureHome,
   recoverInterruptedWalkthroughs,
   replaceProjectCache,
+  saveJobFix,
   saveSession,
   startQuickWalkthrough,
-  startWalkthrough,
   type CaptureHomeData,
 } from "./repository";
 
-type StartTarget = { kind: "quick" } | { kind: "project"; projectId: string };
+type StartKind = "record" | "upload";
+
+function addressStatusLabel(fix: JobFix | null, address: JobAddress | null): string {
+  const formatted = formatJobAddress(address);
+  if (formatted) return formatted;
+  if (!fix) return "Finding address";
+  if (fix.status === "denied") return "Location is off. Capture can still start.";
+  return "Address unavailable. Capture can still start.";
+}
 
 function ActiveCaptureHome({ orgId }: { orgId: string }) {
   const { client, isCurrentCompany } = useCompanySession();
@@ -38,10 +58,15 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
   const offline = connection === "offline";
   const [home, setHome] = useState<CaptureHomeData | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [consentTarget, setConsentTarget] = useState<StartTarget | null>(null);
-  const [label, setLabel] = useState("");
+  const [consentTarget, setConsentTarget] = useState<StartKind | null>(null);
   const [revision, setRevision] = useState(0);
+  const [fix, setFix] = useState<JobFix | null>(null);
+  const [address, setAddress] = useState<JobAddress | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draftAddress, setDraftAddress] = useState<JobAddress>(emptyJobAddress());
   const navigating = useRef(false);
+  const locked = useRef(false);
+  const currentFix = useRef<JobFix | null>(null);
   const quick = home && !home.closed ? canStartQuick(orgId) : false;
 
   useFocusEffect(
@@ -55,6 +80,14 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
       } catch {
         setNotice("Could not open the saved capture workspace on this phone.");
       }
+      void readCurrentJobFix().then((next) => {
+        if (cancelled || locked.current) return;
+        currentFix.current = next;
+        setFix(next);
+        if (jobAddressIsReal(next.address)) {
+          setAddress(next.address);
+        }
+      });
       if (connection !== "available") return;
       void (async () => {
         try {
@@ -86,7 +119,8 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
               organizationId: workspace.organizationId,
               name: project.name,
               customerName: project.customerName,
-              propertyName: project.propertyName,
+              propertyName: project.propertyAddress || project.propertyName,
+              propertyAddress: project.propertyAddress,
               role: workspace.role,
             })),
             details.flatMap((detail) =>
@@ -112,7 +146,7 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
             setNotice(
               isPrecondition(error)
                 ? "Your company membership isn’t ready on the server yet. Try again shortly."
-                : "Could not refresh projects. Previously saved projects are still available.",
+                : "Could not refresh jobs. Previously saved jobs are still available.",
             );
           }
         }
@@ -123,20 +157,40 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
     }, [client, connection, isCurrentCompany, orgId, revision]),
   );
 
-  function begin(target: StartTarget, accepted = false) {
+  async function begin(kind: StartKind, accepted = false) {
     if (navigating.current || !isCurrentCompany() || !home?.canRecord) return;
     try {
-      if (accepted) acceptConsent();
-      if (!hasConsent()) {
-        setConsentTarget(target);
-        return;
+      if (kind === "record") {
+        if (accepted) acceptConsent();
+        if (!hasConsent()) {
+          setConsentTarget(kind);
+          return;
+        }
       }
       navigating.current = true;
       setConsentTarget(null);
-      const walkthroughId =
-        target.kind === "quick"
-          ? startQuickWalkthrough(label)
-          : startWalkthrough(target.projectId);
+      const walkthroughId = startQuickWalkthrough(
+        jobAddressIsReal(address) ? address : null,
+        kind === "upload",
+      );
+      const walkthrough = getWalkthrough(walkthroughId);
+      if (walkthrough && currentFix.current) {
+        saveJobFix(walkthrough.projectId, currentFix.current);
+      }
+      if (!jobAddressIsReal(address)) {
+        void fillWalkthroughAddress(walkthroughId);
+      }
+      if (kind === "upload") {
+        const picked = await pickEvidence({ normalizePhotos: Platform.OS === "ios" });
+        for (const file of picked.files) {
+          await saveLibraryEvidence(walkthroughId, file);
+        }
+        if (picked.errors.length) {
+          setNotice(`${picked.errors.length} skipped. ${[...new Set(picked.errors)].join(" ")}`);
+        }
+        router.push(`/review/${walkthroughId}`);
+        return;
+      }
       router.push(`/walkthrough/${walkthroughId}`);
     } catch (error: unknown) {
       navigating.current = false;
@@ -151,17 +205,17 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
     <Screen
       title="Capture"
       eyebrow="Field capture"
-      subtitle="Record evidence on site. Sync when a connection is available."
+      subtitle="Record a walkthrough or upload photos and video. The job address comes from where you are."
       scroll
     >
       {offline ? (
         <Banner
           title="Offline"
           tone="offline"
-          detail="You can record on saved projects. New evidence stays on this phone until it syncs."
+          detail="You can still record or upload. New evidence stays on this phone until it syncs."
         />
       ) : null}
-      {!home && !notice ? <LoadingState label="Checking saved projects" /> : null}
+      {!home && !notice ? <LoadingState label="Checking saved capture" /> : null}
       {notice ? (
         <Banner
           title={notice}
@@ -169,7 +223,7 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
           action={
             !offline ? (
               <Button
-                label="Refresh projects"
+                label="Refresh"
                 variant="secondary"
                 onPress={() => setRevision((value) => value + 1)}
               />
@@ -182,29 +236,42 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
           title="Capture not ready on this phone"
           detail={
             home.closedReason ??
-            "Open this tab while online to save your company’s projects."
+            "Open this tab while online to save your company on this phone."
           }
         />
       ) : null}
       {home && !home.closed && home.canRecord && quick ? (
         <Card selected={!home.openWalkthroughs.length}>
           <SectionHeader
-            title="Record one walkthrough"
-            detail="Walk the space and capture photos and video. ScopeSnap finds the rooms from the images and drafts the scope for you."
+            title="Start a job"
+            detail="Walk the space or upload photos and video. ScopeSnap finds the rooms and drafts the estimate."
           />
-          <TextField
-            label="Address or customer (optional)"
-            value={label}
-            onChangeText={setLabel}
-            placeholder="12 Oak Street"
-            autoCapitalize="words"
+          <Chip label={addressStatusLabel(fix, address)} tone="neutral" />
+          <Button
+            label="Correct address"
+            variant="secondary"
+            onPress={() => {
+              setDraftAddress(address ?? emptyJobAddress());
+              setEditing(true);
+            }}
           />
           <Button
-            label="Start walkthrough"
+            label="Record walkthrough"
             variant="recording"
-            onPress={() => begin({ kind: "quick" })}
+            onPress={() => void begin("record")}
+          />
+          <Button
+            label="Upload video or photos"
+            variant="secondary"
+            onPress={() => void begin("upload")}
           />
         </Card>
+      ) : null}
+      {home && !home.closed && !home.canRecord ? (
+        <Banner
+          title="Recording unavailable for your role"
+          detail="You can still open walkthroughs saved for this company on this phone."
+        />
       ) : null}
       {home?.openWalkthroughs.length ? <SectionHeader title="Open walkthroughs" /> : null}
       {home?.openWalkthroughs.map((walkthrough, index) => {
@@ -241,63 +308,52 @@ function ActiveCaptureHome({ orgId }: { orgId: string }) {
           </Card>
         );
       })}
-      {home && !home.closed ? (
-        <>
-          <SectionHeader
-            title={quick ? "Or record for an existing project" : "Projects"}
-            detail="Available to use on this phone"
-          />
-          {!home.canRecord ? (
-            <Banner
-              title="Recording unavailable for your role"
-              detail="You can still open walkthroughs saved for this company on this phone."
-            />
-          ) : null}
-          {home.projects.length ? (
-            home.projects.map((project) => (
-              <ListRow
-                key={project.projectId}
-                title={project.name}
-                detail={[project.customerName, project.propertyName]
-                  .filter(Boolean)
-                  .join(" · ")}
-                trailing={
-                  home.canRecord ? (
-                    <Button
-                      label="Record"
-                      variant={home.openWalkthroughs.length ? "secondary" : "recording"}
-                      onPress={() => begin({ kind: "project", projectId: project.projectId })}
-                    />
-                  ) : undefined
-                }
-              />
-            ))
-          ) : (
-            <EmptyState
-              title="No projects saved here yet"
-              detail={
-                offline
-                  ? "Reconnect to load projects for this company."
-                  : "Check Projects for the active company, then come back to record."
-              }
-              action={
-                offline ? undefined : (
-                  <Button
-                    label="Open Projects"
-                    variant="secondary"
-                    onPress={() => router.push("/projects")}
-                  />
-                )
-              }
-            />
-          )}
-        </>
-      ) : null}
       {consentTarget ? (
         <ConsentSheet
           onClose={() => setConsentTarget(null)}
-          onAccept={() => begin(consentTarget, true)}
+          onAccept={() => void begin(consentTarget, true)}
         />
+      ) : null}
+      {editing ? (
+        <Sheet title="Correct address" onClose={() => setEditing(false)}>
+          <TextField
+            label="Street address"
+            value={draftAddress.line1}
+            onChangeText={(line1) => setDraftAddress((current) => ({ ...current, line1 }))}
+          />
+          <TextField
+            label="City"
+            value={draftAddress.city}
+            onChangeText={(city) => setDraftAddress((current) => ({ ...current, city }))}
+          />
+          <TextField
+            label="State or region"
+            value={draftAddress.region}
+            onChangeText={(region) => setDraftAddress((current) => ({ ...current, region }))}
+          />
+          <TextField
+            label="Postal code"
+            value={draftAddress.postalCode}
+            onChangeText={(postalCode) =>
+              setDraftAddress((current) => ({ ...current, postalCode }))
+            }
+          />
+          <Button
+            label="Use this address"
+            onPress={() => {
+              if (!jobAddressIsReal(draftAddress)) return;
+              locked.current = true;
+              setAddress(draftAddress);
+              setFix({
+                address: draftAddress,
+                latitude: currentFix.current?.latitude ?? null,
+                longitude: currentFix.current?.longitude ?? null,
+                status: "ready",
+              });
+              setEditing(false);
+            }}
+          />
+        </Sheet>
       ) : null}
     </Screen>
   );

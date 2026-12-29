@@ -29,6 +29,7 @@ const stageToEnum = {
   scope: "SCOPE",
   clarify: "CLARIFY",
   gaps: "GAPS",
+  rates: "RATES",
   checks: "CHECKS",
 } as const;
 
@@ -39,6 +40,7 @@ const enumToStage: Record<(typeof stageToEnum)[AiStageName], AiStageName> = {
   SCOPE: "scope",
   CLARIFY: "clarify",
   GAPS: "gaps",
+  RATES: "rates",
   CHECKS: "checks",
 };
 

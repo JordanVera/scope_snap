@@ -14,7 +14,7 @@ export default function HomePage() {
           general contractors—built to capture the job, price it accurately, and close faster.
         </p>
         <p className="text-foreground mt-4 max-w-lg text-sm leading-relaxed">
-          Suggested work is not a charge until someone approves it.
+          A walkthrough produces a draft estimate you can edit before you save it.
         </p>
         <div className="mt-10 flex flex-wrap gap-3">
           {clerkReady ? (

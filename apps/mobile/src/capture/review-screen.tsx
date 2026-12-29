@@ -361,9 +361,7 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
       <Screen
         key={evidence.saving ? "saving" : "review"}
         title={walkthrough.projectName}
-        subtitle={[walkthrough.customerName, walkthrough.propertyName]
-          .filter(Boolean)
-          .join(" · ")}
+        subtitle={walkthrough.propertyName}
         eyebrow="Walkthrough review"
         onBack={evidence.saving ? undefined : leaveReview}
         safeBottom
@@ -425,8 +423,8 @@ function ActiveReview({ walkthroughId, onBack, orgId }: ReviewProps & { orgId: s
         {showScopeFirst && !evidence.saving ? (
           <View className="gap-3">
             <SectionHeader
-              title={phase === "ready_for_review" ? "Ready for review" : "Scope"}
-              detail="Suggestions need approval before they enter the confirmed estimate total."
+              title={phase === "ready_for_review" ? "Draft estimate" : "Estimate"}
+              detail="The itemized estimate is generated from the video. Edit or remove lines as needed."
             />
             {connection === "checking" ? (
               <LoadingState label="Checking connection for scope review" />

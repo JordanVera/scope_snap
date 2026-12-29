@@ -19,7 +19,7 @@ PostgreSQL via Prisma ORM 7. The connection string lives in `prisma.config.ts`, 
 - `User` — internal id, unique `clerkUserId`, email, display name
 - `Organization` — internal id, unique `clerkOrganizationId`, name, slug
 - `OrganizationMembership` — user, organization, role. Unique `(organizationId, userId)`. Also unique `(id, organizationId)` so later rows can reference a membership inside the same tenant.
-- `OrganizationSettings` — one row per organization. Currency code. Unique `(id, organizationId)`.
+- `OrganizationSettings` — one row per organization. Currency code and optional service-area city, region, and postal code. Unique `(id, organizationId)`.
 - `AuditLog` — organization, optional actor, action, resource, JSON metadata
 
 Roles: `OWNER`, `ADMINISTRATOR`, `ESTIMATOR`, `FIELD_TECHNICIAN`, `VIEWER`.
@@ -28,7 +28,7 @@ Roles: `OWNER`, `ADMINISTRATOR`, `ESTIMATOR`, `FIELD_TECHNICIAN`, `VIEWER`.
 
 - `Customer` — display name, optional notes, `archivedAt`
 - `CustomerContact` — name, optional email, phone, and label, primary flag
-- `Property` — customer, site name, address, optional notes, `archivedAt`
+- `Property` — customer, site name, address, optional notes, `archivedAt`. Mobile capture writes the current job address here. `"Address to be added"` means the location was not available yet.
 - `PropertyArea` — property, optional parent area, name, sort order, `archivedAt`
 - `Project` — customer, property, name, `archivedAt`
 - `ProjectAssignment` — project and membership, unique per pair
@@ -56,9 +56,9 @@ Forward migration `20261215000000_phase4_media`. Ids are the phone’s UUIDv7 va
 Forward migration `20261215120000_phase5_ai_scope`.
 
 - `OrganizationAiSettings` — preset, allowlisted model ids, non-ZDR opt-in, encrypted key slots, last four characters
-- `AiRun`, `AiStageRun` — one pending run per walkthrough. Stage rows checkpoint model, prompt version, and estimated cost
+- `AiRun`, `AiStageRun` — one pending run per walkthrough. Stage rows checkpoint model, prompt version, and estimated cost. Stages include `RATES`
 - `Transcript`, `TranscriptSegment` — revision 1 stays when a person corrects the text
-- `Scope`, `ScopeSection`, `ScopeItem` — suggested, approved, rejected, or edited. Model wording is kept
+- `Scope`, `ScopeSection`, `ScopeItem` — suggested, approved, rejected, or edited. Model wording is kept. A scope stores finish tier, rate locality, and regional unit rates
 - `ExtractedObservation`, `FollowUpQuestion`, `FollowUpAnswer`, `GapSuggestion`, `EvidenceLink`, `ScopeCheck`
 
 ## Phase 6 tables
@@ -68,8 +68,8 @@ Forward migration `20261215130000_phase6_price_book`. One open draft per estimat
 - `PriceBook`, `PriceBookCategory`, `PriceBookItem`, `PriceBookItemVersion` — versions are append-only. Archive with `archivedAt`
 - `PriceBookSynonym`, `PricingSuggestion`, `PricingFeedback` — company phrases. Feedback does not rename the item
 - `EstimateTaxRule` — named class and rate fraction. `standard` and `exempt` are recognized without a row
-- `Estimate`, `EstimateVersion` — `DRAFT` or `SAVED`. Totals are stored decimals
-- `EstimateSection`, `EstimateLineItem`, `EstimateAdjustment` — a line copies the price-book version it used. Unpriced amounts are null
+- `Estimate`, `EstimateVersion` — `DRAFT` or `SAVED`. Totals are stored decimals. A draft stores finish tier and rate locality
+- `EstimateSection`, `EstimateLineItem`, `EstimateAdjustment` — a line stores `productName` and copies the price-book version it used, or a regional or manual unit price. `rateSource` is price book, regional, manual, or unpriced. Contractor edits set `contractorEdited` so a rebuild keeps them. Unpriced amounts are null
 
 ## Planned entities
 

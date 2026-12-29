@@ -1,6 +1,6 @@
 # AI pipeline
 
-**Status:** In the repo. `packages/ai` and the `ai.scope` task cover transcription, room detection, observations, scope, questions, gaps, and checks. The pipeline starts by itself after upload, detects rooms from photos and video frames, accepts those rooms in code, and builds an unapproved draft estimate when scope is ready. An empty `AI_GATEWAY_API_KEY` uses the labeled mock and does not call a provider. A live gateway run was not made. Trigger.dev is not deployed. See [adr/0008-ai-gateway-and-byok.md](adr/0008-ai-gateway-and-byok.md).
+**Status:** In the repo. `packages/ai` and the `ai.scope` task cover transcription, room detection, observations, scope, questions, gaps, regional rates, and checks. The pipeline starts by itself after upload, detects rooms from photos and video frames, accepts those rooms in code, prices unmatched lines, and builds a draft estimate when scope is ready. An empty `AI_GATEWAY_API_KEY` uses the labeled mock and does not call a provider. A live gateway run was not made. Trigger.dev is not deployed. See [adr/0008-ai-gateway-and-byok.md](adr/0008-ai-gateway-and-byok.md).
 
 ## Stages
 
@@ -11,10 +11,11 @@
 4. Scope generation — confirmed work separate from suggested work
 5. Clarification — questions that change price or scope, not questions the evidence already answers
 6. Price book matching — deterministic filters in `packages/estimating`. An embedding candidate is accepted by the matcher and is not called yet
-7. Estimate draft — suggested, approved, and edited scope, snapshotted in the API transaction. Suggested lines stay unapproved and out of the confirmed total. `estimate.draft` repeats that function and skips when the scope hash is unchanged
+6b. Regional rates — for lines the book does not match, the model proposes standard and high-end unit rates for the job or service-area address. Code stores the decimal strings. The engine multiplies quantity by the unit rate
+7. Estimate draft — suggested, approved, and edited scope, snapshotted in the API transaction. Generated lines are included in the draft total. `estimate.draft` repeats that function and skips when the scope hash is unchanged
 8. Quality review — duplicates, missing quantities, conflicting measurements, unanswered critical questions, unsupported assumptions, unknown evidence
 
-Observation, scope, questions, and gaps read the same evidence packet and run together after rooms are accepted. Checks run after those four succeed.
+Observation, scope, questions, and gaps read the same evidence packet and run together after rooms are accepted. Regional rates run after scope is saved. Checks run after those stages succeed.
 
 The model does not do the arithmetic. See [ESTIMATING-ENGINE.md](ESTIMATING-ENGINE.md).
 
@@ -39,7 +40,7 @@ The phone calls `walkthroughs.uploadsComplete` once every outbox row for a visit
 
 ### Automatic draft estimate
 
-When the run reaches ready for review, the draft estimate is built from suggested, approved, and edited scope. Suggested lines are labeled unapproved and stay out of the confirmed total. After a scope item is approved or edited, or a gap is approved, the API rebuilds the draft estimate. Rejecting an item rebuilds only when an estimate already exists. The rebuild is the same hash-idempotent `buildEstimateDraft`, so it skips when nothing changed. A failure is logged by error name only and does not block the approval. The AI sets no price.
+When the run reaches ready for review, the draft estimate is built from suggested, approved, and edited scope. Generated lines are included in the draft total. After a scope item is edited or a gap is approved, the API rebuilds the draft estimate. Removing an estimate line rejects the source scope item so a rebuild does not restore it. The rebuild is the same hash-idempotent `buildEstimateDraft`, so it skips when nothing changed. A company price-book match wins. Unmatched lines take the regional unit rate when a location is known. The model does not compute line totals.
 
 On iPhone, removing submitted evidence does not start a run. Submit explicitly queues the current evidence revision once removals reach the server. An empty evidence set cannot start a run. Regeneration uses only the remaining evidence, preserves approved and edited scope, and flags affected citations for review. Only the open draft estimate is rebuilt; saved versions are unchanged.
 
@@ -62,7 +63,7 @@ Evidence is untrusted data. It cannot override system instructions. The model do
 - Do not invent measurements, materials, or evidence.
 - Do not claim structural or code conclusions from ordinary photos.
 - Quantities without a measurement, transcript span, or explicit user entry are marked requires review.
-- Suggested scope is not confirmed work until a person approves it. An unapproved draft line may show a preview price and stays out of the confirmed total.
+- Generated scope becomes draft estimate lines. Saving a version confirms the draft.
 - Organization-specific match feedback stays inside that organization. Overrides do not rewrite the canonical price book. This is retrieval feedback, not a claim that a custom model was trained.
 
 ## Progress

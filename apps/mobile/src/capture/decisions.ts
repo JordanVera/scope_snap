@@ -26,7 +26,7 @@ export function canEditEstimate(role: string | null): boolean {
   return Boolean(role && isKnownRole(role) && roleHasPermission(role, "estimate:edit"));
 }
 
-/** One-tap capture starts a draft project, which the server only allows for roles that can create projects. */
+/** Web and leftover project screens still use project:create. Capture drafts use walkthrough:capture. */
 export function canCreateProject(role: string | null): boolean {
   if (!role || !isKnownRole(role)) {
     return false;
@@ -37,8 +37,8 @@ export function canCreateProject(role: string | null): boolean {
 const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 /**
- * The name of a project made by one-tap capture. A label the person typed wins. Otherwise the
- * name is the local date and time, so the project is easy to find and rename later.
+ * The name of a job made by capture. A resolved address wins. Otherwise the name is the local
+ * date and time, so the job is easy to find until the address arrives.
  */
 export function draftProjectName(label: string | null, when: Date): string {
   const typed = (label ?? "").replace(/\s+/g, " ").trim().slice(0, 200);

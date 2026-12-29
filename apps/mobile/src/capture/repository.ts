@@ -3,7 +3,6 @@ import { createId } from "@scopesnap/domain";
 import { getDatabase } from "./database";
 import {
   canCapture,
-  canCreateProject,
   canEditEstimate,
   draftProjectName,
   isDocumentRelativePath,
@@ -13,6 +12,15 @@ import {
   segmentSaved,
 } from "./decisions";
 import { commitCaptureFile, deleteCommittedFile } from "./files";
+import {
+  addressPendingLabel,
+  formatJobAddress,
+  jobAddressIsReal,
+  jobDisplayName,
+  readCurrentJobFix,
+  reverseGeocodeFix,
+  type JobAddress,
+} from "./job-location";
 
 const savedMessage = "The capture was not saved on this phone.";
 
@@ -29,6 +37,15 @@ type ProjectRow = {
   customer_name: string;
   property_name: string;
   role: string;
+  property_id: string | null;
+  address_line1: string | null;
+  address_city: string | null;
+  address_region: string | null;
+  address_postal_code: string | null;
+  latitude: string | null;
+  longitude: string | null;
+  address_locked: number | null;
+  address_revision: number | null;
 };
 
 type WalkthroughRow = {
@@ -50,6 +67,7 @@ export type CachedProjectInput = {
   name: string;
   customerName: string;
   propertyName: string;
+  propertyAddress?: string;
   role: string;
 };
 
@@ -72,6 +90,7 @@ export type OpenWalkthrough = {
   id: string;
   projectId: string;
   projectName: string;
+  propertyName: string;
   status: "recording" | "review";
   interrupted: boolean;
   evidenceDraft?: boolean;
@@ -282,6 +301,18 @@ export function replaceProjectCache(
       }
     }
     for (const project of projects) {
+      const existing = db.getFirstSync<{
+        property_name: string;
+        address_locked: number | null;
+      }>(
+        "SELECT property_name, address_locked FROM project_cache WHERE project_id = ?",
+        [project.projectId],
+      );
+      const serverAddress = project.propertyAddress?.trim() ?? "";
+      const propertyName =
+        existing?.address_locked === 1
+          ? existing.property_name
+          : serverAddress || project.propertyName || existing?.property_name || project.name;
       db.runSync(
         `INSERT INTO project_cache (
           project_id, organization_id, name, customer_name, property_name, role, cached_at
@@ -296,9 +327,9 @@ export function replaceProjectCache(
         [
           project.projectId,
           project.organizationId,
-          project.name,
+          serverAddress || project.name,
           project.customerName,
-          project.propertyName,
+          propertyName,
           project.role,
           now(),
         ],
@@ -352,9 +383,9 @@ export function loadCaptureHome(clerkOrganizationId: string | null): CaptureHome
     )
     .map((project) => ({
       projectId: project.project_id,
-      name: project.name,
+      name: jobDisplayName(project.property_name, project.name),
       customerName: project.customer_name,
-      propertyName: project.property_name,
+      propertyName: jobDisplayName(project.property_name, project.name),
     }));
   const openWalkthroughs = db
     .getAllSync<WalkthroughRow & { evidence_draft: string | null }>(
@@ -368,7 +399,8 @@ export function loadCaptureHome(clerkOrganizationId: string | null): CaptureHome
     .map((row) => ({
       id: row.id,
       projectId: row.project_id,
-      projectName: row.project_name,
+      projectName: jobDisplayName(row.property_name, row.project_name),
+      propertyName: jobDisplayName(row.property_name, row.project_name),
       status: statusOf(row.status),
       interrupted: row.interrupted === 1,
       evidenceDraft: row.evidence_draft !== null,
@@ -386,7 +418,7 @@ export function latestLocalReview(clerkOrganizationId: string): OpenWalkthrough 
   const organizationId = readActiveOrganizationId(clerkOrganizationId);
   if (!organizationId) return null;
   const row = getDatabase().getFirstSync<WalkthroughRow>(
-    `SELECT id, project_id, project_name, status, interrupted
+    `SELECT id, project_id, project_name, property_name, status, interrupted
        FROM walkthroughs WHERE organization_id = ? AND status = 'review'
        ORDER BY ended_at DESC, started_at DESC LIMIT 1`,
     [organizationId],
@@ -395,7 +427,8 @@ export function latestLocalReview(clerkOrganizationId: string): OpenWalkthrough 
     ? {
         id: row.id,
         projectId: row.project_id,
-        projectName: row.project_name,
+        projectName: jobDisplayName(row.property_name, row.project_name),
+        propertyName: jobDisplayName(row.property_name, row.project_name),
         status: statusOf(row.status),
         interrupted: row.interrupted === 1,
       }
@@ -793,50 +826,186 @@ export function startWalkthrough(projectId: string, evidenceDraft = false): stri
   return id;
 }
 
+function addressPayload(address: JobAddress | null): Record<string, string> {
+  if (!jobAddressIsReal(address) || !address) {
+    return {};
+  }
+  return {
+    line1: address.line1,
+    city: address.city,
+    region: address.region,
+    postalCode: address.postalCode,
+  };
+}
+
+function readProjectAddress(db: SQLiteDatabase, projectId: string): ProjectRow | null {
+  return db.getFirstSync<ProjectRow>(
+    `SELECT project_id, organization_id, name, customer_name, property_name, role, property_id,
+            address_line1, address_city, address_region, address_postal_code, latitude, longitude,
+            address_locked, address_revision
+     FROM project_cache WHERE project_id = ?`,
+    [projectId],
+  );
+}
+
+function writeLocalAddress(
+  db: SQLiteDatabase,
+  project: ProjectRow,
+  address: JobAddress | null,
+  locked: boolean,
+): void {
+  const formatted = formatJobAddress(address);
+  const label = formatted || draftProjectName(null, new Date());
+  const propertyName = formatted || addressPendingLabel();
+  db.runSync(
+    `UPDATE project_cache
+     SET name = ?, property_name = ?, address_line1 = ?, address_city = ?, address_region = ?,
+         address_postal_code = ?, address_locked = ?
+     WHERE project_id = ?`,
+    [
+      label,
+      propertyName,
+      address?.line1 ?? null,
+      address?.city ?? null,
+      address?.region ?? null,
+      address?.postalCode ?? null,
+      locked ? 1 : 0,
+      project.project_id,
+    ],
+  );
+  db.runSync(
+    `UPDATE walkthroughs SET project_name = ?, property_name = ? WHERE project_id = ?`,
+    [label, propertyName, project.project_id],
+  );
+}
+
+function queueAddressSync(
+  db: SQLiteDatabase,
+  session: SessionRow,
+  project: ProjectRow,
+  address: JobAddress,
+): void {
+  const formatted = formatJobAddress(address) || draftProjectName(null, new Date());
+  const draft = db.getFirstSync<{ id: string; payload: string; metadata_ready: number }>(
+    `SELECT id, payload, metadata_ready FROM outbox
+     WHERE entity_id = ? AND operation_type = 'project.draft'`,
+    [project.project_id],
+  );
+  if (draft && draft.metadata_ready !== 1) {
+    try {
+      const payload = JSON.parse(draft.payload) as Record<string, unknown>;
+      db.runSync("UPDATE outbox SET payload = ? WHERE id = ?", [
+        JSON.stringify({
+          ...payload,
+          name: formatted,
+          ...addressPayload(address),
+        }),
+        draft.id,
+      ]);
+    } catch {
+      // Keep the original draft payload if it cannot be read.
+    }
+    return;
+  }
+  const propertyId = project.property_id;
+  if (!propertyId) {
+    return;
+  }
+  const pending = db.getFirstSync<{ id: string }>(
+    `SELECT id FROM outbox
+     WHERE entity_id = ? AND operation_type = 'property.address' AND metadata_ready = 0`,
+    [propertyId],
+  );
+  const payload = {
+    projectId: project.project_id,
+    name: formatted,
+    line1: address.line1,
+    city: address.city,
+    region: address.region,
+    postalCode: address.postalCode,
+  };
+  if (pending) {
+    db.runSync("UPDATE outbox SET payload = ? WHERE id = ?", [
+      JSON.stringify(payload),
+      pending.id,
+    ]);
+    return;
+  }
+  const revision = (project.address_revision ?? 0) + 1;
+  db.runSync("UPDATE project_cache SET address_revision = ? WHERE project_id = ?", [
+    revision,
+    project.project_id,
+  ]);
+  enqueue(db, {
+    organizationId: session.organization_id,
+    entityId: propertyId,
+    operationType: "property.address",
+    payload,
+    dependencyIds: [project.project_id],
+    version: revision,
+  });
+}
+
 /**
- * One-tap capture. Starts a draft project and a walkthrough together, with no network. The draft
- * project reaches the server first in the outbox, so a visit recorded offline still lands under
- * a real project. Customer and address are filled in later.
+ * Capture starts a draft job and a walkthrough together, with no network. The draft reaches the
+ * server first in the outbox, so a visit recorded offline still lands under a real job. The
+ * address is filled from the current location when it is available.
  */
-export function startQuickWalkthrough(label: string | null, evidenceDraft = false): string {
+export function startQuickWalkthrough(
+  address: JobAddress | null = null,
+  evidenceDraft = false,
+): string {
   const db = getDatabase();
   const session = readSession(db);
   if (!session || !canCapture(session.role)) {
     throw new Error("Your role cannot record.");
   }
-  if (!canCreateProject(session.role)) {
-    throw new Error("Your role records on an existing project. Choose one below.");
-  }
   if (!evidenceDraft && !hasConsent()) {
     throw new Error("Accept the recording notice first.");
   }
+  const formatted = formatJobAddress(address);
   const projectId = createId();
-  const name = draftProjectName(label, new Date());
+  const propertyId = createId();
+  const name = draftProjectName(formatted || null, new Date());
+  const propertyName = formatted || addressPendingLabel();
   const project: ProjectRow = {
     project_id: projectId,
     organization_id: session.organization_id,
     name,
-    customer_name: "To be added",
-    property_name: "To be added",
+    customer_name: "",
+    property_name: propertyName,
     role: session.role,
+    property_id: propertyId,
+    address_line1: address?.line1 ?? null,
+    address_city: address?.city ?? null,
+    address_region: address?.region ?? null,
+    address_postal_code: address?.postalCode ?? null,
+    latitude: null,
+    longitude: null,
+    address_locked: 0,
+    address_revision: 0,
   };
   let id = "";
+  let reusedProjectId: string | null = null;
   db.withTransactionSync(() => {
     if (evidenceDraft) {
-      const existing = db.getFirstSync<{ id: string }>(
-        `SELECT id FROM walkthroughs WHERE organization_id = ? AND evidence_draft = 'new_project'
+      const existing = db.getFirstSync<{ id: string; project_id: string }>(
+        `SELECT id, project_id FROM walkthroughs WHERE organization_id = ? AND evidence_draft = 'new_project'
          ORDER BY started_at DESC LIMIT 1`,
         [session.organization_id],
       );
       if (existing) {
         id = existing.id;
+        reusedProjectId = existing.project_id;
         return;
       }
     }
     db.runSync(
       `INSERT INTO project_cache (
-        project_id, organization_id, name, customer_name, property_name, role, cached_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        project_id, organization_id, name, customer_name, property_name, role, cached_at,
+        property_id, address_line1, address_city, address_region, address_postal_code,
+        address_locked, address_revision
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
       [
         project.project_id,
         project.organization_id,
@@ -845,26 +1014,104 @@ export function startQuickWalkthrough(label: string | null, evidenceDraft = fals
         project.property_name,
         project.role,
         now(),
+        propertyId,
+        project.address_line1,
+        project.address_city,
+        project.address_region,
+        project.address_postal_code,
       ],
     );
     enqueue(db, {
       organizationId: session.organization_id,
       entityId: projectId,
       operationType: "project.draft",
-      payload: { customerId: createId(), propertyId: createId(), name },
+      payload: {
+        customerId: createId(),
+        propertyId,
+        name,
+        ...addressPayload(address),
+      },
       dependencyIds: [],
     });
     id = insertWalkthrough(db, session, project, [projectId], evidenceDraft ? "new_project" : null);
   });
+  if (reusedProjectId && jobAddressIsReal(address) && address) {
+    applyJobAddress(reusedProjectId, address);
+  }
   return id;
 }
 
-/** Whether this phone can make a draft project without a network. */
+export function saveJobFix(
+  projectId: string,
+  fix: { latitude: string | null; longitude: string | null },
+): void {
+  getDatabase().runSync(
+    "UPDATE project_cache SET latitude = ?, longitude = ? WHERE project_id = ?",
+    [fix.latitude, fix.longitude, projectId],
+  );
+}
+
+export function applyJobAddress(
+  projectId: string,
+  address: JobAddress,
+  locked = false,
+): void {
+  if (!jobAddressIsReal(address)) {
+    return;
+  }
+  const db = getDatabase();
+  const session = readSession(db);
+  const project = readProjectAddress(db, projectId);
+  if (!session || !project || project.organization_id !== session.organization_id) {
+    return;
+  }
+  if (project.address_locked === 1 && !locked) {
+    return;
+  }
+  db.withTransactionSync(() => {
+    writeLocalAddress(db, project, address, locked || project.address_locked === 1);
+    const updated = readProjectAddress(db, projectId);
+    if (updated) {
+      queueAddressSync(db, session, updated, address);
+    }
+  });
+}
+
+export async function fillWalkthroughAddress(walkthroughId: string): Promise<void> {
+  const walkthrough = getWalkthrough(walkthroughId);
+  if (!walkthrough) {
+    return;
+  }
+  const project = readProjectAddress(getDatabase(), walkthrough.projectId);
+  if (!project || project.address_locked === 1) {
+    return;
+  }
+  if (jobAddressIsReal({
+    line1: project.address_line1 ?? "",
+    city: project.address_city ?? "",
+    region: project.address_region ?? "",
+    postalCode: project.address_postal_code ?? "",
+  })) {
+    return;
+  }
+  let address: JobAddress | null = null;
+  if (project.latitude && project.longitude) {
+    address = await reverseGeocodeFix(project.latitude, project.longitude);
+  }
+  if (!jobAddressIsReal(address)) {
+    const fix = await readCurrentJobFix();
+    saveJobFix(walkthrough.projectId, fix);
+    address = fix.address;
+  }
+  if (address && jobAddressIsReal(address)) {
+    applyJobAddress(walkthrough.projectId, address);
+  }
+}
+
+/** Whether this phone can start a capture job without a network. */
 export function canStartQuick(clerkOrganizationId: string): boolean {
   const session = readSession(getDatabase());
-  return (
-    session?.clerk_organization_id === clerkOrganizationId && canCreateProject(session.role)
-  );
+  return session?.clerk_organization_id === clerkOrganizationId && canCapture(session.role);
 }
 
 export function getWalkthrough(walkthroughId: string): WalkthroughView | null {
@@ -890,10 +1137,10 @@ export function getWalkthrough(walkthroughId: string): WalkthroughView | null {
   return {
     id: row.id,
     projectId: row.project_id,
-    projectName: row.project_name,
+    projectName: jobDisplayName(row.property_name, row.project_name),
     uploadsMarked: row.uploads_marked === 1,
     customerName: row.customer_name,
-    propertyName: row.property_name,
+    propertyName: jobDisplayName(row.property_name, row.project_name),
     status: statusOf(row.status),
     interrupted: row.interrupted === 1,
     activeAreaName: row.active_area_name,

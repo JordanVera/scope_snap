@@ -45,7 +45,7 @@ describe("capture commit decisions", () => {
 });
 
 describe("one-tap capture", () => {
-  it("lets only roles that can create projects start a draft project", () => {
+  it("keeps web project creation closed to a field technician", () => {
     expect(canCreateProject("OWNER")).toBe(true);
     expect(canCreateProject("ESTIMATOR")).toBe(true);
     expect(canCreateProject("FIELD_TECHNICIAN")).toBe(false);

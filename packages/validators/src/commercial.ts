@@ -31,6 +31,9 @@ export const workspaceCurrentSchema = z.object({
   name: z.string(),
   role: organizationRoleSchema,
   currencyCode: currencyCodeSchema,
+  serviceCity: z.string().nullable(),
+  serviceRegion: z.string().nullable(),
+  servicePostalCode: z.string().nullable(),
   branding: z
     .object({
       legalName: z.string(),
@@ -51,6 +54,9 @@ export const workspaceUpdateSchema = z.object({
   email: optionalEmail,
   website: optionalShort,
   proposalNote: optionalNote,
+  serviceCity: optionalShort,
+  serviceRegion: optionalShort,
+  servicePostalCode: optionalShort,
 });
 
 export const memberSchema = z.object({
@@ -174,6 +180,7 @@ export const projectListItemSchema = z.object({
   customerName: z.string(),
   propertyId: idSchema,
   propertyName: z.string(),
+  propertyAddress: z.string(),
   updatedAt: isoDateTimeSchema,
 });
 

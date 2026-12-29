@@ -73,7 +73,7 @@ describe("rooms in a draft", () => {
     expect(groupEstimateByRoom([{ id: "k", name: "Kitchen" }], [])).toEqual([]);
   });
 
-  it("keeps unapproved preview amounts out of the room subtotal", () => {
+  it("includes generated line amounts in the room subtotal", () => {
     const groups = groupEstimateByRoom(
       [{ id: "k", name: "Kitchen" }],
       [
@@ -81,6 +81,6 @@ describe("rooms in a draft", () => {
         { ...line("2", "k", "80.00"), unapproved: true },
       ],
     );
-    expect(groups[0]).toMatchObject({ subtotal: "100.00", unpricedCount: 0 });
+    expect(groups[0]).toMatchObject({ subtotal: "180.00", unpricedCount: 0 });
   });
 });

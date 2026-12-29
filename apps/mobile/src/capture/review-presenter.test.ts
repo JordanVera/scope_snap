@@ -1,22 +1,28 @@
 import { roleHasPermission } from "@scopesnap/auth";
 import type { EstimateView } from "@scopesnap/validators";
 import { describe, expect, it } from "vitest";
-import {
-  canApproveReviewItem,
-  canReadReviewEstimate,
-  presentReviewEstimate,
-} from "./review-presenter";
+import { canReadReviewEstimate, presentReviewEstimate } from "./review-presenter";
 
 const draft = {
   projectId: "project-a",
   canEdit: true,
   canViewFinancials: true,
   currencyCode: "CAD",
+  customerName: "Customer",
+  propertyAddress: "1 Test Street",
+  companyName: "Company",
+  companyPhone: null,
+  companyEmail: null,
+  companyWebsite: null,
+  needsLocation: false,
   versions: [],
   version: {
     id: "version-a",
     number: 7,
     status: "DRAFT",
+    createdAt: "2026-12-28T00:00:00.000Z",
+    finishTier: "standard",
+    rateLocality: "Austin, TX",
     subtotal: "9007199254740993.10",
     tax: "0.09",
     total: "9007199254740993.19",
@@ -26,6 +32,7 @@ const draft = {
       {
         id: "line-a",
         sectionId: "section-a",
+        productName: "Install trim",
         description: "Install trim",
         quantity: "1.250",
         unit: "ft",
@@ -37,6 +44,7 @@ const draft = {
         selected: true,
         requiresReview: false,
         unapproved: false,
+        rateSource: "price_book",
         priceBookItemId: null,
         unitCost: "12.34",
         extendedCost: "15.43",
@@ -52,7 +60,6 @@ describe("mobile review permissions", () => {
     const technician = {
       canEdit: roleHasPermission("FIELD_TECHNICIAN", "estimate:edit"),
     };
-    expect(canApproveReviewItem(technician, "SUGGESTED")).toBe(false);
     expect(canReadReviewEstimate(technician)).toBe(false);
     expect(canReadReviewEstimate(null)).toBe(false);
     expect(presentReviewEstimate(technician, "project-a", draft)).toEqual({
@@ -60,13 +67,9 @@ describe("mobile review permissions", () => {
     });
   });
 
-  it("lets an authorized reviewer approve only suggested items", () => {
+  it("lets an authorized reviewer open the draft estimate", () => {
     const estimator = { canEdit: roleHasPermission("ESTIMATOR", "estimate:edit") };
     expect(canReadReviewEstimate(estimator)).toBe(true);
-    expect(canApproveReviewItem(estimator, "SUGGESTED")).toBe(true);
-    for (const state of ["APPROVED", "REJECTED", "EDITED"] as const) {
-      expect(canApproveReviewItem(estimator, state)).toBe(false);
-    }
     expect(
       presentReviewEstimate(estimator, "project-a", { ...draft, canEdit: false }),
     ).toEqual({ kind: "unavailable" });
@@ -82,10 +85,21 @@ describe("customer pricing projection", () => {
   it("copies server strings and currency without including financial internals", () => {
     expect(presentReviewEstimate(editor, "project-a", draft)).toEqual({
       kind: "ready",
+      versionId: "version-a",
       currencyCode: "CAD",
       draft: true,
-      title: "Priced draft",
+      title: "Draft estimate",
       number: 7,
+      createdAt: "2026-12-28T00:00:00.000Z",
+      finishTier: "standard",
+      rateLocality: "Austin, TX",
+      customerName: "Customer",
+      propertyAddress: "1 Test Street",
+      companyName: "Company",
+      companyPhone: null,
+      companyEmail: null,
+      companyWebsite: null,
+      needsLocation: false,
       subtotal: "9007199254740993.10",
       tax: "0.09",
       total: "9007199254740993.19",
@@ -94,14 +108,18 @@ describe("customer pricing projection", () => {
         {
           id: "line-a",
           sectionId: "section-a",
+          productName: "Install trim",
           description: "Install trim",
           quantity: "1.250",
           unit: "ft",
+          unitPrice: "5.16",
           customerAmount: "9007199254740993.10",
           optional: false,
           selected: true,
           requiresReview: false,
           unapproved: false,
+          rateSource: "price_book",
+          priceBookItemId: null,
         },
       ],
     });

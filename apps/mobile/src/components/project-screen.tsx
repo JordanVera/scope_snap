@@ -24,7 +24,7 @@ type ProjectRouteProps = {
 
 export function backToProjects() {
   if (router.canGoBack()) router.back();
-  else router.replace("/projects");
+  else router.replace("/estimates");
 }
 
 export function ProjectRoute({ children, ...frame }: ProjectRouteProps) {

@@ -35,8 +35,8 @@ export default async function EstimatePage({
         <p className="text-primary mt-4 text-sm tracking-[0.18em] uppercase">Estimate</p>
         <h1 className="mt-3 text-4xl font-semibold">Draft and versions</h1>
         <p className="text-muted mt-4 max-w-xl text-sm leading-relaxed">
-          Totals come from the server. Saving a version freezes those numbers. Refresh prices opens the
-          current book on the draft and leaves saved versions as they were.
+          Totals come from the server. Saving a version freezes those numbers. Edit, remove, or reprice
+          draft lines here. Refresh prices opens the current book on the draft and leaves saved versions as they were.
         </p>
         <EstimateEditor
           projectId={projectId}

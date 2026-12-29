@@ -13,6 +13,7 @@ export const aiStageSchema = z.enum([
   "scope",
   "clarify",
   "gaps",
+  "rates",
   "checks",
 ]);
 

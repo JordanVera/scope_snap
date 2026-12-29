@@ -13,6 +13,9 @@ export function SettingsForm({ workspace }: { workspace: WorkspaceCurrent }) {
   const [email, setEmail] = useState(workspace.branding?.email ?? "");
   const [website, setWebsite] = useState(workspace.branding?.website ?? "");
   const [proposalNote, setProposalNote] = useState(workspace.branding?.proposalNote ?? "");
+  const [serviceCity, setServiceCity] = useState(workspace.serviceCity ?? "");
+  const [serviceRegion, setServiceRegion] = useState(workspace.serviceRegion ?? "");
+  const [servicePostalCode, setServicePostalCode] = useState(workspace.servicePostalCode ?? "");
   const [message, setMessage] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -26,6 +29,14 @@ export function SettingsForm({ workspace }: { workspace: WorkspaceCurrent }) {
         <div className="flex justify-between gap-6">
           <dt className="text-muted">Legal name</dt>
           <dd>{workspace.branding?.legalName ?? "Not set"}</dd>
+        </div>
+        <div className="flex justify-between gap-6">
+          <dt className="text-muted">Service area</dt>
+          <dd>
+            {[workspace.serviceCity, workspace.serviceRegion, workspace.servicePostalCode]
+              .filter(Boolean)
+              .join(", ") || "Not set"}
+          </dd>
         </div>
         <p className="text-muted">Your role can view the company profile. Changing it needs an owner or administrator.</p>
       </dl>
@@ -43,6 +54,9 @@ export function SettingsForm({ workspace }: { workspace: WorkspaceCurrent }) {
         email,
         website,
         proposalNote,
+        serviceCity,
+        serviceRegion,
+        servicePostalCode,
       });
       setMessage("Saved.");
       router.refresh();
@@ -102,6 +116,30 @@ export function SettingsForm({ workspace }: { workspace: WorkspaceCurrent }) {
         <input
           value={website}
           onChange={(event) => setWebsite(event.target.value)}
+          className="border-border bg-surface text-foreground min-h-12 rounded-md border px-3"
+        />
+      </label>
+      <label className="grid gap-2 text-sm">
+        <span className="text-muted">Service city</span>
+        <input
+          value={serviceCity}
+          onChange={(event) => setServiceCity(event.target.value)}
+          className="border-border bg-surface text-foreground min-h-12 rounded-md border px-3"
+        />
+      </label>
+      <label className="grid gap-2 text-sm">
+        <span className="text-muted">Service state or region</span>
+        <input
+          value={serviceRegion}
+          onChange={(event) => setServiceRegion(event.target.value)}
+          className="border-border bg-surface text-foreground min-h-12 rounded-md border px-3"
+        />
+      </label>
+      <label className="grid gap-2 text-sm">
+        <span className="text-muted">Service postal code</span>
+        <input
+          value={servicePostalCode}
+          onChange={(event) => setServicePostalCode(event.target.value)}
           className="border-border bg-surface text-foreground min-h-12 rounded-md border px-3"
         />
       </label>

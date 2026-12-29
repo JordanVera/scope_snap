@@ -1,7 +1,13 @@
 import { mockBanner } from "./catalog";
 import type { EvidencePacket } from "./packet";
 import type { TranscriptDraft } from "./provider";
-import type { GapOutput, ObservationOutput, QuestionOutput, ScopeOutput } from "./schemas";
+import type {
+  GapOutput,
+  ObservationOutput,
+  QuestionOutput,
+  RatesOutput,
+  ScopeOutput,
+} from "./schemas";
 
 export function mockTranscript(): TranscriptDraft {
   return {
@@ -65,4 +71,25 @@ export function mockQuestions(): QuestionOutput {
 
 export function mockGaps(): GapOutput {
   return { gaps: [] };
+}
+
+export function mockRates(
+  items: { id: string; unit: string | null }[],
+  locality: string | null,
+): RatesOutput {
+  return {
+    finishTier: "standard",
+    locality,
+    items: items.map((item) => ({
+      scopeItemId: item.id,
+      unit: item.unit && item.unit.length > 0 ? item.unit : "ea",
+      basis: item.unit?.toLowerCase().includes("sf") || item.unit?.toLowerCase().includes("sq")
+        ? "SF"
+        : item.unit?.toLowerCase().includes("lf") || item.unit?.toLowerCase() === "ft"
+          ? "LF"
+          : "EA",
+      standardUnitPrice: "1.00",
+      highEndUnitPrice: "2.00",
+    })),
+  };
 }

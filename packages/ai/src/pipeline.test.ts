@@ -81,7 +81,7 @@ describe("checkpoints", () => {
   });
 
   it("still reruns a failed drafting stage and skips one that already succeeded", () => {
-    expect(stagesFrom("scope")).toEqual(["scope", "clarify", "gaps", "checks"]);
+    expect(stagesFrom("scope")).toEqual(["scope", "clarify", "gaps", "rates", "checks"]);
     expect(shouldSkipStage({ status: "succeeded", inputHash: "same", nextHash: "same" })).toBe(true);
     expect(shouldSkipStage({ status: "failed", inputHash: "same", nextHash: "same" })).toBe(false);
   });

@@ -9,6 +9,7 @@ export default tseslint.config(
       "**/.expo/**",
       "**/dist/**",
       "**/src/generated/**",
+      "**/.trigger/**",
       "apps/mobile/src/uniwind-types.d.ts",
       "pnpm-lock.yaml",
     ],

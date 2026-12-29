@@ -1,12 +1,11 @@
 import { useFieldTheme } from "@scopesnap/ui-native";
 import { Tabs } from "expo-router";
-import { Camera, FileText, FolderClosed, House, Settings } from "lucide-react-native";
+import { Camera, FileText, House, Settings } from "lucide-react-native";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const items = {
   index: { label: "Home", Icon: House },
-  projects: { label: "Projects", Icon: FolderClosed },
   capture: { label: "Capture", Icon: Camera },
   estimates: { label: "Estimates", Icon: FileText },
   settings: { label: "Settings", Icon: Settings },
@@ -109,7 +108,7 @@ export default function TabsLayout() {
       screenOptions={{ headerShown: false }}
     >
       <Tabs.Screen name="index" />
-      <Tabs.Screen name="projects" />
+      <Tabs.Screen name="projects" options={{ href: null }} />
       <Tabs.Screen name="capture" />
       <Tabs.Screen name="estimates" />
       <Tabs.Screen name="settings" />

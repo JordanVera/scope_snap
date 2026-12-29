@@ -11,6 +11,7 @@ import {
   EstimateMathError,
   currencyScale,
   formatMoney,
+  moneyEqual,
   priceEstimate,
   type PricingMethod,
 } from "@scopesnap/estimating";
@@ -20,6 +21,14 @@ import { companyMatchLists, matchCompanyItem } from "./price-book";
 import { deletedEvidenceCite } from "./evidence-revision";
 import { errorName, logPipeline } from "./pipeline-log";
 import { badRequest, notFound, writeAudit, type Actor } from "./records";
+import {
+  finishTierFromDb,
+  finishTierToDb,
+  formatPropertyAddress,
+  readStoredRates,
+  regionalUnitPrice,
+  resolveRateLocation,
+} from "./regional-rates";
 
 export const estimateDraftTaskId = "estimate.draft";
 
@@ -45,6 +54,7 @@ type LineRow = {
   scopeItemId: string | null;
   priceBookItemId: string | null;
   priceBookItemVersionId: string | null;
+  productName: string;
   description: string;
   quantity: Money;
   unit: string;
@@ -65,6 +75,7 @@ type LineRow = {
   taxAmount: Money | null;
   requiresReview: boolean;
   unapproved: boolean;
+  rateSource: "PRICE_BOOK" | "REGIONAL" | "MANUAL" | "UNPRICED";
 };
 
 function assertEdit(actor: Actor) {
@@ -89,6 +100,7 @@ function hashScope(
     reviewState: string;
     evidenceRemoved: boolean;
   }[],
+  ratesKey: string,
 ) {
   const body = rows
     .map(
@@ -97,8 +109,15 @@ function hashScope(
     )
     .sort()
     .join("\n");
-  return createHash("sha256").update(body).digest("hex");
+  return createHash("sha256").update(`${body}\n${ratesKey}`).digest("hex");
 }
+
+const rateSourceView = {
+  PRICE_BOOK: "price_book",
+  REGIONAL: "regional",
+  MANUAL: "manual",
+  UNPRICED: "unpriced",
+} as const;
 
 export function toEstimateView(
   input: {
@@ -112,10 +131,20 @@ export function toEstimateView(
       tax: Money;
       total: Money;
     }[];
+    customerName: string;
+    propertyAddress: string;
+    companyName: string;
+    companyPhone: string | null;
+    companyEmail: string | null;
+    companyWebsite: string | null;
+    needsLocation: boolean;
     version: {
       id: string;
       number: number;
       status: "DRAFT" | "SAVED";
+      createdAt: Date;
+      finishTier: "STANDARD" | "HIGH_END";
+      rateLocality: string | null;
       subtotal: Money;
       tax: Money;
       total: Money;
@@ -131,6 +160,7 @@ export function toEstimateView(
     const base = {
       id: line.id,
       sectionId: line.sectionId,
+      productName: line.productName || line.description,
       description: line.description,
       quantity: line.quantity.toString(),
       unit: line.unit,
@@ -149,6 +179,7 @@ export function toEstimateView(
       selected: line.selected,
       requiresReview: line.requiresReview,
       unapproved: line.unapproved,
+      rateSource: rateSourceView[line.rateSource],
       priceBookItemId: line.priceBookItemId,
     };
     if (!viewFinancials) {
@@ -167,6 +198,13 @@ export function toEstimateView(
     canEdit: true,
     canViewFinancials: viewFinancials,
     currencyCode: currency,
+    customerName: input.customerName,
+    propertyAddress: input.propertyAddress,
+    companyName: input.companyName,
+    companyPhone: input.companyPhone,
+    companyEmail: input.companyEmail,
+    companyWebsite: input.companyWebsite,
+    needsLocation: input.needsLocation,
     versions: input.versions.map((version) => ({
       id: version.id,
       number: version.number,
@@ -180,6 +218,9 @@ export function toEstimateView(
           id: input.version.id,
           number: input.version.number,
           status: input.version.status,
+          createdAt: input.version.createdAt.toISOString(),
+          finishTier: finishTierFromDb(input.version.finishTier),
+          rateLocality: input.version.rateLocality,
           subtotal: formatMoney(input.version.subtotal.toString(), currency),
           tax: formatMoney(input.version.tax.toString(), currency),
           total: formatMoney(input.version.total.toString(), currency),
@@ -204,16 +245,6 @@ const versionInclude = {
   lines: { orderBy: { sortOrder: "asc" as const } },
   adjustments: true,
 } satisfies Prisma.EstimateVersionInclude;
-
-async function projectOrNotFound(organizationId: string, projectId: string) {
-  const project = await getDb().project.findFirst({
-    where: { id: projectId, organizationId },
-  });
-  if (!project) {
-    notFound();
-  }
-  return project;
-}
 
 async function lockEstimateProject(
   tx: Prisma.TransactionClient,
@@ -275,19 +306,41 @@ export async function getEstimate(
   versionId?: string,
 ): Promise<EstimateView> {
   assertEdit(actor);
-  await projectOrNotFound(actor.organizationId, projectId);
-  const estimate = await loadEstimate(actor.organizationId, projectId);
-  const settings = await getDb().organizationSettings.findFirst({
-    where: { organizationId: actor.organizationId },
+  const project = await getDb().project.findFirst({
+    where: { id: projectId, organizationId: actor.organizationId },
+    include: { customer: true, property: true },
   });
+  if (!project) {
+    notFound();
+  }
+  const estimate = await loadEstimate(actor.organizationId, projectId);
+  const [settings, branding] = await Promise.all([
+    getDb().organizationSettings.findFirst({
+      where: { organizationId: actor.organizationId },
+    }),
+    getDb().organizationBranding.findFirst({
+      where: { organizationId: actor.organizationId },
+    }),
+  ]);
   const currencyCode = settings?.currencyCode ?? "USD";
   const viewFinancials = roleHasPermission(actor.role, "estimate:view_financials");
+  const location = resolveRateLocation(project.property, settings);
+  const header = {
+    customerName: project.customer.displayName,
+    propertyAddress: formatPropertyAddress(project.property),
+    companyName: branding?.legalName ?? "",
+    companyPhone: branding?.phone ?? null,
+    companyEmail: branding?.email ?? null,
+    companyWebsite: branding?.website ?? null,
+    needsLocation: location === null,
+  };
   if (!estimate) {
     return {
       projectId,
       canEdit: true,
       canViewFinancials: viewFinancials,
       currencyCode,
+      ...header,
       versions: [],
       version: null,
     };
@@ -323,7 +376,13 @@ export async function getEstimate(
           lines: current.lines.flatMap((line) => {
             if (!line.scopeItemId) return [line];
             const source = sourceById.get(line.scopeItemId);
-            if (line.unapproved && (!source || !isCurrentSuggestion(source))) return [];
+            if (
+              !line.contractorEdited &&
+              line.scopeItemId &&
+              (!source || (source.reviewState === "SUGGESTED" && !isCurrentSuggestion(source)))
+            ) {
+              return [];
+            }
             return [
               {
                 ...line,
@@ -338,6 +397,7 @@ export async function getEstimate(
     {
       projectId,
       currencyCode,
+      ...header,
       versions: estimate.versions,
       version: presented,
     },
@@ -386,7 +446,9 @@ async function reprice(
     where: { organizationId, versionId },
   });
   const priced = lines.filter(
-    (line) => line.unitCost !== null && line.pricingMethod !== null,
+    (line) =>
+      line.pricingMethod !== null &&
+      (line.unitCost !== null || line.unitPrice !== null),
   );
   let result: ReturnType<typeof priceEstimate>;
   try {
@@ -404,7 +466,7 @@ async function reprice(
         return {
           id: line.id,
           quantity: line.quantity.toString(),
-          unitCost: line.unitCost!.toString(),
+          unitCost: line.unitCost?.toString() ?? "0",
           unitPrice: line.unitPrice?.toString() ?? null,
           method,
           markupRate: text(line.markupRate),
@@ -538,6 +600,7 @@ type Snapshot = {
   optional: boolean;
   selected: boolean;
   requiresReview: boolean;
+  rateSource: "PRICE_BOOK" | "REGIONAL" | "MANUAL" | "UNPRICED";
 };
 
 async function snapshotForItem(
@@ -560,9 +623,10 @@ async function snapshotForItem(
       taxClass: "standard",
       taxRate: "0",
       minimumCharge: null,
-      optional: true,
-      selected: false,
+      optional: false,
+      selected: true,
       requiresReview: true,
+      rateSource: "UNPRICED",
     };
   }
   const item = await tx.priceBookItem.findFirst({
@@ -586,9 +650,35 @@ async function snapshotForItem(
     taxClass: version.taxClass,
     taxRate: await taxRate(tx, organizationId, version.taxClass),
     minimumCharge: text(version.minimumCharge),
-    optional: unverified ? true : version.optional,
-    selected: !unverified,
+    optional: unverified ? false : version.optional,
+    selected: true,
     requiresReview: unverified,
+    rateSource: unverified ? "UNPRICED" : "PRICE_BOOK",
+  };
+}
+
+function regionalSnapshot(
+  unit: string,
+  unitPrice: string,
+  tax: string,
+): Snapshot {
+  return {
+    priceBookItemId: null,
+    priceBookItemVersionId: null,
+    unitCost: "0",
+    unitPrice,
+    unit,
+    pricingMethod: "UNIT",
+    lineType: "CUSTOM",
+    markupRate: null,
+    marginRate: null,
+    taxClass: "standard",
+    taxRate: tax,
+    minimumCharge: null,
+    optional: false,
+    selected: true,
+    requiresReview: true,
+    rateSource: "REGIONAL",
   };
 }
 
@@ -630,6 +720,36 @@ export async function buildEstimateDraft(
       (item) => item.reviewState === "SUGGESTED",
     ).length;
     const approvedCount = approved.length - suggestedCount;
+    const scopes = await tx.scope.findMany({
+      where: {
+        organizationId: input.organizationId,
+        walkthrough: { projectId: input.projectId, organizationId: input.organizationId },
+      },
+    });
+    const storedRates = scopes
+      .map((scope) => readStoredRates(scope.regionalRates))
+      .filter((rates): rates is NonNullable<typeof rates> => rates !== null);
+    const mergedRates = storedRates.reduce<NonNullable<(typeof storedRates)[number]> | null>(
+      (current, rates) =>
+        current
+          ? { ...rates, items: [...current.items, ...rates.items] }
+          : rates,
+      null,
+    );
+    const project = await tx.project.findFirst({
+      where: { id: input.projectId, organizationId: input.organizationId },
+      include: { property: true },
+    });
+    const settings = await tx.organizationSettings.findFirst({
+      where: { organizationId: input.organizationId },
+    });
+    const location = resolveRateLocation(project?.property ?? null, settings);
+    const { draft } = await ensureDraft(tx, input.organizationId, input.projectId);
+    const finishTier = finishTierFromDb(
+      draft.sourceHash === null && scopes[0]?.finishTier
+        ? scopes[0].finishTier
+        : draft.finishTier,
+    );
     const sourceHash = hashScope(
       approved.map((item) => ({
         id: item.id,
@@ -639,9 +759,14 @@ export async function buildEstimateDraft(
         reviewState: item.reviewState,
         evidenceRemoved: isAffected(item),
       })),
+      JSON.stringify({
+        finishTier,
+        locality: location?.locality ?? null,
+        rates: mergedRates,
+        includeGenerated: true,
+      }),
     );
     const lists = await companyMatchLists(input.organizationId);
-    const { draft } = await ensureDraft(tx, input.organizationId, input.projectId);
     if (draft.sourceHash === sourceHash) {
       logPipeline("estimate.draft.skip", {
         organizationId: input.organizationId,
@@ -662,28 +787,17 @@ export async function buildEstimateDraft(
     });
     const kept = new Map(existing.map((line) => [line.scopeItemId, line]));
     const sourceIds = new Set(approved.map((item) => item.id));
-    const preserved = new Set(
-      input.preserveReviewedLines
-        ? existing
-            .filter(
-              (line) =>
-                !line.unapproved && line.scopeItemId && sourceIds.has(line.scopeItemId),
-            )
-            .map((line) => line.id)
-        : [],
-    );
     await tx.estimateLineItem.deleteMany({
       where: {
         organizationId: input.organizationId,
         versionId: draft.id,
-        scopeItemId: { not: null },
-        id: { notIn: [...preserved] },
+        scopeItemId: { not: null, notIn: [...sourceIds] },
       },
     });
     let sort = 0;
     for (const item of approved) {
       const prior = item.id ? kept.get(item.id) : undefined;
-      if (prior && preserved.has(prior.id)) {
+      if (prior?.contractorEdited) {
         await tx.estimateLineItem.update({
           where: { id: prior.id },
           data: {
@@ -751,44 +865,75 @@ export async function buildEstimateDraft(
             optional: prior.optional,
             selected: prior.selected,
             requiresReview: prior.requiresReview,
+            rateSource: prior.rateSource,
           }
         : null;
-      const snapshot =
+      const bookSnapshot =
         priorSnapshot ??
         (await snapshotForItem(
           tx,
           input.organizationId,
-          itemId,
-          unverified || match.kind === "unpriced",
+          match.kind === "unpriced" || unverified ? null : itemId,
+          unverified,
         ));
+      const regional = regionalUnitPrice(mergedRates, item.id, finishTier);
+      const snapshot =
+        bookSnapshot.rateSource === "PRICE_BOOK"
+          ? bookSnapshot
+          : regional
+            ? regionalSnapshot(
+                item.unit ?? regional.unit,
+                regional.unitPrice,
+                await taxRate(tx, input.organizationId, "standard"),
+              )
+            : bookSnapshot;
+      const bookName =
+        snapshot.priceBookItemId === null
+          ? item.title
+          : (lists.items.find((row) => row.id === snapshot.priceBookItemId)?.name ??
+            item.title);
       const quantity = item.quantity?.toString() ?? "0";
-      await tx.estimateLineItem.create({
-        data: {
-          id: createId(),
-          organizationId: input.organizationId,
-          versionId: draft.id,
-          sectionId: section.id,
-          scopeItemId: item.id,
-          description: item.title,
-          quantity,
-          ...snapshot,
-          unit: item.unit ?? snapshot.unit,
-          requiresReview:
-            snapshot.requiresReview ||
-            isAffected(item) ||
-            item.quantity === null ||
-            item.quantityOrigin === "MISSING" ||
-            item.reviewState === "SUGGESTED",
-          unapproved: item.reviewState === "SUGGESTED",
-          sortOrder: sort,
-        },
-      });
+      const lineData = {
+        sectionId: section.id,
+        productName: bookName,
+        description: item.detail.trim() || item.title,
+        quantity,
+        ...snapshot,
+        unit: item.unit ?? snapshot.unit,
+        requiresReview:
+          snapshot.requiresReview ||
+          isAffected(item) ||
+          item.quantity === null ||
+          item.quantityOrigin === "MISSING",
+        unapproved: false,
+        sortOrder: sort,
+      };
+      if (prior) {
+        await tx.estimateLineItem.update({
+          where: { id: prior.id },
+          data: lineData,
+        });
+      } else {
+        await tx.estimateLineItem.create({
+          data: {
+            id: createId(),
+            organizationId: input.organizationId,
+            versionId: draft.id,
+            scopeItemId: item.id,
+            ...lineData,
+          },
+        });
+      }
       sort += 1;
     }
     await reprice(tx, input.organizationId, draft.id);
     await tx.estimateVersion.update({
       where: { id: draft.id },
-      data: { sourceHash },
+      data: {
+        sourceHash,
+        finishTier: finishTierToDb(finishTier),
+        rateLocality: location?.locality ?? mergedRates?.locality ?? null,
+      },
     });
     logPipeline("estimate.draft.succeed", {
       organizationId: input.organizationId,
@@ -873,6 +1018,8 @@ export async function saveEstimateVersion(actor: Actor, versionId: string) {
         status: "DRAFT",
         currencyCode: full.currencyCode,
         sourceHash: full.sourceHash,
+        finishTier: full.finishTier,
+        rateLocality: full.rateLocality,
         subtotal: full.subtotal,
         tax: full.tax,
         total: full.total,
@@ -902,6 +1049,7 @@ export async function saveEstimateVersion(actor: Actor, versionId: string) {
           scopeItemId: line.scopeItemId,
           priceBookItemId: line.priceBookItemId,
           priceBookItemVersionId: line.priceBookItemVersionId,
+          productName: line.productName,
           description: line.description,
           quantity: line.quantity,
           unit: line.unit,
@@ -923,6 +1071,8 @@ export async function saveEstimateVersion(actor: Actor, versionId: string) {
           taxAmount: line.taxAmount,
           requiresReview: line.requiresReview,
           unapproved: line.unapproved,
+          rateSource: line.rateSource,
+          contractorEdited: line.contractorEdited,
           sortOrder: line.sortOrder,
         },
       });
@@ -995,6 +1145,7 @@ export async function refreshEstimatePrices(actor: Actor, versionId: string) {
               versionId: draft.id,
               sectionId: copySection.id,
               scopeItemId: line.scopeItemId,
+              productName: line.productName,
               description: line.description,
               quantity: line.quantity,
               unit: line.unit,
@@ -1012,6 +1163,8 @@ export async function refreshEstimatePrices(actor: Actor, versionId: string) {
               optional: line.optional,
               selected: line.selected,
               requiresReview: line.requiresReview,
+              rateSource: line.rateSource,
+              contractorEdited: line.contractorEdited,
               sortOrder: line.sortOrder,
             },
           });
@@ -1022,7 +1175,7 @@ export async function refreshEstimatePrices(actor: Actor, versionId: string) {
       where: { organizationId: actor.organizationId, versionId: draft.id },
     });
     for (const line of lines) {
-      if (!line.priceBookItemId) {
+      if (!line.priceBookItemId || line.rateSource === "MANUAL" || line.contractorEdited) {
         continue;
       }
       const fresh = await snapshotForItem(
@@ -1050,12 +1203,14 @@ export async function updateEstimateLine(
   actor: Actor,
   input: {
     id: string;
+    productName?: string;
     description: string;
     quantity: string;
     unit: string;
     selected: boolean;
     optional: boolean;
     priceBookItemId: string | null;
+    unitPrice?: string | null;
     discountKind: "percent" | "fixed" | null;
     discountValue: string | null;
   },
@@ -1073,10 +1228,15 @@ export async function updateEstimateLine(
       input.priceBookItemId === line.priceBookItemId
         ? null
         : await snapshotForItem(tx, actor.organizationId, input.priceBookItemId, false);
+    const manualPrice =
+      input.unitPrice !== undefined &&
+      input.unitPrice !== null &&
+      (line.unitPrice === null || !moneyEqual(input.unitPrice, line.unitPrice.toString()));
     await tx.estimateLineItem.update({
       where: { id: line.id },
       data: {
         ...(snapshot ?? {}),
+        productName: input.productName ?? line.productName,
         description: input.description,
         quantity: input.quantity,
         unit: input.unit,
@@ -1089,7 +1249,22 @@ export async function updateEstimateLine(
               ? "FIXED"
               : null,
         discountValue: input.discountValue,
-        requiresReview: snapshot ? snapshot.requiresReview : line.requiresReview,
+        contractorEdited: true,
+        ...(manualPrice
+          ? {
+              priceBookItemId: null,
+              priceBookItemVersionId: null,
+              unitCost: "0",
+              unitPrice: input.unitPrice,
+              pricingMethod: "UNIT",
+              markupRate: null,
+              marginRate: null,
+              rateSource: "MANUAL",
+              requiresReview: false,
+            }
+          : {
+              requiresReview: snapshot ? snapshot.requiresReview : line.requiresReview,
+            }),
       },
     });
     await reprice(tx, actor.organizationId, line.versionId);
@@ -1132,10 +1307,12 @@ export async function addEstimateLine(
         organizationId: actor.organizationId,
         versionId: input.versionId,
         sectionId: section.id,
+        productName: input.description,
         description: input.description,
         quantity: input.quantity,
         ...snapshot,
         unit: input.unit,
+        contractorEdited: true,
         sortOrder: 1000,
       },
     });
@@ -1169,6 +1346,79 @@ export async function addEstimateAdjustment(
       },
     });
     await reprice(tx, actor.organizationId, input.versionId);
+  });
+}
+
+export async function removeEstimateLine(actor: Actor, id: string) {
+  assertEdit(actor);
+  const line = await getDb().estimateLineItem.findFirst({
+    where: { id, organizationId: actor.organizationId },
+  });
+  if (!line) {
+    notFound();
+  }
+  await draftOrReject(actor.organizationId, line.versionId);
+  await getDb().$transaction(async (tx) => {
+    if (line.scopeItemId) {
+      await tx.scopeItem.updateMany({
+        where: { id: line.scopeItemId, organizationId: actor.organizationId },
+        data: { reviewState: "REJECTED", requiresReview: false },
+      });
+    }
+    await tx.estimateLineItem.delete({ where: { id: line.id } });
+    await reprice(tx, actor.organizationId, line.versionId);
+  });
+}
+
+export async function setEstimateFinishTier(
+  actor: Actor,
+  versionId: string,
+  finishTier: "standard" | "high_end",
+) {
+  assertEdit(actor);
+  const version = await draftOrReject(actor.organizationId, versionId);
+  const estimate = await getDb().estimate.findFirst({
+    where: { id: version.estimateId, organizationId: actor.organizationId },
+  });
+  if (!estimate) {
+    notFound();
+  }
+  await getDb().$transaction(async (tx) => {
+    await tx.estimateVersion.update({
+      where: { id: version.id },
+      data: { finishTier: finishTierToDb(finishTier) },
+    });
+    const scopes = await tx.scope.findMany({
+      where: {
+        organizationId: actor.organizationId,
+        walkthrough: { projectId: estimate.projectId, organizationId: actor.organizationId },
+      },
+    });
+    const merged = scopes
+      .map((scope) => readStoredRates(scope.regionalRates))
+      .filter((rates): rates is NonNullable<typeof rates> => rates !== null)
+      .reduce<ReturnType<typeof readStoredRates>>((current, rates) => {
+        if (!current) return rates;
+        return { ...rates, items: [...current.items, ...rates.items] };
+      }, null);
+    const lines = await tx.estimateLineItem.findMany({
+      where: {
+        organizationId: actor.organizationId,
+        versionId: version.id,
+        rateSource: "REGIONAL",
+        contractorEdited: false,
+      },
+    });
+    for (const line of lines) {
+      if (!line.scopeItemId) continue;
+      const regional = regionalUnitPrice(merged, line.scopeItemId, finishTier);
+      if (!regional) continue;
+      await tx.estimateLineItem.update({
+        where: { id: line.id },
+        data: { unitPrice: regional.unitPrice, unit: line.unit || regional.unit },
+      });
+    }
+    await reprice(tx, actor.organizationId, version.id);
   });
 }
 

@@ -15,6 +15,8 @@ const identity = {
   entityId: idSchema,
 };
 
+const optionalAddressPart = z.string().trim().max(200).optional();
+
 export const syncPushSchema = z.discriminatedUnion("operationType", [
   z.object({
     operationType: z.literal("project.draft"),
@@ -22,6 +24,20 @@ export const syncPushSchema = z.discriminatedUnion("operationType", [
     customerId: idSchema,
     propertyId: idSchema,
     name: z.string().trim().min(1).max(200),
+    line1: optionalAddressPart,
+    city: optionalAddressPart,
+    region: optionalAddressPart,
+    postalCode: optionalAddressPart,
+  }),
+  z.object({
+    operationType: z.literal("property.address"),
+    ...identity,
+    projectId: idSchema,
+    name: z.string().trim().min(1).max(200),
+    line1: z.string().trim().max(200),
+    city: z.string().trim().max(200),
+    region: z.string().trim().max(200),
+    postalCode: z.string().trim().max(200),
   }),
   z.object({
     operationType: z.literal("area.local"),

@@ -45,18 +45,53 @@ async function requireArea(
   }
 }
 
+const placeholderAddress = "Address to be added";
+const pendingCustomer = "Address pending";
+
+function cleanAddressPart(value: string | undefined): string {
+  return value?.trim() ?? "";
+}
+
+function draftAddress(input: {
+  line1?: string;
+  city?: string;
+  region?: string;
+  postalCode?: string;
+}) {
+  const line1 = cleanAddressPart(input.line1);
+  const city = cleanAddressPart(input.city);
+  const region = cleanAddressPart(input.region);
+  const postalCode = cleanAddressPart(input.postalCode);
+  const street = line1 && line1 !== placeholderAddress ? line1 : "";
+  const real = Boolean(street || city || region || postalCode);
+  const label = [street, city, region, postalCode].filter(Boolean).join(", ");
+  return {
+    real,
+    line1: street || placeholderAddress,
+    city,
+    region,
+    postalCode,
+    label,
+  };
+}
+
+function captureCustomerName(current: string, previousLabel: string, nextLabel: string): string {
+  if (
+    current === pendingCustomer ||
+    current === "Customer to be added" ||
+    current === previousLabel
+  ) {
+    return nextLabel || pendingCustomer;
+  }
+  return current;
+}
+
 async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<void> {
   const organizationId = actor.organizationId;
 
   if (input.operationType === "project.draft") {
-    // A phone can start a visit before anyone has typed customer or address details. That is a
-    // project create, so it needs the same permission as creating one on the web.
-    if (!roleHasPermission(actor.role, "project:create")) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "You do not have permission to do that.",
-      });
-    }
+    // Capture starts a job from the phone. Anyone who can record can create that draft.
+    assertCapture(actor);
     const existing = await tx.project.findUnique({ where: { id: input.entityId } });
     if (existing) {
       if (existing.organizationId !== organizationId) {
@@ -80,12 +115,14 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
     ) {
       notFound();
     }
+    const address = draftAddress(input);
+    const identity = address.label || input.name;
     if (!customer) {
       await tx.customer.create({
         data: {
           id: input.customerId,
           organizationId,
-          displayName: "Customer to be added",
+          displayName: address.label || pendingCustomer,
         },
       });
     }
@@ -95,11 +132,11 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
           id: input.propertyId,
           organizationId,
           customerId: input.customerId,
-          name: input.name,
-          line1: "Address to be added",
-          city: "",
-          region: "",
-          postalCode: "",
+          name: identity,
+          line1: address.line1,
+          city: address.city,
+          region: address.region,
+          postalCode: address.postalCode,
         },
       });
     }
@@ -109,7 +146,56 @@ async function applyOperation(tx: Tx, actor: Actor, input: SyncPush): Promise<vo
         organizationId,
         customerId: input.customerId,
         propertyId: input.propertyId,
-        name: input.name,
+        name: identity,
+      },
+    });
+    return;
+  }
+
+  if (input.operationType === "property.address") {
+    assertCapture(actor);
+    const project = await tx.project.findFirst({
+      where: { id: input.projectId, organizationId, archivedAt: null },
+      include: { property: true, customer: true },
+    });
+    if (!project || project.propertyId !== input.entityId) {
+      notFound();
+    }
+    const address = draftAddress(input);
+    if (!address.real) {
+      badRequest("Enter a job address.");
+    }
+    const previousLabel = [
+      project.property.line1 === placeholderAddress ? "" : project.property.line1,
+      project.property.city,
+      project.property.region,
+      project.property.postalCode,
+    ]
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(", ");
+    await tx.property.update({
+      where: { id: project.propertyId },
+      data: {
+        name: address.label || input.name,
+        line1: address.line1,
+        city: address.city,
+        region: address.region,
+        postalCode: address.postalCode,
+      },
+    });
+    await tx.project.update({
+      where: { id: project.id },
+      data: { name: address.label || input.name },
+    });
+    await tx.customer.update({
+      where: { id: project.customerId },
+      data: {
+        displayName: captureCustomerName(
+          project.customer.displayName,
+          previousLabel || project.name,
+          address.label,
+        ),
       },
     });
     return;
@@ -477,6 +563,16 @@ export async function pushSync(actor: Actor, input: SyncPush): Promise<SyncResul
       actorUserId: actor.userId,
       action: "project.draft",
       resourceType: "Project",
+      resourceId: input.entityId,
+    });
+  }
+
+  if (input.operationType === "property.address") {
+    await writeAudit({
+      organizationId: actor.organizationId,
+      actorUserId: actor.userId,
+      action: "property.address",
+      resourceType: "Property",
       resourceId: input.entityId,
     });
   }

@@ -488,6 +488,9 @@ function profileFields(workspace: WorkspaceCurrent) {
   return {
     legalName: workspace.branding?.legalName ?? "",
     currencyCode: workspace.currencyCode,
+    serviceCity: workspace.serviceCity ?? "",
+    serviceRegion: workspace.serviceRegion ?? "",
+    servicePostalCode: workspace.servicePostalCode ?? "",
     phone: workspace.branding?.phone ?? "",
     email: workspace.branding?.email ?? "",
     website: workspace.branding?.website ?? "",
@@ -530,6 +533,9 @@ function ProfileSheet({
       autoCapitalize: "characters",
       helper: "Three letters, for example USD.",
     },
+    { key: "serviceCity", label: "Service city", autoCapitalize: "words" },
+    { key: "serviceRegion", label: "Service state or region", autoCapitalize: "characters" },
+    { key: "servicePostalCode", label: "Service postal code" },
     { key: "phone", label: "Phone", keyboardType: "phone-pad" },
     {
       key: "email",

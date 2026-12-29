@@ -83,6 +83,13 @@ const config: ExpoConfig = {
     ],
     "expo-sqlite",
     "expo-video",
+    [
+      "expo-location",
+      {
+        locationWhenInUsePermission:
+          "ScopeSnap uses your location to fill in the job address when you start a walkthrough.",
+      },
+    ],
   ],
   experiments: {
     typedRoutes: true,

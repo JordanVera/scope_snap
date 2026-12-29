@@ -68,7 +68,7 @@ function CompanyHome({ orgId, sessionId }: { orgId: string; sessionId: string })
           detail={
             open
               ? "Pick up where you left off. Evidence already saved stays on this phone."
-              : "Choose a project to record video, photos, and field notes."
+              : "Record a walkthrough or upload photos and video. The job address comes from where you are."
           }
         />
         <Button

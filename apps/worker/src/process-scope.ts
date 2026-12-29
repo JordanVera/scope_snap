@@ -17,10 +17,13 @@ import {
   imageCap,
   inputHash,
   knownArea,
+  mockRates,
   mockRooms,
   mockTranscript,
   normalizeRooms,
   observePrompt,
+  parseRatesOutput,
+  ratesPrompt,
   packetIds,
   parseRanges,
   phraseList,
@@ -43,12 +46,16 @@ import {
   groundCites,
   observationOutputSchema,
   questionOutputSchema,
+  ratesOutputSchema,
   roomOutputSchema,
   scopeOutputSchema,
 } from "@scopesnap/ai";
 import {
   acceptProposedRooms,
   buildEstimateDraft,
+  companyMatchLists,
+  matchCompanyItem,
+  resolveRateLocation,
   deletedEvidenceCite,
   errorName,
   lockEvidenceRevision,
@@ -71,6 +78,7 @@ const stageEnum = {
   scope: "SCOPE",
   clarify: "CLARIFY",
   gaps: "GAPS",
+  rates: "RATES",
   checks: "CHECKS",
 } as const;
 
@@ -433,6 +441,17 @@ export async function processScope(job: {
       if (failed && failed.status === "rejected") {
         throw failed.reason;
       }
+    }
+    if (stages.has("rates")) {
+      await runRates({
+        payload,
+        runId: run.id,
+        packet,
+        mock,
+        provider,
+        models,
+        byok,
+      });
     }
     if (stages.has("checks")) {
       await runChecks({ payload, runId: run.id, packet });
@@ -2029,6 +2048,182 @@ async function runGaps(input: {
         runId: input.runId,
         generation: input.payload.generation,
         stage: "gaps",
+        errorName: errorName(error),
+      },
+      "warn",
+    );
+    throw error;
+  }
+}
+
+async function runRates(input: {
+  payload: ScopeGeneration;
+  runId: string;
+  packet: EvidencePacket;
+  mock: boolean;
+  provider: ReturnType<typeof createGatewayStructured> | null;
+  models: { generatorModelId: string; fallbackModelId: string };
+  byok: Record<string, { apiKey: string }[]> | undefined;
+}): Promise<void> {
+  const db = getDb();
+  const walkthrough = await db.walkthrough.findFirst({
+    where: {
+      id: input.payload.walkthroughId,
+      organizationId: input.payload.organizationId,
+    },
+    include: { project: { include: { property: true } } },
+  });
+  const settings = await db.organizationSettings.findFirst({
+    where: { organizationId: input.payload.organizationId },
+  });
+  const location = resolveRateLocation(walkthrough?.project.property ?? null, settings);
+  const items = await db.scopeItem.findMany({
+    where: {
+      organizationId: input.payload.organizationId,
+      reviewState: { in: ["SUGGESTED", "APPROVED", "EDITED"] },
+      scope: { walkthroughId: input.payload.walkthroughId },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  const lists = await companyMatchLists(input.payload.organizationId);
+  const unmatched = items.filter((item) => {
+    const match = matchCompanyItem({
+      query: item.title,
+      selectedItemId: null,
+      items: lists.items,
+      synonyms: lists.synonyms,
+      history: lists.history,
+      embeddingItemId: null,
+    });
+    return match.kind === "unpriced" || match.kind === "suggestion";
+  });
+  const observations = await db.extractedObservation.findMany({
+    where: {
+      organizationId: input.payload.organizationId,
+      walkthroughId: input.payload.walkthroughId,
+    },
+    select: { body: true },
+    take: 24,
+  });
+  const hash = inputHash({
+    stage: "rates",
+    locality: location?.locality ?? null,
+    items: unmatched.map((item) => ({
+      id: item.id,
+      title: item.title,
+      unit: item.unit,
+      quantity: item.quantity?.toString() ?? null,
+    })),
+  });
+  const stage = await stageRow({
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+    runId: input.runId,
+    scopeKey: walkthroughScopeKey,
+    stage: "rates",
+    generation: input.payload.generation,
+    nextHash: hash,
+  });
+  if (stage.skip) {
+    return;
+  }
+  logPipeline("scope.stage.start", {
+    organizationId: input.payload.organizationId,
+    walkthroughId: input.payload.walkthroughId,
+    runId: input.runId,
+    generation: input.payload.generation,
+    stage: "rates",
+    itemCount: unmatched.length,
+  });
+  try {
+    const prompt = ratesPrompt({
+      locality: location?.locality ?? null,
+      items: unmatched.map((item) => ({
+        id: item.id,
+        title: item.title,
+        detail: item.detail,
+        unit: item.unit,
+        quantity: item.quantity?.toString() ?? null,
+      })),
+      finishNotes: observations.map((row) => row.body),
+    });
+    let rates = input.mock
+      ? mockRates(
+          unmatched.map((item) => ({ id: item.id, unit: item.unit })),
+          location?.locality ?? null,
+        )
+      : parseRatesOutput({
+          finishTier: "standard",
+          locality: location?.locality ?? null,
+          items: [],
+        });
+    let modelId = input.mock ? "mock" : input.models.generatorModelId;
+    let tokensIn = 0;
+    let tokensOut = 0;
+    if (!input.mock && input.provider && unmatched.length > 0 && location) {
+      const live = await input.provider.generate({
+        model: input.models.generatorModelId,
+        fallbackModel: input.models.fallbackModelId,
+        schema: ratesOutputSchema,
+        system: prompt.system,
+        user: prompt.user,
+        byok: input.byok,
+      });
+      modelId = live.usage.modelId;
+      tokensIn = live.usage.inputTokens;
+      tokensOut = live.usage.outputTokens;
+      const known = new Set(unmatched.map((item) => item.id));
+      rates = parseRatesOutput({
+        ...live.value,
+        items: live.value.items.filter((item) => known.has(item.scopeItemId)),
+      });
+    }
+    await withCurrentRevision(input.payload, async (tx) => {
+      const scopeId = await ensureScope(
+        tx,
+        input.payload.organizationId,
+        input.payload.walkthroughId,
+        input.mock,
+      );
+      await tx.scope.update({
+        where: { id: scopeId },
+        data: {
+          finishTier: rates.finishTier === "high_end" ? "HIGH_END" : "STANDARD",
+          rateLocality: rates.locality,
+          regionalRates: rates,
+        },
+      });
+      await finishStage(
+        {
+          id: stage.id,
+          modelId,
+          inputTokens: tokensIn,
+          outputTokens: tokensOut,
+        },
+        tx,
+      );
+    });
+    logPipeline("scope.stage.succeed", {
+      organizationId: input.payload.organizationId,
+      walkthroughId: input.payload.walkthroughId,
+      runId: input.runId,
+      generation: input.payload.generation,
+      stage: "rates",
+      modelId,
+      inputTokens: tokensIn,
+      outputTokens: tokensOut,
+      itemCount: rates.items.length,
+    });
+  } catch (error) {
+    await failStage(stage.id, error);
+    logPipeline(
+      "scope.stage.fail",
+      {
+        organizationId: input.payload.organizationId,
+        walkthroughId: input.payload.walkthroughId,
+        runId: input.runId,
+        generation: input.payload.generation,
+        stage: "rates",
         errorName: errorName(error),
       },
       "warn",

@@ -30,7 +30,7 @@ Not run: a live R2 bucket, a Trigger.dev deploy, and playback on a physical phon
 
 ## Phase 5 — AI scope
 
-In the repo. Transcription, observations, scope, evidence links, follow-up questions, gap suggestions, and the review screens. Suggestions stay suggestions until a person approves them. A succeeded stage is skipped on retry. Empty gateway credentials use the labeled mock, which has no prices. A live model call was not run.
+In the repo. Transcription, observations, scope, evidence links, follow-up questions, gap suggestions, regional rates, and the review screens. Generated scope becomes draft estimate lines. Saving a version confirms the draft. A succeeded stage is skipped on retry. Empty gateway credentials use the labeled mock, which has no prices. A live model call was not run.
 
 ## Phase 6 — Price book and estimates
 
@@ -38,9 +38,9 @@ In the repo. Company price book, CSV preview and commit, match order, the decima
 
 ## Phase 6.5 — One-video flow
 
-In the repo, as code and unit tests only. One tap starts a walkthrough, with an optional address label and a draft project made offline (`project.draft` sync op). After evidence is submitted, the pipeline starts by itself, detects rooms from photos and video frames, accepts those rooms, and drafts scope per room. Room editing is not part of this flow. The draft estimate is built from suggested scope and labeled unapproved until items are approved. Details are in [AI-PIPELINE.md](AI-PIPELINE.md).
+In the repo, as code and unit tests only. Mobile Capture starts a walkthrough or an upload with no project step. The phone fills the job address from the current location when it can, and a draft job is made offline (`project.draft` sync op). After evidence is submitted, the pipeline starts by itself, detects rooms from photos and video frames, accepts those rooms, and drafts an itemized estimate per room. Room editing is not part of this flow. Generated lines are included in the draft total. The contractor edits, removes, or reprices lines. Details are in [AI-PIPELINE.md](AI-PIPELINE.md).
 
-The local development database accepted migration `20261222000000_unapproved_estimate_lines`. Not run: a live model call, a Trigger.dev deploy, and a device check. A live on-device "Got it, kitchen" acknowledgement during recording is not built. Rooms appear after upload.
+The local development database accepted migration `20261228220000_auto_estimate_rates`. Not run: a live model call, a Trigger.dev deploy, and a device check. A live on-device "Got it, kitchen" acknowledgement during recording is not built. Rooms appear after upload.
 
 ## Phase 7 — Proposals
 

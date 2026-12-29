@@ -30,7 +30,8 @@ export { createGatewayStructured, createGatewayTranscription } from "./gateway";
 export { phraseList, tradeGlossary } from "./glossary";
 export { citeCount, groundCites, knownArea } from "./grounding";
 export { inputHash } from "./hash";
-export { mockGaps, mockObservations, mockQuestions, mockScope, mockTranscript } from "./mock";
+export { mockGaps, mockObservations, mockQuestions, mockRates, mockScope, mockTranscript } from "./mock";
+export { parseRatesOutput, unitPriceForTier } from "./rates";
 export { packetIds } from "./packet";
 export type {
   EvidencePacket,
@@ -40,7 +41,7 @@ export type {
   PacketMeasurement,
   PacketSegment,
 } from "./packet";
-export { gapPrompt, observePrompt, questionPrompt, roomsPrompt, scopePrompt, verifierPrompt } from "./prompts";
+export { gapPrompt, observePrompt, questionPrompt, ratesPrompt, roomsPrompt, scopePrompt, verifierPrompt } from "./prompts";
 export {
   assignSegmentAreas,
   maxRooms,
@@ -60,6 +61,7 @@ export {
   gapOutputSchema,
   observationOutputSchema,
   questionOutputSchema,
+  ratesOutputSchema,
   roomOutputSchema,
   scopeOutputSchema,
   verifierOutputSchema,
@@ -69,6 +71,7 @@ export type {
   GapOutput,
   ObservationOutput,
   QuestionOutput,
+  RatesOutput,
   RoomOutput,
   ScopeOutput,
   VerifierOutput,

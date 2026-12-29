@@ -309,14 +309,6 @@ export function IPhoneEvidenceReview({
           isCurrentCompany={isCurrentCompany}
           onRefresh={() => setPollKey((value) => value + 1)}
         />
-        <Button
-          label="Project details"
-          variant="secondary"
-          onPress={() => router.push({
-            pathname: "/projects/[projectId]",
-            params: { projectId: walkthrough.projectId },
-          })}
-        />
       </Screen>
     );
   }

@@ -88,7 +88,7 @@ export function ScopeReviewPanel({ review }: { review: ScopeReview }) {
             </button>
           </div>
         ) : (
-          <p className="text-muted mt-4 text-sm">An estimator approves suggestions. This role can read the scope.</p>
+          <p className="text-muted mt-4 text-sm">An estimator edits the draft estimate. This role can read the scope.</p>
         )}
         {message ? <p className="mt-3 text-sm">{message}</p> : null}
       </div>
@@ -152,7 +152,7 @@ export function ScopeReviewPanel({ review }: { review: ScopeReview }) {
 
       <section>
         <h2 className="text-2xl font-semibold">Scope</h2>
-        {review.sections.length === 0 ? <p className="text-muted mt-4">No scope lines yet. Suggestions stay suggestions until someone approves them.</p> : null}
+        {review.sections.length === 0 ? <p className="text-muted mt-4">No scope lines yet. The draft estimate is built from generated scope.</p> : null}
         {review.sections.map((section) => (
           <div key={section.id} className="mt-6">
             <h3 className="text-lg font-semibold">{section.name}</h3>
@@ -173,11 +173,11 @@ export function ScopeReviewPanel({ review }: { review: ScopeReview }) {
                   ) : null}
                   {review.canEdit ? (
                     <div className="mt-3 flex gap-3">
-                      <button type="button" className="text-primary min-h-12" disabled={pending} onClick={() => void run(() => webApi.scope.approveItem.mutate({ id: item.id }))}>
-                        Approve
-                      </button>
+                      <Link href={`/app/projects/${review.projectId}/estimate`} className="text-primary inline-flex min-h-12 items-center">
+                        Edit estimate
+                      </Link>
                       <button type="button" className="min-h-12" disabled={pending} onClick={() => void run(() => webApi.scope.rejectItem.mutate({ id: item.id }))}>
-                        Reject
+                        Remove from estimate
                       </button>
                     </div>
                   ) : null}

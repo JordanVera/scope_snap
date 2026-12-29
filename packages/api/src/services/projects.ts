@@ -3,6 +3,7 @@ import { getDb } from "@scopesnap/db";
 import { assignmentSchema, projectDetailSchema, projectListItemSchema } from "@scopesnap/validators";
 import type { Actor } from "./records";
 import { isUniqueViolation, iso, mapCustomer, mapProperty, notFound } from "./records";
+import { formatPropertyAddress } from "./regional-rates";
 import { touchAudit } from "./workspace";
 
 async function loadProject(actor: Actor, id: string) {
@@ -74,6 +75,7 @@ export async function listProjects(actor: Actor) {
       customerName: row.customer.displayName,
       propertyId: row.propertyId,
       propertyName: row.property.name,
+      propertyAddress: formatPropertyAddress(row.property),
       updatedAt: iso(row.updatedAt),
     }),
   );

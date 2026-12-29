@@ -1,6 +1,7 @@
 import { roleHasPermission } from "@scopesnap/auth";
 import {
   estimateAdjustmentSchema,
+  estimateFinishTierSchema,
   estimateLineCreateSchema,
   estimateLineUpdateSchema,
   estimateProjectSchema,
@@ -20,7 +21,9 @@ import {
   getEstimate,
   refreshEstimatePrices,
   removeEstimateAdjustment,
+  removeEstimateLine,
   saveEstimateVersion,
+  setEstimateFinishTier,
   updateEstimateLine,
 } from "../services/estimate";
 import {
@@ -109,6 +112,12 @@ export const estimatesRouter = router({
   ),
   addLine: estimateRead.input(estimateLineCreateSchema).mutation(({ ctx, input }) =>
     addEstimateLine(actorOf(ctx), input),
+  ),
+  removeLine: estimateRead.input(idInputSchema).mutation(({ ctx, input }) =>
+    removeEstimateLine(actorOf(ctx), input.id),
+  ),
+  setFinishTier: estimateRead.input(estimateFinishTierSchema).mutation(({ ctx, input }) =>
+    setEstimateFinishTier(actorOf(ctx), input.versionId, input.finishTier),
   ),
   addSection: estimateRead.input(estimateSectionSchema).mutation(({ ctx, input }) =>
     addEstimateSection(actorOf(ctx), input.versionId, input.name),

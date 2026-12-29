@@ -13,7 +13,7 @@ The phone is the system of record until the server confirms the upload.
 
 ## Works offline
 
-Draft projects, previously synced projects already on the device, areas, walkthroughs, video segments, photos, voice notes, text notes, measurements, room transitions, and local review.
+Draft jobs started from Capture, previously synced jobs already on the device, areas, walkthroughs, video segments, photos, voice notes, text notes, measurements, room transitions, and local review. Location can be read offline. Reverse geocoding usually needs a network and never blocks capture.
 
 AI processing and proposal publishing require a network. The UI must say that.
 
@@ -36,7 +36,7 @@ Each operation stores:
 
 Statuses: local only, pending synchronization, synchronizing, uploaded, processing, synchronized, failed, requires attention.
 
-Implemented order: project draft, area, walkthrough, segment metadata, entry metadata, then bytes. An operation waits until each dependency that exists in the outbox has its metadata ready. A one-tap walkthrough with no project creates a draft customer, property, and project from ids made on the phone (`project.draft`, needs `project:create`). Other customers, properties, and projects are created online and are not outbox rows. After a visit has nothing left to upload, the phone tells the server once (`walkthroughs.uploadsComplete`), which lets the AI pipeline start. Bytes go direct to object storage. A byte row stays synchronizing until the complete-upload call succeeds, then processing until required stages succeed. Metadata-only rows become synchronized when the server accepts them.
+Implemented order: project draft, property address, area, walkthrough, segment metadata, entry metadata, then bytes. An operation waits until each dependency that exists in the outbox has its metadata ready. Capture starts a draft customer, property, and project from ids made on the phone (`project.draft`, needs `walkthrough:capture`). The phone fills the property address from the current location when it can. If the address arrives after the draft has synced, `property.address` updates that property. A missing address keeps `"Address to be added"` so regional pricing can fall back to the company service area. Other customers, properties, and projects are created online on the web and are not outbox rows. After a visit has nothing left to upload, the phone tells the server once (`walkthroughs.uploadsComplete`), which lets the AI pipeline start. Bytes go direct to object storage. A byte row stays synchronizing until the complete-upload call succeeds, then processing until required stages succeed. Metadata-only rows become synchronized when the server accepts them.
 
 After 8 attempts the row is `requires_attention`. Backoff is exponential with jitter. `UNAUTHORIZED` and missing storage configuration pause the queue and do not burn an attempt. A mismatched active organization is skipped and is not retargeted.
 

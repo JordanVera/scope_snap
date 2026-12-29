@@ -19,7 +19,9 @@ Company procedures reject a missing membership with `PRECONDITION_FAILED` and re
 
 Outbox tests order area and walkthrough ahead of a segment whose walkthrough is not ready, reject a mismatched organization, and cap retries. Storage tests reject an oversize upload and expire a fake part URL. Worker tests skip a stage that already succeeded and do not spawn FFmpeg. Postgres tests replay one idempotency key, forbid a viewer, and keep a second company from reading or completing the first company’s upload.
 
-Capture decisions reject a cache path, accept a document-directory path only after the row commits, turn a recording-time photo intent into a bookmark, reject a measurement of `1e2`, and keep committed segments when an unfinished recording is dropped. Those tests do not open a camera.
+Capture decisions reject a cache path, accept a document-directory path only after the row commits, turn a recording-time photo intent into a bookmark, reject a measurement of `1e2`, and keep committed segments when an unfinished recording is dropped. Address formatting tests turn reverse-geocode parts into a job address and still allow capture when geocode returns nothing. Those tests do not open a camera or read a device location.
+
+Postgres tests write a capture draft with an address, keep `"Address to be added"` when none arrived, accept a later `property.address` correction, let a field technician start a capture draft, refuse a viewer, and keep another company from writing the address.
 
 ## Physical device check
 
@@ -40,10 +42,10 @@ Do not claim this passed until it is done on a device. Upload, local playback, a
 
 Use an iPhone development build that includes `expo-image-manipulator` (rebuild older installs).
 
-- Open **New Project** and, separately, choose a saved project in **Estimates**. Confirm both show only Evidence, and the empty draft cannot be submitted.
+- Open **Capture**, confirm Record walkthrough and Upload video or photos are available with no project form, and confirm Estimates lists saved jobs by address.
 - Import a HEIC photo, a screenshot, and a video in one selection. Record a clip and confirm stopping returns to the same grid. Check thumbnails, video durations, previews, and the bottom Submit button.
 - Remove a mixed batch and confirm the originals remain in Apple Photos. Reopen the draft offline and verify that the remaining items are still there.
-- Submit and reconnect. Check the six-step loader and confirm scope and the unapproved estimate only appear after processing. From submitted Evidence, remove an item and resubmit; verify it is absent on a second device and that a saved estimate version is unchanged.
+- Submit and reconnect. Check the six-step loader and confirm the draft estimate only appears after processing. From submitted Evidence, remove an item and resubmit; verify it is absent on a second device and that a saved estimate version is unchanged.
 
 ## Phase 1 manual checks
 

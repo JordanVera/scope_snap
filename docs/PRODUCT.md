@@ -1,6 +1,6 @@
 # Product
 
-**Status:** Vision and scope are decided. Accounts, companies, customers, properties, nested areas, projects, and assignments run on mobile and web. Walkthrough capture syncs when storage is configured. Estimates and proposals are not implemented. A device check of recording and playback has not been run.
+**Status:** Vision and scope are decided. Accounts, companies, customers, properties, nested areas, projects, and assignments run on web. Mobile capture starts a job from Record or Upload and identifies it by address. Walkthrough capture syncs when storage is configured. A finished video drafts an itemized estimate the contractor can edit, remove, or reprice. Proposals are not implemented. A device check of recording and playback has not been run.
 
 ## Promise
 
@@ -18,7 +18,7 @@ Owner-operated crews and companies with several estimators. Residential remodels
 
 ## What the contractor controls
 
-AI is an estimating assistant. It does not set the price, certify structure, or decide code compliance. Suggested scope stays suggested until someone on the company approves it. Published proposal versions stay immutable.
+AI is an estimating assistant. It does not certify structure or decide code compliance. A finished walkthrough produces a draft itemized estimate. The contractor edits, removes, or reprices lines, then saves a version. Published proposal versions stay immutable.
 
 ## Competitive focus
 

@@ -24,6 +24,9 @@ export async function getWorkspace(actor: Actor) {
     name: organization.name,
     role: actor.role,
     currencyCode: organization.settings?.currencyCode ?? "USD",
+    serviceCity: organization.settings?.serviceCity ?? null,
+    serviceRegion: organization.settings?.serviceRegion ?? null,
+    servicePostalCode: organization.settings?.servicePostalCode ?? null,
     branding: organization.branding
       ? {
           legalName: organization.branding.legalName,
@@ -55,8 +58,16 @@ export async function updateWorkspaceSettings(actor: Actor, input: WorkspaceUpda
         id: createId(),
         organizationId: actor.organizationId,
         currencyCode: input.currencyCode,
+        serviceCity: input.serviceCity ?? null,
+        serviceRegion: input.serviceRegion ?? null,
+        servicePostalCode: input.servicePostalCode ?? null,
       },
-      update: { currencyCode: input.currencyCode },
+      update: {
+        currencyCode: input.currencyCode,
+        serviceCity: input.serviceCity ?? null,
+        serviceRegion: input.serviceRegion ?? null,
+        servicePostalCode: input.servicePostalCode ?? null,
+      },
     });
     const branding = await tx.organizationBranding.upsert({
       where: { organizationId: actor.organizationId },

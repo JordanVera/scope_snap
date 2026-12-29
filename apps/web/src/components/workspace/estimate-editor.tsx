@@ -3,7 +3,7 @@
 import type { EstimateView } from "@scopesnap/validators";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { errorMessage, webApi } from "@/lib/api";
 
 type CatalogItem = {
@@ -63,6 +63,16 @@ export function EstimateEditor({
             Save version
           </button>
         ) : null}
+        {draft && version ? (
+          <>
+            <button className={button} disabled={pending || version.finishTier === "standard"} type="button" onClick={() => void run(() => webApi.estimates.setFinishTier.mutate({ versionId: version.id, finishTier: "standard" }))}>
+              Standard rates
+            </button>
+            <button className={button} disabled={pending || version.finishTier === "high_end"} type="button" onClick={() => void run(() => webApi.estimates.setFinishTier.mutate({ versionId: version.id, finishTier: "high_end" }))}>
+              High-end rates
+            </button>
+          </>
+        ) : null}
       </div>
       <div className="flex flex-wrap gap-3 text-sm">
         {estimate.versions.map((entry) => (
@@ -71,24 +81,70 @@ export function EstimateEditor({
           </Link>
         ))}
       </div>
-      {!version ? <p className="text-muted text-sm">No estimate yet. A draft appears after scope is generated. Suggested lines stay unapproved until you approve them.</p> : null}
+      {!version ? <p className="text-muted text-sm">No estimate yet. A draft appears after the video is processed.</p> : null}
       {version ? (
         <div className="grid gap-6">
-          <p className="text-sm">
-            Version {version.number} · {version.status}
-          </p>
+          <section className="border-border grid gap-2 rounded-md border px-4 py-4">
+            <p className="text-sm">Quote #{version.number}</p>
+            <h2 className="text-2xl font-semibold">{estimate.customerName || "Customer"}</h2>
+            {estimate.propertyAddress ? <p>{estimate.propertyAddress}</p> : null}
+            <p className="text-muted text-sm">{new Date(version.createdAt).toLocaleDateString("en-US")}</p>
+            <p className="numeric text-xl">Total {version.total}</p>
+            {estimate.companyName ? (
+              <p className="text-muted text-sm">
+                {[estimate.companyName, estimate.companyPhone, estimate.companyEmail, estimate.companyWebsite].filter(Boolean).join(" · ")}
+              </p>
+            ) : null}
+            {estimate.needsLocation ? (
+              <p className="text-sm">Add a job address or company service area to price unmatched lines.</p>
+            ) : version.rateLocality ? (
+              <p className="text-muted text-sm">Regional rates for {version.rateLocality} · {version.finishTier === "high_end" ? "High end" : "Standard"}</p>
+            ) : null}
+          </section>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-border border-b">
+                  <th className="py-2 pr-3">Product/Service</th>
+                  <th className="py-2 pr-3">Description</th>
+                  <th className="py-2 pr-3">Qty.</th>
+                  <th className="py-2 pr-3">Unit Price</th>
+                  <th className="py-2">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {version.sections.map((section) => (
+                  <Fragment key={section.id}>
+                    <tr>
+                      <td className="pt-4 pb-2 font-semibold" colSpan={5}>— {section.name.toUpperCase()} —</td>
+                    </tr>
+                    {version.lines.filter((line) => line.sectionId === section.id).map((line) => (
+                      <tr key={line.id} className="border-border border-b align-top">
+                        <td className="py-2 pr-3">{line.productName}</td>
+                        <td className="py-2 pr-3">{line.description}</td>
+                        <td className="numeric py-2 pr-3">{line.quantity}</td>
+                        <td className="numeric py-2 pr-3">{line.unitPrice ?? "—"}</td>
+                        <td className="numeric py-2">{line.customerAmount ?? "Needs a price"}</td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {version.sections.map((section) => (
             <section key={section.id} className="grid gap-3">
               <h2 className="text-xl font-semibold">{section.name}</h2>
               {version.lines.filter((line) => line.sectionId === section.id).map((line) => (
                 <LineEditor
-                  key={line.id}
+                  key={`${line.id}:${line.productName}:${line.description}:${line.quantity}:${line.unit}:${line.unitPrice ?? ""}:${line.optional}:${line.selected}`}
                   line={line}
                   items={items}
                   draft={draft}
                   showCost={estimate.canViewFinancials}
                   pending={pending}
                   onSave={(input) => run(() => webApi.estimates.updateLine.mutate(input))}
+                  onRemove={() => run(() => webApi.estimates.removeLine.mutate({ id: line.id }))}
                 />
               ))}
             </section>
@@ -192,6 +248,7 @@ function LineEditor({
   showCost,
   pending,
   onSave,
+  onRemove,
 }: {
   line: NonNullable<EstimateView["version"]>["lines"][number];
   items: CatalogItem[];
@@ -200,18 +257,24 @@ function LineEditor({
   pending: boolean;
   onSave: (input: {
     id: string;
+    productName: string;
     description: string;
     quantity: string;
     unit: string;
     selected: boolean;
     optional: boolean;
     priceBookItemId: string | null;
+    unitPrice: string | null;
     discountKind: "percent" | "fixed" | null;
     discountValue: string | null;
   }) => Promise<unknown>;
+  onRemove: () => Promise<unknown>;
 }) {
   const [quantity, setQuantity] = useState(line.quantity);
+  const [productName, setProductName] = useState(line.productName);
   const [description, setDescription] = useState(line.description);
+  const [unit, setUnit] = useState(line.unit);
+  const [unitPrice, setUnitPrice] = useState(line.unitPrice ?? "");
   const [selected, setSelected] = useState(line.selected);
   const [optional, setOptional] = useState(line.optional);
   const [priceBookItemId, setPriceBookItemId] = useState(line.priceBookItemId ?? "");
@@ -223,21 +286,25 @@ function LineEditor({
         event.preventDefault();
         void onSave({
           id: line.id,
+          productName,
           description,
           quantity,
-          unit: line.unit,
+          unit,
           selected,
           optional,
           priceBookItemId: priceBookItemId || null,
+          unitPrice: unitPrice.trim() || null,
           discountKind: null,
           discountValue: null,
         });
       }}
     >
+      <input className={field} aria-label="Product/Service" value={productName} onChange={(event) => setProductName(event.target.value)} disabled={!draft} />
       <input className={field} aria-label="Description" value={description} onChange={(event) => setDescription(event.target.value)} disabled={!draft} />
       <div className="flex flex-wrap gap-3">
         <input className={`${field} numeric w-32`} aria-label="Quantity" value={quantity} onChange={(event) => setQuantity(event.target.value)} disabled={!draft} />
-        <span className="text-muted inline-flex min-h-12 items-center text-sm">{line.unit}</span>
+        <input className={`${field} w-24`} aria-label="Unit" value={unit} onChange={(event) => setUnit(event.target.value)} disabled={!draft} />
+        <input className={`${field} numeric w-32`} aria-label="Unit price" value={unitPrice} onChange={(event) => setUnitPrice(event.target.value)} disabled={!draft} />
       </div>
       <select className={field} value={priceBookItemId} onChange={(event) => setPriceBookItemId(event.target.value)} disabled={!draft}>
         <option value="">No price yet</option>
@@ -259,7 +326,6 @@ function LineEditor({
       </label>
       <p className="numeric text-sm">
         {line.customerAmount === null ? "Needs a price" : `${line.customerAmount} · tax ${line.taxAmount ?? "0"}`}
-        {line.unapproved ? " · unapproved" : ""}
         {line.requiresReview ? " · requires review" : ""}
       </p>
       {showCost ? (
@@ -268,9 +334,14 @@ function LineEditor({
         </p>
       ) : null}
       {draft ? (
-        <button className={button} disabled={pending} type="submit">
-          Update line
-        </button>
+        <div className="flex flex-wrap gap-3">
+          <button className={button} disabled={pending} type="submit">
+            Update line
+          </button>
+          <button className="border-border min-h-12 rounded-md border px-4" disabled={pending} type="button" onClick={() => void onRemove()}>
+            Remove line
+          </button>
+        </div>
       ) : null}
     </form>
   );

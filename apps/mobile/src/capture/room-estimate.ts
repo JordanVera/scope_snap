@@ -65,7 +65,7 @@ export function groupEstimateByRoom<Line extends RoomEstimateLine>(
         group.id === "" ? !known.has(line.sectionId) : line.sectionId === group.id,
       );
       const priced = own.flatMap((line) =>
-        line.customerAmount === null || line.unapproved ? [] : [line.customerAmount],
+        line.customerAmount === null ? [] : [line.customerAmount],
       );
       return {
         id: group.id,

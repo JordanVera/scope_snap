@@ -15,6 +15,7 @@ import {
   hasConsent,
   listTimeline,
   recoverInterruptedWalkthroughs,
+  applyJobAddress,
   saveSession,
   startQuickWalkthrough,
   startWalkthrough,
@@ -62,6 +63,39 @@ beforeEach(() => {
   saveSession({ organizationId: "company", clerkOrganizationId: "org", role: "OWNER" });
 });
 afterAll(() => sqlite.close());
+
+it("stores a capture address on the local job and keeps a later correction", () => {
+  const id = startQuickWalkthrough(
+    {
+      line1: "12 Oak Street",
+      city: "Austin",
+      region: "TX",
+      postalCode: "78701",
+    },
+    true,
+  );
+  expect(getWalkthrough(id)?.propertyName).toBe("12 Oak Street, Austin, TX, 78701");
+  const projectId = getWalkthrough(id)!.projectId;
+  applyJobAddress(
+    projectId,
+    {
+      line1: "44 Pine Street",
+      city: "Austin",
+      region: "TX",
+      postalCode: "78702",
+    },
+    true,
+  );
+  expect(getWalkthrough(id)?.propertyName).toBe("44 Pine Street, Austin, TX, 78702");
+  const draft = sqlite
+    .prepare("SELECT payload FROM outbox WHERE operation_type = 'project.draft'")
+    .get() as { payload: string };
+  expect(JSON.parse(draft.payload)).toMatchObject({
+    line1: "44 Pine Street",
+    city: "Austin",
+  });
+  finishWalkthrough(id);
+});
 
 it("opens and resumes the local project draft before consent, and leaves it open after a restart", () => {
   const id = startQuickWalkthrough(null, true);

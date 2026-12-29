@@ -2,7 +2,7 @@ import type { RailStep } from "@scopesnap/ui-native";
 import type { PipelinePhase, ScopeReview } from "@scopesnap/validators";
 
 type Stage = ScopeReview["stages"][number];
-const draftingStages = ["observe", "scope", "clarify", "gaps"] as const;
+const draftingStages = ["observe", "scope", "clarify", "gaps", "rates"] as const;
 
 type Progress = {
   remaining: number;
@@ -132,7 +132,7 @@ export function pipelineSteps({
       phase !== "failed" &&
       (draft === "active" || (draft === "upcoming" && rooms === "succeeded")) &&
       !ready
-        ? { detail: "Identifying work, organizing scope, and checking for gaps." }
+        ? { detail: "Identifying work, organizing scope, and pricing unmatched lines." }
         : {}),
     },
     {

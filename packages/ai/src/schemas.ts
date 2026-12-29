@@ -69,6 +69,24 @@ export const gapOutputSchema = z.object({
   ),
 });
 
+const decimalRateSchema = z
+  .string()
+  .regex(/^\d+(\.\d+)?$/, "Expected a base-10 decimal string");
+
+export const ratesOutputSchema = z.object({
+  finishTier: z.enum(["standard", "high_end"]),
+  locality: z.string().max(200).nullable(),
+  items: z.array(
+    z.object({
+      scopeItemId: z.string().min(1),
+      unit: z.string().min(1).max(40),
+      basis: z.enum(["SF", "LF", "EA"]),
+      standardUnitPrice: decimalRateSchema,
+      highEndUnitPrice: decimalRateSchema,
+    }),
+  ),
+});
+
 export const verifierOutputSchema = z.object({
   violations: z.array(
     z.object({
@@ -91,3 +109,4 @@ export type ScopeOutput = z.infer<typeof scopeOutputSchema>;
 export type QuestionOutput = z.infer<typeof questionOutputSchema>;
 export type GapOutput = z.infer<typeof gapOutputSchema>;
 export type VerifierOutput = z.infer<typeof verifierOutputSchema>;
+export type RatesOutput = z.infer<typeof ratesOutputSchema>;

@@ -3,14 +3,18 @@ import {
   Button,
   Card,
   Chip,
+  ConfirmDialog,
   EmptyState,
   LoadingState,
   MoneyText,
   SectionHeader,
+  Segmented,
+  Sheet,
+  TextField,
 } from "@scopesnap/ui-native";
 import { TRPCClientError } from "@trpc/client";
 import { useLayoutEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import type { createMobileClient } from "@/lib/trpc";
 import { canReadReviewEstimate, presentReviewEstimate } from "./review-presenter";
 import { groupEstimateByRoom } from "./room-estimate";
@@ -19,13 +23,26 @@ type Props = {
   client: ReturnType<typeof createMobileClient>;
   projectId: string;
   canEdit: boolean;
-  /** True when the scope behind this draft is sample data from a run with no AI configured. */
   mock?: boolean;
   isCurrentCompany: () => boolean;
 };
 
+type ReadyEstimate = Extract<ReturnType<typeof presentReviewEstimate>, { kind: "ready" }>;
+type Line = ReadyEstimate["lines"][number];
 type PriceRead =
-  ReturnType<typeof presentReviewEstimate> | { kind: "loading" } | { kind: "error" };
+  | ReturnType<typeof presentReviewEstimate>
+  | { kind: "loading" }
+  | { kind: "error" };
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 
 function EstimateRead({
   client,
@@ -36,6 +53,11 @@ function EstimateRead({
   onRetry,
 }: Props & { onRetry: () => void }) {
   const [estimate, setEstimate] = useState<PriceRead>({ kind: "loading" });
+  const [editing, setEditing] = useState<Line | null>(null);
+  const [removing, setRemoving] = useState<Line | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     const request = new AbortController();
@@ -65,13 +87,34 @@ function EstimateRead({
     return () => request.abort();
   }, [canEdit, client, isCurrentCompany, projectId]);
 
+  async function reload() {
+    const result = await client.estimates.forProject.query({ projectId });
+    if (isCurrentCompany()) {
+      setEstimate(presentReviewEstimate({ canEdit }, projectId, result));
+    }
+  }
+
+  async function run(action: () => Promise<unknown>) {
+    if (busy || !isCurrentCompany()) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await action();
+      await reload();
+    } catch {
+      if (isCurrentCompany()) setFailed("The estimate could not be updated.");
+    } finally {
+      if (isCurrentCompany()) setBusy(false);
+    }
+  }
+
   if (estimate.kind === "loading")
     return <LoadingState label="Loading existing estimate" />;
   if (estimate.kind === "empty") {
     return (
       <EmptyState
-        title="No priced estimate yet"
-        detail="The draft estimate appears here after scope is generated. Unapproved lines stay out of the confirmed total."
+        title="No estimate yet"
+        detail="The itemized draft appears here after the video is processed."
       />
     );
   }
@@ -97,14 +140,35 @@ function EstimateRead({
   }
 
   const rooms = groupEstimateByRoom(estimate.sections, estimate.lines);
+  const editable = estimate.draft && canEdit;
   return (
     <View className="gap-3">
+      <Card>
+        <Text className="font-sans text-sm text-muted">Quote #{estimate.number}</Text>
+        <Text
+          className="font-sans text-xl text-foreground"
+          style={{ fontFamily: "Sora_600SemiBold" }}
+        >
+          {estimate.propertyAddress || "Address pending"}
+        </Text>
+        <Text className="font-sans text-sm text-muted">
+          {formatDate(estimate.createdAt)}
+        </Text>
+        <MoneyText amount={estimate.total} currency={estimate.currencyCode} emphasis />
+        {estimate.companyName ? (
+          <Text className="font-sans text-sm text-muted">
+            {[estimate.companyName, estimate.companyPhone, estimate.companyEmail]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+        ) : null}
+      </Card>
       <SectionHeader
-        title={estimate.draft ? "Draft estimate" : estimate.title}
+        title={estimate.title}
         detail={
           estimate.draft
-            ? `Version ${estimate.number} · Unapproved draft. Suggested lines are priced for review and stay out of the confirmed total until you approve them. The app calculates every price from your price book.`
-            : `Version ${estimate.number} · Existing project estimate, not generated in this review.`
+            ? "AI draft. Edit, remove, or reprice lines before you save a version. Totals come from the server."
+            : `Version ${estimate.number} · Saved estimate.`
         }
       />
       {mock ? (
@@ -114,37 +178,91 @@ function EstimateRead({
           detail="This draft comes from sample scope, not from your video. Do not send it to a customer."
         />
       ) : null}
+      {estimate.needsLocation ? (
+        <Banner
+          title="Add a job address or service area"
+          tone="warning"
+          detail="Unmatched lines stay unpriced until the project address or company service area is set."
+        />
+      ) : estimate.rateLocality ? (
+        <Banner
+          title={`Regional rates for ${estimate.rateLocality}`}
+          detail="Company price-book matches stay in place. Other lines use the selected finish level."
+        />
+      ) : null}
+      {editable ? (
+        <Segmented
+          value={estimate.finishTier}
+          options={[
+            { value: "standard", label: "Standard" },
+            { value: "high_end", label: "High end" },
+          ]}
+          onChange={(finishTier) =>
+            void run(() =>
+              client.estimates.setFinishTier.mutate({
+                versionId: estimate.versionId,
+                finishTier,
+              }),
+            )
+          }
+        />
+      ) : null}
+      {failed ? <Banner title={failed} tone="danger" /> : null}
       {rooms.map((room) => (
         <View key={room.id || "other"} className="gap-2">
-          <SectionHeader title={room.name} />
+          <SectionHeader
+            title={room.name.toUpperCase()}
+            detail={
+              room.lines[0]
+                ? `Preliminary measured quantity ${room.lines[0].quantity} ${room.lines[0].unit}. Field verify prior to ordering.`
+                : undefined
+            }
+          />
           {room.lines.map((line) => (
-            <Card key={line.id}>
-              <Text
-                className="font-sans text-base text-foreground"
-                style={{ fontFamily: "Inter_700Bold" }}
-              >
-                {line.description}
-              </Text>
-              <Text
-                className="font-sans text-sm text-muted"
-                style={{ fontVariant: ["tabular-nums"] }}
-              >
-                {line.quantity} {line.unit}
-              </Text>
-              {line.customerAmount === null ? (
-                <Chip label="Needs a price" tone="warning" />
-              ) : (
-                <MoneyText amount={line.customerAmount} currency={estimate.currencyCode} />
-              )}
-              {line.unapproved || line.requiresReview || line.optional || !line.selected ? (
-                <View className="flex-row flex-wrap gap-2">
-                  {line.unapproved ? <Chip label="Unapproved" tone="warning" /> : null}
-                  {line.requiresReview ? <Chip label="Needs review" tone="warning" /> : null}
-                  {line.optional ? <Chip label="Optional" /> : null}
-                  {!line.selected ? <Chip label="Not included" /> : null}
-                </View>
-              ) : null}
-            </Card>
+            <Pressable
+              key={line.id}
+              disabled={!editable || busy}
+              onPress={() => setEditing(line)}
+            >
+              <Card>
+                <Text
+                  className="font-sans text-base text-foreground"
+                  style={{ fontFamily: "Inter_700Bold" }}
+                >
+                  {line.productName}
+                </Text>
+                <Text className="font-sans text-sm text-muted">{line.description}</Text>
+                <Text
+                  className="font-sans text-sm text-muted"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {line.quantity} {line.unit}
+                  {line.unitPrice ? ` · ${line.unitPrice}` : ""}
+                </Text>
+                {line.customerAmount === null ? (
+                  <Chip label="Needs a price" tone="warning" />
+                ) : (
+                  <MoneyText amount={line.customerAmount} currency={estimate.currencyCode} />
+                )}
+                {line.requiresReview || line.optional || !line.selected ? (
+                  <View className="flex-row flex-wrap gap-2">
+                    {line.requiresReview ? (
+                      <Chip label="Needs review" tone="warning" />
+                    ) : null}
+                    {line.optional ? <Chip label="Optional" /> : null}
+                    {!line.selected ? <Chip label="Not included" /> : null}
+                  </View>
+                ) : null}
+                {editable ? (
+                  <Button
+                    label="Remove line"
+                    variant="secondary"
+                    disabled={busy}
+                    onPress={() => setRemoving(line)}
+                  />
+                ) : null}
+              </Card>
+            </Pressable>
           ))}
           <Card>
             {room.subtotal === null ? (
@@ -156,15 +274,17 @@ function EstimateRead({
                 currency={estimate.currencyCode}
               />
             )}
-            {room.subtotal !== null && room.unpricedCount > 0 ? (
-              <Chip
-                label={`${room.unpricedCount} ${room.unpricedCount === 1 ? "line needs" : "lines need"} a price`}
-                tone="warning"
-              />
-            ) : null}
           </Card>
         </View>
       ))}
+      {editable ? (
+        <Button
+          label="Add line"
+          variant="secondary"
+          disabled={busy}
+          onPress={() => setAdding(true)}
+        />
+      ) : null}
       <Card>
         <AmountRow
           label="Subtotal"
@@ -173,13 +293,149 @@ function EstimateRead({
         />
         <AmountRow label="Tax" amount={estimate.tax} currency={estimate.currencyCode} />
         <AmountRow
-          label="Confirmed total"
+          label="Total"
           amount={estimate.total}
           currency={estimate.currencyCode}
           emphasis
         />
       </Card>
+      {editing ? (
+        <LineSheet
+          line={editing}
+          busy={busy}
+          onClose={() => setEditing(null)}
+          onSave={(input) =>
+            void run(async () => {
+              await client.estimates.updateLine.mutate(input);
+              setEditing(null);
+            })
+          }
+        />
+      ) : null}
+      {adding && estimate.sections[0] ? (
+        <AddLineSheet
+          busy={busy}
+          onClose={() => setAdding(false)}
+          onSave={(input) =>
+            void run(async () => {
+              await client.estimates.addLine.mutate({
+                versionId: estimate.versionId,
+                sectionId: estimate.sections[0]!.id,
+                ...input,
+                priceBookItemId: null,
+              });
+              setAdding(false);
+            })
+          }
+        />
+      ) : null}
+      {removing ? (
+        <ConfirmDialog
+          title="Remove this line?"
+          detail="The line leaves this draft. Saved versions stay unchanged."
+          label="Remove line"
+          onClose={() => setRemoving(null)}
+          onConfirm={() =>
+            void run(async () => {
+              await client.estimates.removeLine.mutate({ id: removing.id });
+              setRemoving(null);
+            })
+          }
+        />
+      ) : null}
     </View>
+  );
+}
+
+function LineSheet({
+  line,
+  busy,
+  onClose,
+  onSave,
+}: {
+  line: Line;
+  busy: boolean;
+  onClose: () => void;
+  onSave: (input: {
+    id: string;
+    productName: string;
+    description: string;
+    quantity: string;
+    unit: string;
+    selected: boolean;
+    optional: boolean;
+    priceBookItemId: string | null;
+    unitPrice: string | null;
+    discountKind: null;
+    discountValue: null;
+  }) => void;
+}) {
+  const [productName, setProductName] = useState(line.productName);
+  const [description, setDescription] = useState(line.description);
+  const [quantity, setQuantity] = useState(line.quantity);
+  const [unit, setUnit] = useState(line.unit);
+  const [unitPrice, setUnitPrice] = useState(line.unitPrice ?? "");
+  return (
+    <Sheet title="Edit line" onClose={onClose}>
+      <TextField label="Product/Service" value={productName} onChangeText={setProductName} />
+      <TextField
+        label="Description"
+        value={description}
+        onChangeText={setDescription}
+        multiline
+      />
+      <TextField label="Quantity" value={quantity} onChangeText={setQuantity} />
+      <TextField label="Unit" value={unit} onChangeText={setUnit} />
+      <TextField label="Unit price" value={unitPrice} onChangeText={setUnitPrice} />
+      <Button
+        label="Save line"
+        busy={busy}
+        onPress={() =>
+          onSave({
+            id: line.id,
+            productName: productName.trim() || line.productName,
+            description: description.trim() || line.description,
+            quantity,
+            unit,
+            selected: line.selected,
+            optional: line.optional,
+            priceBookItemId: line.priceBookItemId,
+            unitPrice: unitPrice.trim() || null,
+            discountKind: null,
+            discountValue: null,
+          })
+        }
+      />
+    </Sheet>
+  );
+}
+
+function AddLineSheet({
+  busy,
+  onClose,
+  onSave,
+}: {
+  busy: boolean;
+  onClose: () => void;
+  onSave: (input: { description: string; quantity: string; unit: string }) => void;
+}) {
+  const [description, setDescription] = useState("");
+  const [quantity, setQuantity] = useState("1");
+  const [unit, setUnit] = useState("ea");
+  return (
+    <Sheet title="Add line" onClose={onClose}>
+      <TextField label="Description" value={description} onChangeText={setDescription} />
+      <TextField label="Quantity" value={quantity} onChangeText={setQuantity} />
+      <TextField label="Unit" value={unit} onChangeText={setUnit} />
+      <Button
+        label="Add line"
+        busy={busy}
+        disabled={description.trim().length === 0}
+        onPress={() =>
+          onSave({ description: description.trim(), quantity, unit: unit.trim() || "ea" })
+        }
+      />
+    </Sheet>
   );
 }
 

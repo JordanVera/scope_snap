@@ -38,6 +38,15 @@ function migrate(db: SQLiteDatabase): void {
   addColumn(db, "walkthroughs", "evidence_revision", "INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "walkthroughs", "processed_evidence_revision", "INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "walkthroughs", "revision_submit_requested", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "project_cache", "property_id", "TEXT");
+  addColumn(db, "project_cache", "address_line1", "TEXT");
+  addColumn(db, "project_cache", "address_city", "TEXT");
+  addColumn(db, "project_cache", "address_region", "TEXT");
+  addColumn(db, "project_cache", "address_postal_code", "TEXT");
+  addColumn(db, "project_cache", "latitude", "TEXT");
+  addColumn(db, "project_cache", "longitude", "TEXT");
+  addColumn(db, "project_cache", "address_locked", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "project_cache", "address_revision", "INTEGER NOT NULL DEFAULT 0");
   if (version < schemaVersion) {
     db.execSync(
       `UPDATE outbox

@@ -8,11 +8,11 @@ import {
 } from "@scopesnap/ui-native";
 import type { ScopeReview } from "@scopesnap/validators";
 import { TRPCClientError } from "@trpc/client";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { View } from "react-native";
 import type { createMobileClient } from "@/lib/trpc";
 import { PricedReview } from "./priced-review";
-import { canApproveReviewItem, canReadReviewEstimate } from "./review-presenter";
+import { canReadReviewEstimate } from "./review-presenter";
 
 type Client = ReturnType<typeof createMobileClient>;
 type Item = ScopeReview["sections"][number]["items"][number];
@@ -28,13 +28,6 @@ type ScopeProps = {
   syncStatus: string | null;
   isCurrentCompany: () => boolean;
   onRefresh: () => void;
-};
-
-const itemState: Record<Item["reviewState"], string> = {
-  SUGGESTED: "Suggested",
-  APPROVED: "Approved",
-  REJECTED: "Rejected",
-  EDITED: "Edited",
 };
 
 function scopeReadFailure(error: unknown): ScopeRead {
@@ -54,7 +47,9 @@ function itemDetail(item: Item): string {
     item.detail,
     quantity,
     item.evidenceRemoved ? "Cited evidence was removed." : null,
-  ].filter(Boolean).join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function ScopeContents({
@@ -70,42 +65,7 @@ function ScopeContents({
   isCurrentCompany: () => boolean;
   onRefresh: () => void;
 }) {
-  const [approving, setApproving] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const operation = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => operation.current?.abort(), []);
-
-  async function approve(item: Item) {
-    if (
-      operation.current ||
-      !canApproveReviewItem(review, item.reviewState) ||
-      !isCurrentCompany()
-    ) {
-      return;
-    }
-
-    const request = new AbortController();
-    operation.current = request;
-    setApproving(item.id);
-    setFailed(false);
-    try {
-      await client.scope.approveItem.mutate({ id: item.id }, { signal: request.signal });
-      if (!request.signal.aborted && isCurrentCompany()) onRefresh();
-    } catch (error) {
-      if (!request.signal.aborted && isCurrentCompany()) {
-        const failure = scopeReadFailure(error).kind;
-        if (failure === "access" || failure === "workspace" || failure === "not_found") {
-          onRefresh();
-        } else {
-          setFailed(true);
-        }
-      }
-    } finally {
-      operation.current = null;
-      if (!request.signal.aborted && isCurrentCompany()) setApproving(null);
-    }
-  }
-
+  const [showScope, setShowScope] = useState(false);
   const sample = review.mock;
   const sections = review.sections.filter((section) => section.items.length > 0);
 
@@ -113,15 +73,15 @@ function ScopeContents({
     <>
       {sample ? (
         <Banner
-          title="Sample scope"
+          title="Sample estimate"
           tone="suggested"
-          detail="These are sample suggestions, not a finished estimate."
+          detail="These lines come from sample data, not a finished estimate."
         />
       ) : review.run?.mock ? (
         <Banner
           title="Latest run used sample data"
           tone="suggested"
-          detail="Any existing scope suggestions are shown separately below."
+          detail="Any existing scope is shown separately below."
         />
       ) : null}
       {!review.processingConfigured || !review.gatewayConfigured ? (
@@ -138,7 +98,7 @@ function ScopeContents({
       {review.run?.status === "pending" ? (
         <Banner
           title="Scope processing is pending"
-          detail="Refresh scope to check for updates. Captured evidence is still on this page."
+          detail="Refresh to check for updates. Captured evidence is still on this page."
         />
       ) : review.run?.status === "failed" ? (
         <Banner
@@ -150,58 +110,9 @@ function ScopeContents({
       {!review.canEdit ? (
         <Banner
           title="Estimator review required"
-          detail="You can review the evidence and suggestions here. An estimator approves scope and reviews pricing."
+          detail="You can review the evidence here. An estimator edits the draft estimate."
         />
       ) : null}
-      {failed ? (
-        <Banner
-          title="Approval could not be confirmed"
-          tone="danger"
-          detail="Refresh scope to check whether the item was approved."
-        />
-      ) : null}
-      {sections.length === 0 ? (
-        <EmptyState
-          title="No scope suggestions yet"
-          detail={
-            review.run
-              ? "No suggestions have been saved for this walkthrough."
-              : "No scope run has been recorded for this walkthrough."
-          }
-        />
-      ) : (
-        sections.map((section) => (
-          <View key={section.id} className="gap-2">
-            <SectionHeader title={section.name} />
-            {section.items.map((item) => (
-              <ScopeSuggestionCard
-                key={item.id}
-                title={item.title}
-                detail={itemDetail(item)}
-                state={itemState[item.reviewState]}
-                needsReview={item.requiresReview}
-                action={
-                  canApproveReviewItem(review, item.reviewState) ? (
-                    <Button
-                      label={sample ? "Approve sample item" : "Approve item"}
-                      variant="secondary"
-                      busy={approving === item.id}
-                      disabled={approving !== null}
-                      onPress={() => void approve(item)}
-                    />
-                  ) : null
-                }
-              />
-            ))}
-          </View>
-        ))
-      )}
-      <Button
-        label="Refresh scope"
-        variant="secondary"
-        disabled={approving !== null}
-        onPress={onRefresh}
-      />
       {canReadReviewEstimate(review) ? (
         <PricedReview
           client={client}
@@ -211,6 +122,39 @@ function ScopeContents({
           isCurrentCompany={isCurrentCompany}
         />
       ) : null}
+      <Button
+        label={showScope ? "Hide scope notes" : "Show scope notes"}
+        variant="secondary"
+        onPress={() => setShowScope((value) => !value)}
+      />
+      {showScope ? (
+        sections.length === 0 ? (
+          <EmptyState
+            title="No scope notes yet"
+            detail={
+              review.run
+                ? "No suggestions have been saved for this walkthrough."
+                : "No scope run has been recorded for this walkthrough."
+            }
+          />
+        ) : (
+          sections.map((section) => (
+            <View key={section.id} className="gap-2">
+              <SectionHeader title={section.name} />
+              {section.items.map((item) => (
+                <ScopeSuggestionCard
+                  key={item.id}
+                  title={item.title}
+                  detail={itemDetail(item)}
+                  state="Included"
+                  needsReview={item.requiresReview}
+                />
+              ))}
+            </View>
+          ))
+        )
+      ) : null}
+      <Button label="Refresh estimate" variant="secondary" onPress={onRefresh} />
     </>
   );
 }
@@ -248,7 +192,7 @@ export function ScopeApprovalList({
     return () => request.abort();
   }, [client, isCurrentCompany, projectId, walkthroughId]);
 
-  if (read.kind === "loading") return <LoadingState label="Loading scope suggestions" />;
+  if (read.kind === "loading") return <LoadingState label="Loading estimate" />;
   if (read.kind === "ready") {
     return (
       <ScopeContents
@@ -269,7 +213,7 @@ export function ScopeApprovalList({
       ? pendingSync
         ? [
             "Walkthrough waiting to sync",
-            "Evidence stays on this phone. In Home, check sync, then return to refresh scope.",
+            "Evidence stays on this phone. In Home, check sync, then return to refresh the estimate.",
           ]
         : [
             "Walkthrough not found on the server",
@@ -277,7 +221,7 @@ export function ScopeApprovalList({
           ]
       : read.kind === "access"
         ? [
-            "Scope access unavailable",
+            "Estimate access unavailable",
             "The server did not grant access to this walkthrough. Check your active company and sign-in.",
           ]
         : read.kind === "workspace"
@@ -286,7 +230,7 @@ export function ScopeApprovalList({
               "The server could not confirm the active company. Check company setup in Settings.",
             ]
           : [
-              "Scope could not be loaded",
+              "Estimate could not be loaded",
               "Check your connection and try again. Your local evidence is still available.",
             ];
   return (
@@ -294,7 +238,7 @@ export function ScopeApprovalList({
       title={title}
       detail={detail}
       tone={read.kind === "error" ? "danger" : "warning"}
-      action={<Button label="Refresh scope" variant="secondary" onPress={onRefresh} />}
+      action={<Button label="Refresh estimate" variant="secondary" onPress={onRefresh} />}
     />
   );
 }

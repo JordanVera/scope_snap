@@ -1,17 +1,9 @@
 import type { EstimateView, ScopeReview } from "@scopesnap/validators";
 
 type ReviewPermission = Pick<ScopeReview, "canEdit">;
-type ReviewState = ScopeReview["sections"][number]["items"][number]["reviewState"];
 
 export function canReadReviewEstimate(scope: ReviewPermission | null): boolean {
   return scope?.canEdit === true;
-}
-
-export function canApproveReviewItem(
-  scope: ReviewPermission | null,
-  state: ReviewState,
-): boolean {
-  return canReadReviewEstimate(scope) && state === "SUGGESTED";
 }
 
 /**
@@ -36,10 +28,21 @@ export function presentReviewEstimate(
   }
   return {
     kind: "ready",
+    versionId: version.id,
     currencyCode,
     draft: version.status === "DRAFT",
-    title: version.status === "DRAFT" ? "Priced draft" : "Saved estimate version",
+    title: version.status === "DRAFT" ? "Draft estimate" : "Saved estimate version",
     number: version.number,
+    createdAt: version.createdAt,
+    finishTier: version.finishTier,
+    rateLocality: version.rateLocality,
+    customerName: estimate.customerName,
+    propertyAddress: estimate.propertyAddress,
+    companyName: estimate.companyName,
+    companyPhone: estimate.companyPhone,
+    companyEmail: estimate.companyEmail,
+    companyWebsite: estimate.companyWebsite,
+    needsLocation: estimate.needsLocation,
     subtotal: version.subtotal,
     tax: version.tax,
     total: version.total,
@@ -47,14 +50,18 @@ export function presentReviewEstimate(
     lines: version.lines.map((line) => ({
       id: line.id,
       sectionId: line.sectionId,
+      productName: line.productName,
       description: line.description,
       quantity: line.quantity,
       unit: line.unit,
+      unitPrice: line.unitPrice,
       customerAmount: line.customerAmount,
       requiresReview: line.requiresReview,
       unapproved: line.unapproved,
+      rateSource: line.rateSource,
       optional: line.optional,
       selected: line.selected,
+      priceBookItemId: line.priceBookItemId,
     })),
   } as const;
 }

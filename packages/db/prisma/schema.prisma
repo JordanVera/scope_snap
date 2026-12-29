@@ -108,11 +108,14 @@ model OrganizationMembership {
 }
 
 model OrganizationSettings {
-  id             String   @id @db.Uuid
-  organizationId String   @unique @db.Uuid
-  currencyCode   String   @default("USD")
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id                 String   @id @db.Uuid
+  organizationId     String   @unique @db.Uuid
+  currencyCode       String   @default("USD")
+  serviceCity        String?
+  serviceRegion      String?
+  servicePostalCode  String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
@@ -590,7 +593,20 @@ enum AiStage {
   SCOPE
   CLARIFY
   GAPS
+  RATES
   CHECKS
+}
+
+enum FinishTier {
+  STANDARD
+  HIGH_END
+}
+
+enum RateSource {
+  PRICE_BOOK
+  REGIONAL
+  MANUAL
+  UNPRICED
 }
 
 enum AiRunStatus {
@@ -802,12 +818,16 @@ model TranscriptSegment {
 }
 
 model Scope {
-  id             String   @id @db.Uuid
-  organizationId String   @db.Uuid
-  walkthroughId  String   @db.Uuid
-  mock           Boolean  @default(false)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id             String      @id @db.Uuid
+  organizationId String      @db.Uuid
+  walkthroughId  String      @db.Uuid
+  mock           Boolean     @default(false)
+  finishTier     FinishTier?
+  rateLocality   String?
+  /// Model-proposed unit rates. Code applies them only when the price book misses.
+  regionalRates  Json?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
 
   organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   walkthrough  Walkthrough            @relation(fields: [walkthroughId, organizationId], references: [id, organizationId], onDelete: Cascade)
@@ -1216,6 +1236,8 @@ model EstimateVersion {
   status         EstimateVersionStatus
   currencyCode   String
   sourceHash     String?
+  finishTier     FinishTier            @default(STANDARD)
+  rateLocality   String?
   subtotal       Decimal               @db.Decimal(14, 4)
   tax            Decimal               @db.Decimal(14, 4)
   total          Decimal               @db.Decimal(14, 4)
@@ -1256,6 +1278,7 @@ model EstimateLineItem {
   scopeItemId            String?          @db.Uuid
   priceBookItemId        String?          @db.Uuid
   priceBookItemVersionId String?          @db.Uuid
+  productName            String           @default("")
   description            String
   quantity               Decimal          @db.Decimal(14, 4)
   unit                   String
@@ -1276,8 +1299,10 @@ model EstimateLineItem {
   customerAmount         Decimal?         @db.Decimal(14, 4)
   taxAmount              Decimal?         @db.Decimal(14, 4)
   requiresReview         Boolean          @default(false)
-  /// True when the line comes from suggested scope. It is visible on the draft and stays out of the confirmed total.
+  /// True when the line comes from suggested scope. Generated draft lines are included in the total.
   unapproved             Boolean          @default(false)
+  rateSource             RateSource       @default(UNPRICED)
+  contractorEdited       Boolean          @default(false)
   sortOrder              Int              @default(0)
 
   organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
