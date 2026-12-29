@@ -1225,6 +1225,8 @@ async function waitForVisitMedia(
       if (visitAudioFailed(assets)) throw new Error("Audio processing failed.");
       if (visitAudioReady(assets)) return;
     } else if (need === "visual") {
+      // FAILED is written only after media retries are exhausted. A retry in
+      // flight stays PENDING, so this wait keeps going instead of failing rooms.
       if (visitVisualFailed(assets)) {
         logPipeline(
           "scope.rooms.wait",

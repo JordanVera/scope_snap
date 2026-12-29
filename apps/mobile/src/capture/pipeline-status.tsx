@@ -15,7 +15,7 @@ import type { PipelineProgress } from "./use-pipeline-progress";
  * control it can show is "Try again" after a failure.
  */
 export function PipelineLoaderModal({ progress }: { progress: PipelineProgress }) {
-  const { current, phase, retry, retrying, retryFailed } = progress;
+  const { current, phase, retry, retrying, retryFailed, steps } = progress;
   const failed = phase === "failed";
   return (
     <Modal
@@ -28,10 +28,7 @@ export function PipelineLoaderModal({ progress }: { progress: PipelineProgress }
     >
       {current ? (
         <PipelineLoader
-          step={current.step}
-          index={current.index}
-          total={current.total}
-          completed={current.completed}
+          steps={steps}
           footnote={
             failed
               ? "Your evidence is safe on this phone and on the server."

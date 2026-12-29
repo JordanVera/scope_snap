@@ -131,6 +131,16 @@ it("shows one step at a time, with uploads ahead of server stages", () => {
   });
 });
 
+it("marks Finding rooms failed when visual media stops after transcription", () => {
+  const steps = pipelineSteps({
+    remaining: 0,
+    phase: "failed",
+    stages: [{ stage: "transcribe", status: "succeeded" }],
+  });
+  expect(steps[3]).toMatchObject({ label: "Finding rooms", state: "failed" });
+  expect(steps[4]?.state).toBe("upcoming");
+});
+
 it("keeps a failed step in view and falls back to the last finished step", () => {
   const failed = visibleStep(
     pipelineSteps({

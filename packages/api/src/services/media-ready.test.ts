@@ -4,6 +4,7 @@ import {
   visitFramesReady,
   visitMediaFailed,
   visitPhotosReady,
+  visitVisualFailed,
   visitVisualReady,
   type MediaJobSnapshot,
 } from "./media-ready";
@@ -83,6 +84,29 @@ describe("visit media readiness", () => {
         asset("VIDEO", [
           { stage: "AUDIO", status: "SUCCEEDED" },
           { stage: "FRAMES", status: "SUCCEEDED" },
+        ]),
+      ]),
+    ).toBe(true);
+  });
+
+  it("does not treat a pending frames retry as a visual failure", () => {
+    const assets = [
+      asset("VIDEO", [
+        { stage: "AUDIO", status: "SUCCEEDED" },
+        { stage: "FRAMES", status: "PENDING" },
+      ]),
+    ];
+    expect(visitVisualFailed(assets)).toBe(false);
+    expect(visitVisualReady(assets)).toBe(false);
+    expect(visitMediaFailed(assets)).toBe(false);
+  });
+
+  it("treats an exhausted frames job as a visual failure", () => {
+    expect(
+      visitVisualFailed([
+        asset("VIDEO", [
+          { stage: "AUDIO", status: "SUCCEEDED" },
+          { stage: "FRAMES", status: "FAILED" },
         ]),
       ]),
     ).toBe(true);

@@ -88,6 +88,30 @@ describe("derivePipeline", () => {
       }).phase,
     ).toBe("failed");
   });
+
+  it("keeps finding rooms while a frames retry is still pending", () => {
+    expect(
+      derivePipeline({
+        mediaPending: false,
+        mediaFailed: false,
+        stages: { transcribe: "succeeded", rooms: "not_started" },
+        run: { status: "pending" },
+        roomsState: "none",
+      }).phase,
+    ).toBe("finding_rooms");
+  });
+
+  it("reports a terminal frames failure after retries are exhausted", () => {
+    expect(
+      derivePipeline({
+        mediaPending: true,
+        mediaFailed: true,
+        stages: { transcribe: "succeeded" },
+        run: { status: "pending" },
+        roomsState: "none",
+      }).phase,
+    ).toBe("failed");
+  });
 });
 
 describe("room list rules", () => {

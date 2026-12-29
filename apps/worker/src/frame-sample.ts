@@ -1,10 +1,38 @@
 export const visitFrameCap = 24;
+/** Keep samples away from the last instant, which often has no decodable frame. */
+export const frameTailMarginMs = 250;
+
+/** The latest offset that still sits inside the video. */
+export function lastSafeOffsetMs(durationMs: number): number {
+  const duration = Math.max(0, Math.floor(durationMs));
+  if (duration <= 0) {
+    return 0;
+  }
+  return Math.max(0, duration - Math.min(frameTailMarginMs, duration));
+}
 
 function clampOffset(offsetMs: number, durationMs: number): number {
+  const offset = Math.max(0, Math.floor(offsetMs));
   if (durationMs <= 0) {
-    return Math.max(0, Math.floor(offsetMs));
+    return offset;
   }
-  return Math.min(Math.max(0, Math.floor(offsetMs)), Math.max(0, durationMs - 1));
+  return Math.min(offset, lastSafeOffsetMs(durationMs));
+}
+
+/**
+ * The planned time, then earlier nearby times. A seek that lands past the last
+ * decodable frame can try again without failing the whole visit.
+ */
+export function frameFallbackOffsets(offsetMs: number, durationMs: number): number[] {
+  const start = clampOffset(offsetMs, durationMs);
+  const unique: number[] = [];
+  for (const candidate of [start, start - 250, start - 500, 0]) {
+    const clamped = clampOffset(candidate, durationMs);
+    if (!unique.includes(clamped)) {
+      unique.push(clamped);
+    }
+  }
+  return unique;
 }
 
 /** Bookmark times stay. Remaining slots are filled with even samples across the visit. */
@@ -30,8 +58,9 @@ export function planFrameOffsets(input: {
   } else if (remaining === 1) {
     samples.push(0);
   } else {
+    const endMs = lastSafeOffsetMs(durationMs);
     for (let index = 0; index < remaining; index += 1) {
-      const offset = Math.round(((durationMs - 1) * index) / (remaining - 1));
+      const offset = Math.round((endMs * index) / (remaining - 1));
       samples.push(clampOffset(offset, durationMs));
     }
   }

@@ -7,7 +7,11 @@ export const processMedia = task({
   retry: {
     maxAttempts: 3,
   },
-  run: async (payload: { organizationId: string; mediaAssetId: string }) => {
-    await processMediaAsset(payload);
+  run: async (payload: { organizationId: string; mediaAssetId: string }, { ctx }) => {
+    await processMediaAsset({
+      ...payload,
+      attempt: ctx.attempt.number,
+      maxAttempts: ctx.run.maxAttempts ?? 3,
+    });
   },
 });

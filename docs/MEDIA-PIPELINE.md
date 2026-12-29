@@ -28,7 +28,7 @@ Server limits: video `video/mp4` up to 1 GiB, voice `audio/mp4` up to 100 MiB, p
 3. Audio extract for video. A voice original is the audio asset. No waveform image is invented.
 4. Bookmark JPEGs plus evenly sampled interval frames, capped so the later model call stays within 24 images
 
-A failed later stage does not repeat a checkpoint that already succeeded. Finding rooms waits until sampled frames and processed photos are ready. `ffmpeg` is resolved from `FFMPEG_PATH` when the Trigger extension sets it. Unit tests cover the skip decision and frame sampling and do not run FFmpeg.
+A failed later stage does not repeat a checkpoint that already succeeded. Frame samples stay inside the video, away from the last instant, and a failed seek retries a nearby earlier time. A media checkpoint stays pending while Trigger retries it, so Finding rooms keeps waiting until frames and photos are ready or those retries are exhausted. `ffmpeg` is resolved from `FFMPEG_PATH` when the Trigger extension sets it. Unit tests cover the skip decision and frame sampling and do not run FFmpeg.
 
 ## Permanent evidence removal
 

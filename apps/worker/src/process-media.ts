@@ -17,7 +17,8 @@ import {
   stagesForUploadKind,
   type UploadKindName,
 } from "@scopesnap/storage";
-import { planFrameOffsets, visitFrameCap } from "./frame-sample";
+import { frameFallbackOffsets, planFrameOffsets, visitFrameCap } from "./frame-sample";
+import { mediaCheckpointAfterFailure, mediaProcessAttempts } from "./media-retry";
 
 const stageEnum = {
   probe: "PROBE",
@@ -90,12 +91,43 @@ function probeDurationMs(filePath: string): Promise<number> {
   });
 }
 
+async function writeFrameJpeg(input: {
+  sourcePath: string;
+  output: string;
+  offsetMs: number;
+  durationMs: number;
+}): Promise<boolean> {
+  for (const offsetMs of frameFallbackOffsets(input.offsetMs, input.durationMs)) {
+    try {
+      await runCommand(ffmpegBinary(), [
+        "-y",
+        "-ss",
+        (offsetMs / 1000).toFixed(3),
+        "-i",
+        input.sourcePath,
+        "-frames:v",
+        "1",
+        "-q:v",
+        "2",
+        "-vf",
+        "scale=1280:-2",
+        input.output,
+      ]);
+      return true;
+    } catch {
+      // The next earlier offset may still land on a decodable frame.
+    }
+  }
+  return false;
+}
+
 async function extractFrame(input: {
   organizationId: string;
   walkthroughId: string;
   parentAssetId: string;
   segmentId: string;
   offsetMs: number;
+  durationMs: number;
   sourcePath: string;
   directory: string;
   createdAt?: Date;
@@ -116,17 +148,15 @@ async function extractFrame(input: {
   }
   const frameId = createId();
   const output = path.join(input.directory, `${frameId}.jpg`);
-  const seconds = (input.offsetMs / 1000).toFixed(3);
-  await runCommand(ffmpegBinary(), [
-    "-y",
-    "-ss",
-    seconds,
-    "-i",
-    input.sourcePath,
-    "-frames:v",
-    "1",
+  const written = await writeFrameJpeg({
+    sourcePath: input.sourcePath,
     output,
-  ]);
+    offsetMs: input.offsetMs,
+    durationMs: input.durationMs,
+  });
+  if (!written) {
+    return false;
+  }
   const saved = await persistMediaDerivative({
     organizationId: input.organizationId,
     walkthroughId: input.walkthroughId,
@@ -201,6 +231,9 @@ async function ensureSpeechWav(input: {
 export async function processMediaAsset(input: {
   organizationId: string;
   mediaAssetId: string;
+  /** 1-based Trigger attempt. Direct calls are treated as the last attempt. */
+  attempt?: number;
+  maxAttempts?: number;
 }): Promise<void> {
   const db = getDb();
   const asset = await db.mediaAsset.findFirst({
@@ -216,6 +249,8 @@ export async function processMediaAsset(input: {
   ) {
     return;
   }
+  const attempt = input.attempt ?? mediaProcessAttempts;
+  const maxAttempts = input.maxAttempts ?? mediaProcessAttempts;
   logPipeline("media.process.start", {
     organizationId: asset.organizationId,
     walkthroughId: asset.walkthroughId,
@@ -223,9 +258,19 @@ export async function processMediaAsset(input: {
     kind: asset.kind,
     byteSize: asset.byteSize,
     jobCount: asset.jobs.length,
+    attempt,
+    maxAttempts,
   });
 
-  // Touch pending checkpoints so a review poll does not queue a second run while this one works.
+  // A retry must not look failed to the rooms wait. Clear the previous attempt first.
+  await db.processingJob.updateMany({
+    where: {
+      organizationId: asset.organizationId,
+      mediaAssetId: asset.id,
+      status: "FAILED",
+    },
+    data: { status: "PENDING", lastError: null },
+  });
   await db.processingJob.updateMany({
     where: {
       organizationId: asset.organizationId,
@@ -437,6 +482,7 @@ export async function processMediaAsset(input: {
               offsetsMs: offsets,
             });
             let sampledCount = 0;
+            let missedCount = 0;
             const bookmarkByOffset = new Map(
               bookmarks.map((bookmark) => [bookmark.offsetMs ?? 0, bookmark]),
             );
@@ -447,13 +493,27 @@ export async function processMediaAsset(input: {
                 parentAssetId: asset.id,
                 segmentId: asset.segmentId,
                 offsetMs,
+                durationMs,
                 sourcePath: file,
                 directory,
                 createdAt: bookmarkByOffset.get(offsetMs)?.createdAt,
               });
               if (created) {
                 sampledCount += 1;
+              } else {
+                missedCount += 1;
               }
+            }
+            const writtenFrames = await db.mediaAsset.count({
+              where: {
+                organizationId: asset.organizationId,
+                parentAssetId: asset.id,
+                kind: "FRAME",
+                deletedAt: null,
+              },
+            });
+            if (writtenFrames === 0) {
+              throw new Error("No frames could be sampled from the video.");
             }
             logPipeline("media.frames.succeed", {
               organizationId: asset.organizationId,
@@ -462,6 +522,7 @@ export async function processMediaAsset(input: {
               durationMs,
               bookmarkCount: bookmarks.length,
               sampledCount,
+              missedCount,
               plannedCount: offsets.length,
             });
           }
@@ -486,7 +547,10 @@ export async function processMediaAsset(input: {
           error instanceof Error ? error.message : "The media stage failed.";
         const checkpoint = await db.processingJob.updateMany({
           where: { id: job.id, mediaAsset: { deletedAt: null } },
-          data: { status: "FAILED", lastError: message.slice(0, 500) },
+          data: {
+            status: mediaCheckpointAfterFailure({ attempt, maxAttempts }),
+            lastError: message.slice(0, 500),
+          },
         });
         if (!checkpoint.count) {
           return;

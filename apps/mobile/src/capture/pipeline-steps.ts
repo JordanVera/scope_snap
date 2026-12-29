@@ -56,6 +56,9 @@ export function pipelineSteps({
   const rooms = statuses.get("rooms");
   const checks = statuses.get("checks");
   const draft = draftingState(statuses, phase);
+  const roomsFailed =
+    rooms === "failed" ||
+    (phase === "failed" && transcribe === "succeeded" && rooms !== "succeeded");
   const steps: RailStep[] = [
     {
       id: "upload",
@@ -109,7 +112,7 @@ export function pipelineSteps({
         ? "upcoming"
         : ready || rooms === "succeeded"
           ? "done"
-          : phase === "failed" && rooms === "failed"
+          : roomsFailed
             ? "failed"
             : transcribe === "succeeded"
               ? "active"
