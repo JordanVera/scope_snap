@@ -131,7 +131,7 @@ export function observePrompt(packet: EvidencePacket): { system: string; user: s
 
 export function scopePrompt(packet: EvidencePacket): { system: string; user: string } {
   return {
-    system: `${rules} Group cited work by area. Copy a quantity only when that exact number appears in a cited transcript span or measurement. Otherwise set quantity to null. Set surface to floor, walls, ceiling, perimeter, count, or explicit. Do not compute a quantity from room dimensions.`,
+    system: `${rules} Group cited work by area. Copy a quantity only when that number, or the same spoken number word, appears in a cited transcript span or measurement. Spoken counts such as two, a pair, both, couple, or dozen may be copied as digits. If a count is visible in cited photos or frames and nobody stated it, you may propose that count; it will be labeled estimated. If the contractor stated a single each or lump-sum job and spoke no count, quantity 1 is allowed only when each or lump-sum is the honest unit. Otherwise set quantity to null. Set surface to floor, walls, ceiling, perimeter, count, or explicit. Do not compute a quantity from room dimensions. Do not invent a door, window, or fixture count from room size.`,
     user: packetText(packet),
   };
 }

@@ -661,7 +661,7 @@ describe("price book and estimate versions", () => {
       id: unmatched!.id,
       productName: unmatched!.productName,
       description: unmatched!.description,
-      quantity: unmatched!.quantity,
+      quantity: unmatched!.quantity ?? "304",
       unit: unmatched!.unit,
       selected: true,
       optional: false,
@@ -888,5 +888,91 @@ describe("price book and estimate versions", () => {
         unit: "ft",
       }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("keeps a missing quantity off the draft instead of pricing it as zero", async () => {
+    const north = await createCompany("Missing quantity estimator");
+    const customer = await north.caller.customers.create({ displayName: "Count customer" });
+    const property = await north.caller.properties.create({
+      customerId: customer.id,
+      name: "Count property",
+      line1: "9 Count Street",
+      city: "Austin",
+      region: "TX",
+      postalCode: "78701",
+    });
+    const project = await north.caller.projects.create({
+      name: "Door paint",
+      customerId: customer.id,
+      propertyId: property.id,
+    });
+    const walkthroughId = createId();
+    const scopeId = createId();
+    const sectionId = createId();
+    const missingId = createId();
+    const zeroId = createId();
+    await db.walkthrough.create({
+      data: {
+        id: walkthroughId,
+        organizationId: north.organizationId,
+        projectId: project.id,
+        status: "REVIEW",
+        startedAt: new Date(),
+      },
+    });
+    await db.scope.create({
+      data: { id: scopeId, organizationId: north.organizationId, walkthroughId },
+    });
+    await db.scopeSection.create({
+      data: {
+        id: sectionId,
+        organizationId: north.organizationId,
+        scopeId,
+        name: "Bath",
+      },
+    });
+    await db.scopeItem.create({
+      data: {
+        id: missingId,
+        organizationId: north.organizationId,
+        scopeId,
+        sectionId,
+        title: "Paint door trim",
+        modelTitle: "Paint door trim",
+        reviewState: "SUGGESTED",
+        requiresReview: true,
+        quantity: null,
+        unit: "ea",
+        quantityOrigin: "MISSING",
+        surface: "count",
+        generation: 1,
+      },
+    });
+    await db.scopeItem.create({
+      data: {
+        id: zeroId,
+        organizationId: north.organizationId,
+        scopeId,
+        sectionId,
+        title: "Skip the extra coat",
+        modelTitle: "Skip the extra coat",
+        reviewState: "SUGGESTED",
+        requiresReview: false,
+        quantity: "0",
+        unit: "ea",
+        quantityOrigin: "STATED",
+        surface: "explicit",
+        generation: 1,
+      },
+    });
+
+    const draft = await north.caller.estimates.build({ projectId: project.id });
+    const missing = draft.version?.lines.find((line) => line.productName === "Paint door trim");
+    const zero = draft.version?.lines.find((line) => line.productName === "Skip the extra coat");
+    expect(missing?.quantity).toBeNull();
+    expect(missing?.customerAmount).toBeNull();
+    expect(missing?.requiresReview).toBe(true);
+    expect(zero?.quantity).toBe("0");
+    expect(draft.version?.total).not.toBeNull();
   });
 });

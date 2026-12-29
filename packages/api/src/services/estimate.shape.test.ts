@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { toEstimateView } from "./estimate";
 import { toPriceBookItemView } from "./price-book";
@@ -94,5 +97,81 @@ describe("financial fields", () => {
     expect(item).not.toHaveProperty("unitCost");
     expect(item).not.toHaveProperty("markupRate");
     expect(item.unitPrice).toBe("10.00");
+  });
+
+  it("presents a missing quantity as null rather than zero", () => {
+    const estimate = toEstimateView(
+      {
+        projectId: "project",
+        currencyCode: "USD",
+        customerName: "Customer",
+        propertyAddress: "1 Test Street",
+        companyName: "Company",
+        companyPhone: null,
+        companyEmail: null,
+        companyWebsite: null,
+        needsLocation: false,
+        versions: [],
+        version: {
+          id: "version",
+          number: 1,
+          status: "DRAFT",
+          createdAt: new Date("2026-12-28T00:00:00.000Z"),
+          finishTier: "STANDARD",
+          rateLocality: null,
+          subtotal: { toString: () => "0" },
+          tax: { toString: () => "0" },
+          total: { toString: () => "0" },
+          sections: [],
+          adjustments: [],
+          lines: [
+            {
+              id: "line",
+              sectionId: "section",
+              scopeItemId: null,
+              priceBookItemId: null,
+              priceBookItemVersionId: null,
+              productName: "Paint door trim",
+              description: "Paint door trim",
+              quantity: null,
+              unit: "ea",
+              unitCost: null,
+              unitPrice: { toString: () => "10" },
+              pricingMethod: "UNIT",
+              markupRate: null,
+              marginRate: null,
+              taxClass: "standard",
+              taxRate: { toString: () => "0" },
+              minimumCharge: null,
+              discountKind: null,
+              discountValue: null,
+              optional: false,
+              selected: true,
+              extendedCost: null,
+              customerAmount: null,
+              taxAmount: null,
+              requiresReview: true,
+              unapproved: false,
+              rateSource: "UNPRICED",
+            },
+          ],
+        },
+      },
+      false,
+    );
+    expect(estimate.version?.lines[0]?.quantity).toBeNull();
+    expect(estimate.version?.lines[0]?.customerAmount).toBeNull();
+  });
+
+  it("shows a missing web quantity as a dash", () => {
+    const editor = readFileSync(
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "../../../../apps/web/src/components/workspace/estimate-editor.tsx",
+      ),
+      "utf8",
+    );
+    expect(editor).toMatch(/line\.quantity \?\? "—"/);
+    expect(editor).toMatch(/Quantity missing/);
   });
 });

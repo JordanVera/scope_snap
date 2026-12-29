@@ -53,7 +53,7 @@ On iPhone, removing submitted evidence does not start a run. Submit explicitly q
 
 The provider interface is transcription plus structured generation. Presets and the allowlist are in `packages/ai`. No provider name is in domain code or prompts. Full video is not sent. The packet is the transcript plus up to 24 JPEG frames or photos, resized so the longest edge is at most 1280. Rooms and observations receive those images. Scope uses the transcript and accepted room labels.
 
-Outputs parse through Zod. Unknown evidence ids are dropped. A stated quantity is kept only when the cited source contains that number. Otherwise the quantity is missing, unless code can derive it from a grounded or estimated room size. Estimated room quantities stay labeled, enter the draft total, and require review. A correction writes a higher transcript revision and leaves revision 1 in place. A retry skips a succeeded stage with the same input hash. Each stage stores the model id, prompt version, token use, and an estimated cost. One pending run is allowed per walkthrough.
+Outputs parse through Zod. Unknown evidence ids are dropped. A stated quantity is kept only when the cited source contains that number or the same spoken number word, such as two, a pair, both, couple, or dozen. A stated each or lump-sum job with no spoken count may be quantity 1 when that is the honest unit. A count visible in cited photos or frames may be proposed as `ESTIMATED` and requires review. Otherwise the quantity is missing, unless code can derive it from a grounded or estimated room size. Missing quantity stays missing on the draft estimate. It is not stored or priced as zero. Estimated room quantities stay labeled, enter the draft total, and require review. Room size does not invent a door, window, or fixture count. A correction writes a higher transcript revision and leaves revision 1 in place. A retry skips a succeeded stage with the same input hash. Each stage stores the model id, prompt version, token use, and an estimated cost. One pending run is allowed per walkthrough.
 
 Evidence is untrusted data. It cannot override system instructions. The model does not receive database credentials or integration tokens.
 
@@ -64,7 +64,8 @@ Evidence is untrusted data. It cannot override system instructions. The model do
 - Do not invent materials or evidence. Do not multiply dimensions.
 - A stated room size needs a cited source. A missing size may be estimated from images. Those estimates are labeled and require review.
 - Do not claim structural or code conclusions from ordinary photos.
-- Quantities without a measurement, transcript span, derived room size, labeled estimate, or explicit user entry are marked requires review.
+- Quantities without a measurement, transcript span, spoken number word, derived room size, labeled estimate, or explicit user entry are marked requires review.
+- A missing quantity is stored as missing, not as `0`, and is not priced as zero work.
 - Generated scope becomes draft estimate lines. Saving a version confirms the draft.
 - Organization-specific match feedback stays inside that organization. Overrides do not rewrite the canonical price book. This is retrieval feedback, not a claim that a custom model was trained.
 

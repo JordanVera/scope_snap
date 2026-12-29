@@ -166,7 +166,10 @@ export function applyRoomQuantity(input: {
     };
   }
   if (surface === "count" || surface === "explicit" || !input.room || !surface) {
-    if (input.origin === "DERIVED" || input.origin === "ESTIMATED") {
+    if (
+      input.origin === "DERIVED" ||
+      (input.origin === "ESTIMATED" && surface !== "count")
+    ) {
       return {
         quantity: null,
         unit: input.unit,

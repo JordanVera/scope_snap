@@ -57,7 +57,7 @@ type LineRow = {
   priceBookItemVersionId: string | null;
   productName: string;
   description: string;
-  quantity: Money;
+  quantity: Money | null;
   unit: string;
   unitCost: Money | null;
   unitPrice: Money | null;
@@ -173,7 +173,7 @@ export function toEstimateView(
       sectionId: line.sectionId,
       productName: line.productName || line.description,
       description: line.description,
-      quantity: line.quantity.toString(),
+      quantity: line.quantity === null ? null : line.quantity.toString(),
       unit: line.unit,
       unitPrice:
         text(line.unitPrice) === null
@@ -489,6 +489,7 @@ async function reprice(
   });
   const priced = lines.filter(
     (line) =>
+      line.quantity !== null &&
       line.pricingMethod !== null &&
       (line.unitCost !== null || line.unitPrice !== null),
   );
@@ -500,12 +501,15 @@ async function reprice(
         kind: adjustment.kind === "PERCENT" ? "percent" : "fixed",
         value: adjustment.value.toString(),
       })),
-      lines: priced.map((line) => {
+      lines: priced.flatMap((line) => {
         const method = engineMethod[line.pricingMethod ?? ""];
         if (!method) {
           badRequest("That pricing method is not supported.");
         }
-        return {
+        if (line.quantity === null) {
+          return [];
+        }
+        return [{
           id: line.id,
           quantity: line.quantity.toString(),
           unitCost: line.unitCost?.toString() ?? "0",
@@ -525,7 +529,7 @@ async function reprice(
           optional: line.optional,
           selected: line.selected,
           unapproved: line.unapproved,
-        };
+        }];
       }),
     });
   } catch (error) {
@@ -998,7 +1002,7 @@ export async function buildEstimateDraft(
           ? item.title
           : (lists.items.find((row) => row.id === snapshot.priceBookItemId)?.name ??
             item.title);
-      const quantity = item.quantity?.toString() ?? "0";
+      const quantity = item.quantity?.toString() ?? null;
       const lineData = {
         sectionId: section.id,
         productName: bookName,

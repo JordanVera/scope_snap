@@ -221,13 +221,11 @@ export function ScopeSuggestionCard({
   title,
   state,
   detail,
-  needsReview,
   action,
 }: {
   title: string;
   state: string;
   detail?: string;
-  needsReview?: boolean;
   action?: ReactNode;
 }) {
   return (
@@ -249,7 +247,6 @@ export function ScopeSuggestionCard({
                 : "neutral"
           }
         />
-        {needsReview ? <Chip label="Needs review" tone="warning" /> : null}
       </View>
       {detail ? (
         <Text

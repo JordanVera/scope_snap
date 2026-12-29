@@ -147,7 +147,6 @@ function ScopeContents({
                   title={item.title}
                   detail={itemDetail(item)}
                   state="Included"
-                  needsReview={item.requiresReview}
                 />
               ))}
             </View>

@@ -117,6 +117,23 @@ describe("applyRoomQuantity", () => {
     expect(applied.origin).toBe("MISSING");
   });
 
+  it("keeps a labeled estimated count for review", () => {
+    const applied = applyRoomQuantity({
+      quantity: "2",
+      unit: "ea",
+      origin: "ESTIMATED",
+      requiresReview: true,
+      surface: "count",
+      title: "Paint door trim",
+      room,
+    });
+    expect(applied).toMatchObject({
+      quantity: "2",
+      origin: "ESTIMATED",
+      requiresReview: true,
+    });
+  });
+
   it("does not invent a door count from room size", () => {
     const applied = applyRoomQuantity({
       quantity: null,

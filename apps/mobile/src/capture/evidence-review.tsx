@@ -5,12 +5,11 @@ import {
   EmptyState,
   LoadingState,
   Screen,
-  SectionHeader,
 } from "@scopesnap/ui-native";
 import type { PipelinePhase } from "@scopesnap/validators";
 import { router, useFocusEffect, usePreventRemove } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, View } from "react-native";
 import { useCompanySession } from "@/lib/use-company-client";
 import { useFieldConnection } from "@/lib/use-field-connection";
 import { EvidenceGrid } from "./evidence-grid";
@@ -72,7 +71,6 @@ export function IPhoneEvidenceReview({
   const [pollKey, setPollKey] = useState(0);
   const [foreground, setForeground] = useState(0);
   const [refreshingGallery, setRefreshingGallery] = useState(false);
-  const [openResults, setOpenResults] = useState(false);
   const [submitted, setSubmitted] = useState<"initial" | "revision" | null>(null);
   const openingRecorder = useRef(false);
   const refresh = useCallback(() => {
@@ -87,7 +85,6 @@ export function IPhoneEvidenceReview({
   const onSubmitted = useCallback(
     (kind: "initial" | "revision") => {
       setSubmitted(kind);
-      setOpenResults(true);
       setPollKey((value) => value + 1);
       refresh();
     },
@@ -297,26 +294,6 @@ export function IPhoneEvidenceReview({
   const canSubmit =
     actions.canSubmit && !(serverRunActive || serverCurrent || readingSubmittedRevision);
 
-  if (ready && openResults) {
-    return (
-      <Screen title="Scope review" onBack={() => setOpenResults(false)} safeBottom scroll>
-        <SectionHeader
-          title="Ready for review"
-          detail="Suggestions need approval before they enter the confirmed estimate total."
-        />
-        <ScopeApprovalList
-          key={pollKey}
-          client={client}
-          walkthroughId={walkthroughId}
-          projectId={walkthrough.projectId}
-          syncStatus={snapshot.syncStatus}
-          isCurrentCompany={isCurrentCompany}
-          onRefresh={() => setPollKey((value) => value + 1)}
-        />
-      </Screen>
-    );
-  }
-
   return (
     <PipelineLoaderHost progress={pipeline} show={showLoader}>
       <EvidenceGrid
@@ -330,6 +307,29 @@ export function IPhoneEvidenceReview({
         saving={evidence.saving}
         removing={evidence.removing}
         refreshing={refreshingGallery && online}
+        lead={
+          ready ? (
+            <View className="gap-3">
+              {online ? (
+                <ScopeApprovalList
+                  key={pollKey}
+                  client={client}
+                  walkthroughId={walkthroughId}
+                  projectId={walkthrough.projectId}
+                  syncStatus={snapshot.syncStatus}
+                  isCurrentCompany={isCurrentCompany}
+                  onRefresh={() => setPollKey((value) => value + 1)}
+                />
+              ) : (
+                <Banner
+                  title="Offline"
+                  tone="offline"
+                  detail="Evidence stays on this phone. Reconnect to load the draft estimate."
+                />
+              )}
+            </View>
+          ) : null
+        }
         notice={
           <>
             {evidence.error || notice ? (
@@ -384,13 +384,6 @@ export function IPhoneEvidenceReview({
             evidence.message &&
             !ready ? (
               <Banner title={evidence.message} tone="warning" />
-            ) : null}
-            {ready ? (
-              <Button
-                label="Review scope and estimate"
-                variant="secondary"
-                onPress={() => setOpenResults(true)}
-              />
             ) : null}
           </>
         }

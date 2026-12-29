@@ -147,4 +147,25 @@ describe("customer pricing projection", () => {
       presentReviewEstimate(editor, "project-a", { ...draft, version: null }),
     ).toEqual({ kind: "empty" });
   });
+
+  it("keeps a missing quantity distinct from a true zero", () => {
+    const line = draft.version.lines[0]!;
+    const presented = presentReviewEstimate(editor, "project-a", {
+      ...draft,
+      version: {
+        ...draft.version,
+        lines: [
+          { ...line, quantity: null, customerAmount: null },
+          { ...line, id: "line-zero", quantity: "0", customerAmount: "0.00" },
+        ],
+      },
+    });
+    expect(presented).toMatchObject({
+      kind: "ready",
+      lines: [
+        { quantity: null, customerAmount: null },
+        { quantity: "0", customerAmount: "0.00" },
+      ],
+    });
+  });
 });

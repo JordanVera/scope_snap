@@ -1334,7 +1334,7 @@ model EstimateLineItem {
   priceBookItemVersionId String?          @db.Uuid
   productName            String           @default("")
   description            String
-  quantity               Decimal          @db.Decimal(14, 4)
+  quantity               Decimal?         @db.Decimal(14, 4)
   unit                   String
   unitCost               Decimal?         @db.Decimal(14, 4)
   unitPrice              Decimal?         @db.Decimal(14, 4)

@@ -1,4 +1,4 @@
-import { ChevronRight, CircleAlert, X } from "lucide-react-native";
+import { ChevronRight, CircleAlert, MoreVertical, X } from "lucide-react-native";
 import { useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
@@ -604,6 +604,71 @@ export function Sheet({
         </Animated.View>
       </View>
     </Modal>
+  );
+}
+
+export function OverflowMenu({
+  label,
+  actions,
+  disabled,
+}: {
+  label: string;
+  disabled?: boolean;
+  actions: { label: string; onPress: () => void; tone?: "danger" }[];
+}) {
+  const [open, setOpen] = useState(false);
+  const theme = useFieldTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <>
+      <IconButton
+        label={label}
+        disabled={disabled}
+        icon={<MoreVertical color={theme.ink} size={22} />}
+        onPress={() => setOpen(true)}
+      />
+      <Modal
+        visible={open}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setOpen(false)}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss menu"
+          className="flex-1 justify-end bg-black/40"
+          onPress={() => setOpen(false)}
+          style={{ paddingBottom: Math.max(insets.bottom, 16), paddingHorizontal: 16 }}
+        >
+          <Pressable onPress={() => undefined}>
+            <GlassSurface radius={22} style={{ padding: 8 }}>
+              {actions.map((action) => (
+                <Pressable
+                  key={action.label}
+                  accessibilityRole="button"
+                  accessibilityLabel={action.label}
+                  className="min-h-12 justify-center rounded-lg px-4"
+                  onPress={() => {
+                    setOpen(false);
+                    action.onPress();
+                  }}
+                >
+                  <Text
+                    className={
+                      action.tone === "danger"
+                        ? "font-sans text-base text-destructive"
+                        : "font-sans text-base text-foreground"
+                    }
+                  >
+                    {action.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </GlassSurface>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </>
   );
 }
 

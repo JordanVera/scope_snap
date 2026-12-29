@@ -113,7 +113,7 @@ const estimateLineViewSchema = z.object({
   sectionId: z.string(),
   productName: z.string(),
   description: z.string(),
-  quantity: z.string(),
+  quantity: z.string().nullable(),
   unit: z.string(),
   unitPrice: z.string().nullable(),
   customerAmount: z.string().nullable(),

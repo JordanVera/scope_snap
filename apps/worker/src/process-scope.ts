@@ -1909,6 +1909,9 @@ async function runScopeStage(input: {
             cites,
             segments: input.packet.segments,
             measurements: input.packet.measurements,
+            evidenceIds: input.packet.evidenceIds,
+            title: item.title,
+            surface: item.surface ?? null,
           }),
           surface: item.surface ?? null,
         };

@@ -166,6 +166,106 @@ describe("grounding and quantities", () => {
     expect(invented.requiresReview).toBe(true);
   });
 
+  it("grounds spoken number words in the cited transcript", () => {
+    const packet = fixturePacket("bathroom");
+    packet.segments[0]!.text = "Paint two doors, a pair of windows, both closets, a couple of vents, and a dozen outlets.";
+    const cites = {
+      transcriptSegmentIds: ["seg-bathroom"],
+      evidenceIds: [],
+      measurementIds: [],
+      noteIds: [],
+    };
+    const two = classifyQuantity({
+      quantity: "2",
+      unit: "ea",
+      cites,
+      segments: packet.segments,
+      measurements: packet.measurements,
+      title: "Paint door trim",
+      surface: "count",
+    });
+    expect(two).toMatchObject({ quantity: "2", origin: "STATED", requiresReview: false });
+
+    const dozen = classifyQuantity({
+      quantity: "12",
+      unit: "ea",
+      cites,
+      segments: packet.segments,
+      measurements: packet.measurements,
+      title: "Replace outlets",
+      surface: "count",
+    });
+    expect(dozen.origin).toBe("STATED");
+    expect(dozen.quantity).toBe("12");
+  });
+
+  it("keeps a stated each job as quantity 1 when no count was spoken", () => {
+    const packet = fixturePacket("kitchen");
+    packet.segments[0]!.text = "Remove the contents and reset them.";
+    const decision = classifyQuantity({
+      quantity: null,
+      unit: "ea",
+      cites: {
+        transcriptSegmentIds: ["seg-kitchen"],
+        evidenceIds: [],
+        measurementIds: [],
+        noteIds: [],
+      },
+      segments: packet.segments,
+      measurements: packet.measurements,
+      title: "Remove the contents and reset them",
+      surface: "explicit",
+    });
+    expect(decision).toMatchObject({ quantity: "1", unit: "ea", origin: "STATED" });
+  });
+
+  it("does not invent a door count from a stated paint job", () => {
+    const packet = fixturePacket("bathroom");
+    packet.segments[0]!.text = "Paint the door trim.";
+    const decision = classifyQuantity({
+      quantity: null,
+      unit: "ea",
+      cites: {
+        transcriptSegmentIds: ["seg-bathroom"],
+        evidenceIds: ["frame-bathroom"],
+        measurementIds: [],
+        noteIds: [],
+      },
+      segments: packet.segments,
+      measurements: packet.measurements,
+      evidenceIds: packet.evidenceIds,
+      title: "Paint door trim",
+      surface: "count",
+    });
+    expect(decision.origin).toBe("MISSING");
+    expect(decision.quantity).toBeNull();
+  });
+
+  it("labels a photo count as estimated when nobody stated it", () => {
+    const packet = fixturePacket("bathroom");
+    packet.segments[0]!.text = "Paint the door trim.";
+    const decision = classifyQuantity({
+      quantity: "2",
+      unit: "ea",
+      cites: {
+        transcriptSegmentIds: ["seg-bathroom"],
+        evidenceIds: ["frame-bathroom"],
+        measurementIds: [],
+        noteIds: [],
+      },
+      segments: packet.segments,
+      measurements: packet.measurements,
+      evidenceIds: packet.evidenceIds,
+      title: "Paint door trim",
+      surface: "count",
+    });
+    expect(decision).toMatchObject({
+      quantity: "2",
+      origin: "ESTIMATED",
+      requiresReview: true,
+    });
+  });
+
   it("copies a measurement instead of trusting a different model number", () => {
     const packet = fixturePacket("flooring");
     const decision = classifyQuantity({

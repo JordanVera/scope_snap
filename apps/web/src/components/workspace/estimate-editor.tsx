@@ -130,7 +130,7 @@ export function EstimateEditor({
                       <tr key={line.id} className="border-border border-b align-top">
                         <td className="py-2 pr-3">{line.productName}</td>
                         <td className="py-2 pr-3">{line.description}</td>
-                        <td className="numeric py-2 pr-3">{line.quantity}</td>
+                        <td className="numeric py-2 pr-3">{line.quantity ?? "—"}</td>
                         <td className="numeric py-2 pr-3">{line.unitPrice ?? "—"}</td>
                         <td className="numeric py-2">{line.customerAmount ?? "Needs a price"}</td>
                       </tr>
@@ -333,7 +333,7 @@ function LineEditor({
   }) => Promise<unknown>;
   onRemove: () => Promise<unknown>;
 }) {
-  const [quantity, setQuantity] = useState(line.quantity);
+  const [quantity, setQuantity] = useState(line.quantity ?? "");
   const [productName, setProductName] = useState(line.productName);
   const [description, setDescription] = useState(line.description);
   const [unit, setUnit] = useState(line.unit);
@@ -365,7 +365,7 @@ function LineEditor({
       <input className={field} aria-label="Product/Service" value={productName} onChange={(event) => setProductName(event.target.value)} disabled={!draft} />
       <input className={field} aria-label="Description" value={description} onChange={(event) => setDescription(event.target.value)} disabled={!draft} />
       <div className="flex flex-wrap gap-3">
-        <input className={`${field} numeric w-32`} aria-label="Quantity" value={quantity} onChange={(event) => setQuantity(event.target.value)} disabled={!draft} />
+        <input className={`${field} numeric w-32`} aria-label="Quantity" value={quantity} onChange={(event) => setQuantity(event.target.value)} disabled={!draft} required={draft} placeholder={line.quantity === null ? "Quantity missing" : undefined} />
         <input className={`${field} w-24`} aria-label="Unit" value={unit} onChange={(event) => setUnit(event.target.value)} disabled={!draft} />
         <input className={`${field} numeric w-32`} aria-label="Unit price" value={unitPrice} onChange={(event) => setUnitPrice(event.target.value)} disabled={!draft} />
       </div>
@@ -388,7 +388,11 @@ function LineEditor({
         Selected
       </label>
       <p className="numeric text-sm">
-        {line.customerAmount === null ? "Needs a price" : `${line.customerAmount} · tax ${line.taxAmount ?? "0"}`}
+        {line.quantity === null
+          ? "Quantity missing"
+          : line.customerAmount === null
+            ? "Needs a price"
+            : `${line.customerAmount} · tax ${line.taxAmount ?? "0"}`}
         {line.requiresReview ? " · requires review" : ""}
       </p>
       {showCost ? (

@@ -269,6 +269,7 @@ export function EvidenceGrid({
   removing,
   refreshing,
   notice,
+  lead,
   onAdd,
   onRecord,
   onRemove,
@@ -287,6 +288,7 @@ export function EvidenceGrid({
   removing: boolean;
   refreshing: boolean;
   notice?: ReactNode;
+  lead?: ReactNode;
   onAdd: () => void;
   onRecord: () => void;
   onRemove: (items: EvidenceItem[]) => Promise<boolean>;
@@ -373,6 +375,7 @@ export function EvidenceGrid({
         contentContainerStyle={{ ...horizontal, paddingTop: topPad, paddingBottom: 16 }}
         ListHeaderComponent={
           <View className="gap-3 pb-3">
+            {lead}
             <Text className="font-sans text-sm text-muted" accessibilityLiveRegion="polite">
               {selectMode
                 ? `${selected.length} selected`

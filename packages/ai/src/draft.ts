@@ -145,6 +145,9 @@ function fromModel(packet: EvidencePacket, raw: {
       cites: grounded.cites,
       segments: packet.segments,
       measurements: packet.measurements,
+      evidenceIds: packet.evidenceIds,
+      title: item.title,
+      surface: item.surface ?? null,
     });
     return {
       title: item.title,

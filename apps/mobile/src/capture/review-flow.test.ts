@@ -151,6 +151,14 @@ describe("iOS Evidence", () => {
       /submitting\.current \|\| pickerPending\.current \|\| removingBatch\.current/,
     );
     expect(review).toMatch(/serverCurrent && pipeline\.phase === "ready_for_review"/);
-    expect(review).toMatch(/if \(ready && openResults\) \{[\s\S]+<ScopeApprovalList/);
+    expect(review).toMatch(/lead=\{[\s\S]*<ScopeApprovalList/);
+    expect(review).not.toMatch(/openResults|Review scope and estimate|Scope review/);
+    expect(source("priced-review.tsx")).toMatch(/OverflowMenu/);
+    expect(source("priced-review.tsx")).not.toMatch(/Needs review/);
+    expect(source("priced-review.tsx")).not.toMatch(
+      /label="Remove line"\s+variant="secondary"/,
+    );
+    expect(source("priced-review.tsx")).toMatch(/<ConfirmDialog[\s\S]*label="Remove line"/);
+    expect(source("priced-review.tsx")).toMatch(/Quantity missing/);
   });
 });

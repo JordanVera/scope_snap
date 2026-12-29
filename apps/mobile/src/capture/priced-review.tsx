@@ -7,6 +7,7 @@ import {
   EmptyState,
   LoadingState,
   MoneyText,
+  OverflowMenu,
   SectionHeader,
   Segmented,
   Sheet,
@@ -223,7 +224,7 @@ function EstimateRead({
             title={room.name.toUpperCase()}
             detail={
               room.dimensionNote ??
-              (room.lines[0]
+              (room.lines[0]?.quantity
                 ? `Preliminary measured quantity ${room.lines[0].quantity} ${room.lines[0].unit}. Field verify prior to ordering.`
                 : undefined)
             }
@@ -240,49 +241,59 @@ function EstimateRead({
             />
           ) : null}
           {room.lines.map((line) => (
-            <Pressable
-              key={line.id}
-              disabled={!editable || busy}
-              onPress={() => setEditing(line)}
-            >
-              <Card>
-                <Text
-                  className="font-sans text-base text-foreground"
-                  style={{ fontFamily: "Inter_700Bold" }}
+            <Card key={line.id}>
+              <View className="flex-row items-start gap-1">
+                <Pressable
+                  className="min-h-12 min-w-0 flex-1"
+                  disabled={!editable || busy}
+                  onPress={() => setEditing(line)}
                 >
-                  {line.productName}
-                </Text>
-                <Text className="font-sans text-sm text-muted">{line.description}</Text>
-                <LineStatBar
-                  quantity={line.quantity}
-                  unit={line.unit}
-                  unitPrice={line.unitPrice}
-                  currency={estimate.currencyCode}
-                />
-                {line.customerAmount === null ? (
-                  <Chip label="Needs a price" tone="warning" />
-                ) : (
-                  <MoneyText amount={line.customerAmount} currency={estimate.currencyCode} />
-                )}
-                {line.requiresReview || line.optional || !line.selected ? (
-                  <View className="flex-row flex-wrap gap-2">
-                    {line.requiresReview ? (
-                      <Chip label="Needs review" tone="warning" />
-                    ) : null}
-                    {line.optional ? <Chip label="Optional" /> : null}
-                    {!line.selected ? <Chip label="Not included" /> : null}
+                  <Text
+                    className="font-sans text-base text-foreground"
+                    style={{ fontFamily: "Inter_700Bold" }}
+                  >
+                    {line.productName}
+                  </Text>
+                  {line.description && line.description !== line.productName ? (
+                    <Text className="font-sans text-sm text-muted">{line.description}</Text>
+                  ) : null}
+                  <View className="mt-1 flex-row flex-wrap items-baseline justify-between gap-2">
+                    <Text
+                      className="font-sans text-sm text-muted"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {line.quantity === null
+                        ? "Quantity missing"
+                        : `${line.quantity} ${line.unit}`}
+                    </Text>
+                    {line.customerAmount === null ? (
+                      <Chip label="Needs a price" tone="warning" />
+                    ) : (
+                      <MoneyText
+                        amount={line.customerAmount}
+                        currency={estimate.currencyCode}
+                      />
+                    )}
                   </View>
-                ) : null}
+                  {line.optional || !line.selected ? (
+                    <View className="mt-1 flex-row flex-wrap gap-2">
+                      {line.optional ? <Chip label="Optional" /> : null}
+                      {!line.selected ? <Chip label="Not included" /> : null}
+                    </View>
+                  ) : null}
+                </Pressable>
                 {editable ? (
-                  <Button
-                    label="Remove line"
-                    variant="secondary"
+                  <OverflowMenu
+                    label={`Actions for ${line.productName}`}
                     disabled={busy}
-                    onPress={() => setRemoving(line)}
+                    actions={[
+                      { label: "Edit", onPress: () => setEditing(line) },
+                      { label: "Remove", tone: "danger", onPress: () => setRemoving(line) },
+                    ]}
                   />
                 ) : null}
-              </Card>
-            </Pressable>
+              </View>
+            </Card>
           ))}
           <Card>
             {room.subtotal === null ? (
@@ -462,7 +473,7 @@ function LineSheet({
 }) {
   const [productName, setProductName] = useState(line.productName);
   const [description, setDescription] = useState(line.description);
-  const [quantity, setQuantity] = useState(line.quantity);
+  const [quantity, setQuantity] = useState(line.quantity ?? "");
   const [unit, setUnit] = useState(line.unit);
   const [unitPrice, setUnitPrice] = useState(line.unitPrice ?? "");
   return (
@@ -480,12 +491,13 @@ function LineSheet({
       <Button
         label="Save line"
         busy={busy}
+        disabled={!/^-?\d+(\.\d+)?$/.test(quantity.trim())}
         onPress={() =>
           onSave({
             id: line.id,
             productName: productName.trim() || line.productName,
             description: description.trim() || line.description,
-            quantity,
+            quantity: quantity.trim(),
             unit,
             selected: line.selected,
             optional: line.optional,
@@ -526,54 +538,6 @@ function AddLineSheet({
         }
       />
     </Sheet>
-  );
-}
-
-function LineStatBar({
-  quantity,
-  unit,
-  unitPrice,
-  currency,
-}: {
-  quantity: string;
-  unit: string;
-  unitPrice: string | null;
-  currency: string;
-}) {
-  return (
-    <View
-      accessibilityRole="summary"
-      className="flex-row overflow-hidden rounded-md border border-border bg-surface-2"
-    >
-      <View className="min-h-12 flex-1 items-center justify-center gap-0.5 px-2 py-2">
-        <Text className="font-sans text-[10px] text-muted">Quantity</Text>
-        <Text
-          className="font-sans text-xs text-foreground"
-          style={{ fontFamily: "Inter_700Bold", fontVariant: ["tabular-nums"] }}
-        >
-          {quantity}
-        </Text>
-      </View>
-      <View className="w-px bg-border" />
-      <View className="min-h-12 flex-1 items-center justify-center gap-0.5 px-2 py-2">
-        <Text className="font-sans text-[10px] text-muted">Unit</Text>
-        <Text
-          className="font-sans text-xs text-foreground"
-          style={{ fontFamily: "Inter_700Bold" }}
-        >
-          {unit}
-        </Text>
-      </View>
-      <View className="w-px bg-border" />
-      <View className="min-h-12 flex-1 items-center justify-center gap-0.5 px-2 py-2">
-        <Text className="font-sans text-[10px] text-muted">Unit price</Text>
-        {unitPrice ? (
-          <MoneyText amount={unitPrice} currency={currency} compact />
-        ) : (
-          <Text className="font-sans text-xs text-muted">—</Text>
-        )}
-      </View>
-    </View>
   );
 }
 
