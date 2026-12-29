@@ -42,9 +42,20 @@ const roleLabels: Record<WorkspaceCurrent["role"], string> = {
   VIEWER: "Viewer",
 };
 
+function leaveSettings() {
+  if (router.canGoBack()) router.back();
+  else router.replace("/");
+}
+
 function SettingsFrame({ children }: { children: ReactNode }) {
   return (
-    <Screen title="Settings" subtitle="Your account, company, and this phone." scroll>
+    <Screen
+      title="Settings"
+      subtitle="Your account, company, and this phone."
+      onBack={leaveSettings}
+      safeBottom
+      scroll
+    >
       {children}
     </Screen>
   );

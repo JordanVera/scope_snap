@@ -1,4 +1,4 @@
-import { Atmosphere, useFieldTheme } from "@scopesnap/ui-native";
+import { Atmosphere, GlassSurface, useFieldTheme } from "@scopesnap/ui-native";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import {
@@ -78,7 +78,6 @@ export function BrandStage({
           {heading || children ? (
             <Animated.View
               entering={fadeIn}
-              className="rounded-lg border border-border bg-surface-2"
               style={{
                 shadowColor: theme.light ? theme.ink : theme.background,
                 shadowOpacity: theme.light ? 0.15 : 0.55,
@@ -87,25 +86,27 @@ export function BrandStage({
                 elevation: 4,
               }}
             >
-              <View className={collapsed || tight ? "gap-3 p-4" : "gap-4 p-5"}>
-                <PanelScrim />
-                {heading ? (
-                  <View className="gap-1">
-                    <Text
-                      accessibilityRole="header"
-                      className="font-display text-2xl tracking-tight text-foreground"
-                    >
-                      {heading}
-                    </Text>
-                    {subtitle ? (
-                      <Text className="font-sans text-sm leading-5 text-muted">
-                        {subtitle}
+              <GlassSurface radius={22}>
+                <View className={collapsed || tight ? "gap-3 p-4" : "gap-4 p-5"}>
+                  <PanelScrim />
+                  {heading ? (
+                    <View className="gap-1">
+                      <Text
+                        accessibilityRole="header"
+                        className="font-display text-2xl tracking-tight text-foreground"
+                      >
+                        {heading}
                       </Text>
-                    ) : null}
-                  </View>
-                ) : null}
-                {children}
-              </View>
+                      {subtitle ? (
+                        <Text className="font-sans text-sm leading-5 text-muted">
+                          {subtitle}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
+                  {children}
+                </View>
+              </GlassSurface>
             </Animated.View>
           ) : null}
         </View>

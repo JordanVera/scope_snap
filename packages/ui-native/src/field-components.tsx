@@ -18,6 +18,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useEffect } from "react";
+import { GlassSurface } from "./glass";
 import { Banner, Button, Card, Chip, ListRow, Sheet } from "./instrument";
 import { useFieldTheme } from "./theme";
 
@@ -45,59 +46,61 @@ export function CaptureControls({
   const RecordIcon = mode === "voice" ? Mic : active ? Square : Circle;
   const Still = mode === "video" ? Bookmark : Camera;
   return (
-    <View className="gap-2">
-      <Button
-        label={
-          busy
-            ? "Working…"
-            : mode === "voice"
-              ? "Stop voice note"
-              : active
-                ? "Stop recording"
-                : "Record"
-        }
-        variant="recording"
-        busy={busy}
-        disabled={!ready && !active}
-        onPress={active ? onStop : onRecord}
-        icon={
-          <RecordIcon
-            color={theme.onLive}
-            size={22}
-            fill={mode === "voice" ? "none" : theme.onLive}
-          />
-        }
-      />
-      <View className="flex-row flex-wrap justify-center gap-2">
-        {mode !== "voice" ? (
-          <Button
-            label={mode === "video" ? "Bookmark" : "Photo"}
-            variant="camera"
-            disabled={busy || (!ready && !active)}
-            onPress={onStill}
-            icon={<Still color="#fff" size={18} />}
-          />
-        ) : null}
-        {!active ? (
-          <>
-            <Button
-              label="Review"
-              variant="camera"
-              disabled={busy}
-              onPress={onReview}
-              icon={<FileText color="#fff" size={18} />}
+    <GlassSurface radius={28} glassStyle="clear" style={{ padding: 12 }}>
+      <View className="gap-2">
+        <Button
+          label={
+            busy
+              ? "Working…"
+              : mode === "voice"
+                ? "Stop voice note"
+                : active
+                  ? "Stop recording"
+                  : "Record"
+          }
+          variant="recording"
+          busy={busy}
+          disabled={!ready && !active}
+          onPress={active ? onStop : onRecord}
+          icon={
+            <RecordIcon
+              color={theme.onLive}
+              size={22}
+              fill={mode === "voice" ? "none" : theme.onLive}
             />
+          }
+        />
+        <View className="flex-row flex-wrap justify-center gap-2">
+          {mode !== "voice" ? (
             <Button
-              label="Tools"
+              label={mode === "video" ? "Bookmark" : "Photo"}
               variant="camera"
-              disabled={busy}
-              onPress={onTools}
-              icon={<Settings2 color="#fff" size={18} />}
+              disabled={busy || (!ready && !active)}
+              onPress={onStill}
+              icon={<Still color="#fff" size={18} />}
             />
-          </>
-        ) : null}
+          ) : null}
+          {!active ? (
+            <>
+              <Button
+                label="Review"
+                variant="camera"
+                disabled={busy}
+                onPress={onReview}
+                icon={<FileText color="#fff" size={18} />}
+              />
+              <Button
+                label="Tools"
+                variant="camera"
+                disabled={busy}
+                onPress={onTools}
+                icon={<Settings2 color="#fff" size={18} />}
+              />
+            </>
+          ) : null}
+        </View>
       </View>
-    </View>
+    </GlassSurface>
   );
 }
 

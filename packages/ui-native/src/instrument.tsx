@@ -1,10 +1,11 @@
-import { ArrowLeft, ChevronRight, CircleAlert, X } from "lucide-react-native";
+import { ChevronRight, CircleAlert, X } from "lucide-react-native";
 import { useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Modal,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
@@ -19,14 +20,19 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Badge as ReusableBadge } from "./reusables/badge";
 import { Button as ReusableButton } from "./reusables/button";
-import { Card as ReusableCard } from "./reusables/card";
 import { Input } from "./reusables/input";
 import { Label } from "./reusables/label";
 import { Skeleton } from "./reusables/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "./reusables/tabs";
 import { Textarea } from "./reusables/textarea";
+import {
+  chromeBottomInset,
+  chromeTopInset,
+  TopBar,
+  useChrome,
+} from "./chrome";
+import { GlassSurface } from "./glass";
 import { Atmosphere, useFieldTheme } from "./theme";
 
 type Tone =
@@ -43,14 +49,14 @@ type ButtonVariant =
 
 const buttonStyles: Record<ButtonVariant, string> = {
   primary: "min-h-14 rounded-lg bg-primary px-5 active:bg-primary-hover",
-  secondary:
-    "min-h-12 rounded-lg border border-border bg-surface-2 px-4 active:bg-accent",
-  ghost: "min-h-12 rounded-lg bg-transparent px-4 active:bg-accent",
+  secondary: "min-h-12 rounded-lg bg-transparent px-4",
+  ghost: "min-h-12 rounded-lg bg-transparent px-4",
   danger: "min-h-12 rounded-lg bg-destructive px-4",
   recording: "min-h-14 rounded-lg bg-recording px-5",
-  icon: "min-h-12 min-w-12 rounded-md border border-border bg-surface-2 p-2",
-  camera: "min-h-12 min-w-12 rounded-md border border-white/30 bg-black/85 px-3",
+  icon: "min-h-12 min-w-12 rounded-full bg-transparent p-2",
+  camera: "min-h-12 min-w-12 rounded-full bg-transparent px-3",
 };
+const glassButtons = new Set<ButtonVariant>(["secondary", "ghost", "icon", "camera"]);
 const buttonInk: Record<ButtonVariant, string> = {
   primary: "font-sans text-base text-primary-foreground",
   secondary: "font-sans text-base text-foreground",
@@ -94,6 +100,8 @@ export function Button({
         ? theme.live
         : undefined;
   const blocked = disabled || busy || !onPress;
+  const glass = glassButtons.has(variant);
+  const radius = variant === "icon" || variant === "camera" ? 999 : 16;
   return (
     <Animated.View
       className="rounded-lg"
@@ -111,6 +119,15 @@ export function Button({
           : null,
       ]}
     >
+      {glass ? (
+        <GlassSurface
+          radius={radius}
+          interactive
+          pointerEvents="none"
+          glassStyle={variant === "camera" ? "clear" : "regular"}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
       <ReusableButton
         accessibilityLabel={label}
         accessibilityState={{ disabled: blocked, busy }}
@@ -276,13 +293,11 @@ export function Card({
 }) {
   const theme = useFieldTheme();
   return (
-    <ReusableCard
-      className={
-        selected
-          ? "gap-3 rounded-lg border border-primary bg-surface p-4"
-          : "gap-3 rounded-lg border border-border bg-surface p-4"
-      }
+    <GlassSurface
+      radius={22}
+      padded
       style={{
+        borderColor: selected ? theme.action : undefined,
         shadowColor: selected ? theme.action : "#000000",
         shadowOpacity: selected ? 0.28 : 0.13,
         shadowRadius: selected ? 12 : 7,
@@ -291,7 +306,7 @@ export function Card({
       }}
     >
       {children}
-    </ReusableCard>
+    </GlassSurface>
   );
 }
 
@@ -331,21 +346,34 @@ export function ListRow({
         ) : null)}
     </>
   );
-  const className = selected
-    ? "min-h-12 flex-row items-center gap-3 rounded-md border border-primary bg-accent px-3 py-2"
-    : "min-h-12 flex-row items-center gap-3 rounded-md border border-border bg-surface px-3 py-2";
+  const row = (
+    <GlassSurface
+      radius={16}
+      interactive={!!onPress}
+      style={{
+        minHeight: 48,
+        borderColor: selected ? theme.action : undefined,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+      }}
+    >
+      {contents}
+    </GlassSurface>
+  );
   return onPress ? (
     <Pressable
-      className={className}
       onPress={onPress}
       accessibilityRole="button"
       disabled={disabled}
       accessibilityState={{ selected, disabled }}
     >
-      {contents}
+      {row}
     </Pressable>
   ) : (
-    <View className={className}>{contents}</View>
+    row
   );
 }
 
@@ -384,12 +412,11 @@ const chipInk: Record<Tone, string> = {
 
 export function Chip({ label, tone = "neutral" }: { label: string; tone?: Tone }) {
   return (
-    <ReusableBadge
-      variant="outline"
-      className="min-h-7 self-start rounded-full border-border bg-surface-2 px-3 py-1"
-    >
-      <Text className={chipInk[tone]}>{label}</Text>
-    </ReusableBadge>
+    <GlassSurface radius={999} style={{ alignSelf: "flex-start", minHeight: 28 }}>
+      <View className="px-3 py-1">
+        <Text className={chipInk[tone]}>{label}</Text>
+      </View>
+    </GlassSurface>
   );
 }
 
@@ -406,21 +433,20 @@ export function Banner({
 }) {
   const theme = useFieldTheme();
   return (
-    <View
-      className="gap-2 rounded-md border border-border bg-surface-2 p-3"
-      accessibilityLiveRegion="polite"
-    >
-      <View className="flex-row items-center gap-2">
-        <CircleAlert color={theme.muted} size={17} />
-        <Text className={chipInk[tone]} style={{ flex: 1, fontFamily: "Inter_700Bold" }}>
-          {title}
-        </Text>
+    <GlassSurface radius={16} padded>
+      <View className="gap-2" accessibilityLiveRegion="polite">
+        <View className="flex-row items-center gap-2">
+          <CircleAlert color={theme.muted} size={17} />
+          <Text className={chipInk[tone]} style={{ flex: 1, fontFamily: "Inter_700Bold" }}>
+            {title}
+          </Text>
+        </View>
+        {detail ? (
+          <Text className="font-sans text-sm leading-5 text-foreground">{detail}</Text>
+        ) : null}
+        {action}
       </View>
-      {detail ? (
-        <Text className="font-sans text-sm leading-5 text-foreground">{detail}</Text>
-      ) : null}
-      {action}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -469,6 +495,7 @@ export function Segmented<T extends string>({
   options: readonly { value: T; label: string }[];
 }) {
   return (
+    <GlassSurface radius={16}>
     <Tabs
       value={value}
       onValueChange={(next) => {
@@ -476,7 +503,7 @@ export function Segmented<T extends string>({
         if (option) onChange(option.value);
       }}
     >
-      <TabsList className="min-h-14 flex-row flex-wrap rounded-lg bg-surface-2 p-1">
+      <TabsList className="min-h-14 flex-row flex-wrap rounded-lg bg-transparent p-1">
         {options.map((option) => (
           <TabsTrigger
             key={option.value}
@@ -501,6 +528,7 @@ export function Segmented<T extends string>({
         ))}
       </TabsList>
     </Tabs>
+    </GlassSurface>
   );
 }
 
@@ -538,37 +566,41 @@ export function Sheet({
           entering={SlideInDown.duration(240)
             .easing(Easing.out(Easing.cubic))
             .reduceMotion(ReduceMotion.System)}
-          className="max-h-[92%] w-full self-center rounded-t-xl border border-border bg-surface"
-          style={{
-            maxWidth: 680,
-            paddingTop: 16,
-            paddingBottom: Math.max(insets.bottom, 16),
-            paddingLeft: insets.left + 18,
-            paddingRight: insets.right + 18,
-          }}
+          className="max-h-[92%] w-full self-center"
+          style={{ maxWidth: 680 }}
         >
-          <SectionHeader
-            title={title}
-            detail={detail}
-            action={
-              <IconButton
-                label="Close sheet"
-                onPress={onClose}
-                icon={<X color={theme.ink} size={22} />}
-              />
-            }
-          />
-          {children ? (
-            <ScrollView
-              automaticallyAdjustKeyboardInsets
-              keyboardDismissMode="interactive"
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ gap: 12, paddingVertical: 14 }}
-            >
-              {children}
-            </ScrollView>
-          ) : null}
-          {footer ? <View className="gap-2 pt-2">{footer}</View> : null}
+          <GlassSurface
+            radius={28}
+            style={{
+              paddingTop: 16,
+              paddingBottom: Math.max(insets.bottom, 16),
+              paddingLeft: insets.left + 18,
+              paddingRight: insets.right + 18,
+            }}
+          >
+            <SectionHeader
+              title={title}
+              detail={detail}
+              action={
+                <IconButton
+                  label="Close sheet"
+                  onPress={onClose}
+                  icon={<X color={theme.ink} size={22} />}
+                />
+              }
+            />
+            {children ? (
+              <ScrollView
+                automaticallyAdjustKeyboardInsets
+                keyboardDismissMode="interactive"
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ gap: 12, paddingVertical: 14 }}
+              >
+                {children}
+              </ScrollView>
+            ) : null}
+            {footer ? <View className="gap-2 pt-2">{footer}</View> : null}
+          </GlassSurface>
         </Animated.View>
       </View>
     </Modal>
@@ -627,50 +659,37 @@ export function Screen({
   safeBottom?: boolean;
 }) {
   const insets = useSafeAreaInsets();
-  const theme = useFieldTheme();
+  const chrome = useChrome();
   const sides = { paddingLeft: insets.left + 18, paddingRight: insets.right + 18 };
-  const heading = (
-    <View className="w-full max-w-[680px] self-center gap-2">
-      {header}
-      {eyebrow ? (
-        <Text className="font-sans text-xs uppercase tracking-widest text-label">
-          {eyebrow}
-        </Text>
-      ) : null}
-      {title || action ? (
-        <View className="flex-row items-center justify-between gap-2">
-          {title ? (
-            <Text
-              accessibilityRole="header"
-              className="flex-1 font-display text-3xl tracking-tight text-foreground"
-            >
-              {title}
-            </Text>
-          ) : null}
-          {action}
-        </View>
-      ) : null}
-      {subtitle ? (
-        <Text className="font-sans text-base leading-6 text-muted">{subtitle}</Text>
-      ) : null}
+  const showTopBar = Boolean(title || onBack || action || chrome.trailing);
+  const topPad = showTopBar ? chromeTopInset(insets.top) : insets.top + 10;
+  const bottomPad = chromeBottomInset(
+    safeBottom || chrome.overlayTabBar ? insets.bottom : 0,
+    chrome.overlayTabBar,
+  );
+  const heading =
+    header || eyebrow || subtitle ? (
+      <View className="w-full max-w-[680px] self-center gap-2">
+        {header}
+        {eyebrow ? (
+          <Text className="font-sans text-xs uppercase tracking-widest text-label">
+            {eyebrow}
+          </Text>
+        ) : null}
+        {subtitle ? (
+          <Text className="font-sans text-base leading-6 text-muted">{subtitle}</Text>
+        ) : null}
+      </View>
+    ) : null;
+  const body = (
+    <View className="w-full max-w-[680px] self-center gap-4">
+      {heading}
+      {children}
     </View>
   );
-  const body = <View className="w-full max-w-[680px] self-center gap-4">{children}</View>;
   return (
     <View className="flex-1 bg-background">
       <Atmosphere grid={!!eyebrow} />
-      <View className="gap-3 pb-3" style={{ ...sides, paddingTop: insets.top + 10 }}>
-        {onBack ? (
-          <View className="w-full max-w-[680px] flex-row self-center">
-            <IconButton
-              label="Go back"
-              onPress={onBack}
-              icon={<ArrowLeft color={theme.ink} size={23} />}
-            />
-          </View>
-        ) : null}
-        {heading}
-      </View>
       {scroll ? (
         <ScrollView
           className="flex-1"
@@ -679,28 +698,38 @@ export function Screen({
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             ...sides,
-            paddingTop: 8,
-            paddingBottom: footer ? 18 : (safeBottom ? insets.bottom : 0) + 18,
+            paddingTop: topPad,
+            paddingBottom: footer ? 18 : bottomPad,
           }}
         >
           {body}
         </ScrollView>
       ) : (
         <View
-          className="flex-1 pt-2"
-          style={{ ...sides, paddingBottom: !footer && safeBottom ? insets.bottom : 0 }}
+          className="flex-1"
+          style={{ ...sides, paddingTop: topPad, paddingBottom: !footer ? bottomPad : 0 }}
         >
           {body}
         </View>
       )}
       {footer ? (
         <View
-          className="border-t border-border bg-surface pt-3"
-          style={{ ...sides, paddingBottom: (safeBottom ? insets.bottom : 0) + 12 }}
+          style={{
+            ...sides,
+            paddingBottom: chrome.overlayTabBar
+              ? chromeBottomInset(insets.bottom, true)
+              : (safeBottom ? insets.bottom : 0) + 12,
+          }}
         >
-          <View className="w-full max-w-[680px] self-center gap-2">{footer}</View>
+          <GlassSurface
+            radius={22}
+            style={{ width: "100%", maxWidth: 680, alignSelf: "center", padding: 12 }}
+          >
+            <View className="gap-2">{footer}</View>
+          </GlassSurface>
         </View>
       ) : null}
+      {showTopBar ? <TopBar title={title} onBack={onBack} action={action} /> : null}
     </View>
   );
 }

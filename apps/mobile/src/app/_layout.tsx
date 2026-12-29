@@ -14,7 +14,12 @@ import {
 } from "@expo-google-fonts/sora";
 import { ClerkProvider, useAuth } from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
-import { Banner, FieldThemeProvider, useFieldTheme } from "@scopesnap/ui-native";
+import {
+  Banner,
+  ChromeProvider,
+  FieldThemeProvider,
+  useFieldTheme,
+} from "@scopesnap/ui-native";
 import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -24,6 +29,7 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 import { isExpoGo } from "@/capture/runtime";
 import { observeSync } from "@/capture/sync-feedback";
+import { AccountButton } from "@/components/account-chrome";
 import { BrandStage } from "@/components/brand-stage";
 import { useCompanySession } from "@/lib/use-company-client";
 
@@ -114,25 +120,27 @@ function AuthenticatedStack({ backgroundColor }: { backgroundColor: string }) {
   const signedIn = isSignedIn === true;
 
   return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: { backgroundColor },
-      }}
-    >
-      <Stack.Protected guard={signedIn} redirectTo="/sign-in">
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen
-          name="walkthrough/[walkthroughId]"
-          options={{ gestureEnabled: false }}
-        />
-        <Stack.Screen name="review/[walkthroughId]" />
-        <Stack.Screen name="projects/new" />
-        <Stack.Screen name="projects/[projectId]" />
-      </Stack.Protected>
-      <Stack.Protected guard={!signedIn} redirectTo="/">
-        <Stack.Screen name="sign-in" />
-      </Stack.Protected>
-    </Stack>
+    <ChromeProvider trailing={signedIn ? <AccountButton /> : undefined}>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor },
+        }}
+      >
+        <Stack.Protected guard={signedIn} redirectTo="/sign-in">
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen
+            name="walkthrough/[walkthroughId]"
+            options={{ gestureEnabled: false }}
+          />
+          <Stack.Screen name="review/[walkthroughId]" />
+          <Stack.Screen name="projects/new" />
+          <Stack.Screen name="projects/[projectId]" />
+        </Stack.Protected>
+        <Stack.Protected guard={!signedIn} redirectTo="/">
+          <Stack.Screen name="sign-in" />
+        </Stack.Protected>
+      </Stack>
+    </ChromeProvider>
   );
 }

@@ -1,24 +1,11 @@
-import { BlurView } from "expo-blur";
-import {
-  GlassView,
-  isGlassEffectAPIAvailable,
-  isLiquidGlassAvailable,
-} from "expo-glass-effect";
 import { Circle, CircleAlert, CircleCheck, LoaderCircle } from "lucide-react-native";
 import {
   type ComponentRef,
   type ReactNode,
   type RefObject,
   useEffect,
-  useState,
 } from "react";
-import {
-  AccessibilityInfo,
-  Platform,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -30,6 +17,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { GlassBackdrop } from "./glass";
 import { useFieldTheme } from "./theme";
 
 export type RailStep = {
@@ -58,78 +46,6 @@ function focusIndex(steps: readonly RailStep[]): number {
     index = lastDone < 0 ? 0 : lastDone;
   }
   return index;
-}
-
-function liquidGlassAvailable(): boolean {
-  if (Platform.OS !== "ios") return false;
-  try {
-    return isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
-  } catch {
-    return false;
-  }
-}
-
-function LoaderBackdrop({
-  blurTarget,
-}: {
-  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
-}) {
-  const theme = useFieldTheme();
-  const [reduceTransparency, setReduceTransparency] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void AccessibilityInfo.isReduceTransparencyEnabled().then((enabled) => {
-      if (live) setReduceTransparency(enabled);
-    });
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceTransparencyChanged",
-      setReduceTransparency,
-    );
-    return () => {
-      live = false;
-      subscription.remove();
-    };
-  }, []);
-
-  if (reduceTransparency) {
-    return (
-      <View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            backgroundColor: theme.light
-              ? "rgba(246, 241, 235, 0.92)"
-              : "rgba(0, 0, 0, 0.88)",
-          },
-        ]}
-      />
-    );
-  }
-
-  if (liquidGlassAvailable()) {
-    return (
-      <GlassView
-        pointerEvents="none"
-        glassEffectStyle="regular"
-        colorScheme={theme.light ? "light" : "dark"}
-        tintColor={theme.light ? "rgba(246, 241, 235, 0.28)" : "rgba(0, 0, 0, 0.32)"}
-        style={StyleSheet.absoluteFill}
-      />
-    );
-  }
-
-  return (
-    <BlurView
-      pointerEvents="none"
-      intensity={72}
-      tint={theme.light ? "light" : "dark"}
-      blurTarget={blurTarget}
-      blurMethod="dimezisBlurView"
-      style={StyleSheet.absoluteFill}
-    />
-  );
 }
 
 function CircleLoader({ color }: { color: string }) {
@@ -254,7 +170,7 @@ export function PipelineLoader({
       accessibilityViewIsModal
       style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}
     >
-      <LoaderBackdrop blurTarget={blurTarget} />
+      <GlassBackdrop blurTarget={blurTarget} />
       <View
         style={{
           flex: 1,

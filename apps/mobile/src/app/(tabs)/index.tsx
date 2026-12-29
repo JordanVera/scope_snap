@@ -42,7 +42,8 @@ function CompanyHome({ orgId, sessionId }: { orgId: string; sessionId: string })
   const resume =
     open?.status === "recording" && !open.evidenceDraft && current.kind === "ready" && current.canRecord;
   return (
-    <Screen header={<BrandMark />} eyebrow="Field workspace" title="On site" scroll>
+    <Screen title="Home" eyebrow="Field workspace" scroll>
+      <BrandMark size={36} decorative />
       <ListRow
         title={organization?.id === orgId ? organization.name : "Active company"}
         detail="Manage or switch company"
@@ -126,7 +127,8 @@ export default function HomeScreen() {
       <CompanyHome key={`${sessionId}:${orgId}`} orgId={orgId} sessionId={sessionId} />
     );
   return (
-    <Screen header={<BrandMark />} eyebrow="Field workspace" title="On site" scroll>
+    <Screen title="Home" eyebrow="Field workspace" scroll>
+      <BrandMark size={36} decorative />
       {!isLoaded ? (
         <LoadingState label="Checking your company" />
       ) : (

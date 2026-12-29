@@ -3,6 +3,7 @@ import {
   Button,
   CameraScrim,
   CaptureControls,
+  GlassSurface,
   IconButton,
   LiveIndicator,
 } from "@scopesnap/ui-native";
@@ -637,43 +638,45 @@ export function Recorder({
                 icon={<ArrowLeft color="#fff" size={23} />}
               />
             ) : null}
-            <View className="flex-1 gap-1 rounded-md bg-black/80 px-3 py-2">
-              <Text
-                accessibilityRole="header"
-                className="font-display text-xl text-white"
-                numberOfLines={2}
-              >
-                {evidenceMode ? "Record video" : walkthrough.projectName}
-              </Text>
-              <Text className="font-sans text-sm text-stone-200" numberOfLines={2}>
-                {evidenceMode
-                  ? "Your video will be saved to Evidence."
-                  : walkthrough.activeAreaName ??
-                    "Walk the space. Rooms are found from the photos and video."}
-              </Text>
-              {presentation.kind === "controls" ? (
-                presentation.mode === "idle" && statusText ? (
+            <GlassSurface radius={22} glassStyle="clear" style={{ flex: 1, paddingHorizontal: 12, paddingVertical: 10 }}>
+              <View className="gap-1">
+                <Text
+                  accessibilityRole="header"
+                  className="font-display text-xl text-white"
+                  numberOfLines={2}
+                >
+                  {evidenceMode ? "Record video" : walkthrough.projectName}
+                </Text>
+                <Text className="font-sans text-sm text-stone-200" numberOfLines={2}>
+                  {evidenceMode
+                    ? "Your video will be saved to Evidence."
+                    : walkthrough.activeAreaName ??
+                      "Walk the space. Rooms are found from the photos and video."}
+                </Text>
+                {presentation.kind === "controls" ? (
+                  presentation.mode === "idle" && statusText ? (
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      className="font-sans text-sm text-white"
+                    >
+                      {statusText}
+                    </Text>
+                  ) : (
+                    <LiveIndicator
+                      mode={presentation.mode}
+                      elapsed={formatElapsed(elapsed)}
+                    />
+                  )
+                ) : presentation.kind === "setup" ? (
                   <Text
                     accessibilityLiveRegion="polite"
                     className="font-sans text-sm text-white"
                   >
-                    {statusText}
+                    {presentation.label}
                   </Text>
-                ) : (
-                  <LiveIndicator
-                    mode={presentation.mode}
-                    elapsed={formatElapsed(elapsed)}
-                  />
-                )
-              ) : presentation.kind === "setup" ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  className="font-sans text-sm text-white"
-                >
-                  {presentation.label}
-                </Text>
-              ) : null}
-            </View>
+                ) : null}
+              </View>
+            </GlassSurface>
           </View>
         </View>
         <View className="w-full max-w-[500px] self-center gap-2" pointerEvents="box-none">

@@ -1,8 +1,12 @@
 import {
   Banner,
   Button,
+  chromeBottomInset,
+  chromeTopInset,
   EmptyState,
+  GlassSurface,
   IconButton,
+  TopBar,
   useFieldTheme,
 } from "@scopesnap/ui-native";
 import { useEvent } from "expo";
@@ -15,7 +19,6 @@ import {
   type VideoThumbnail,
 } from "expo-video";
 import {
-  ArrowLeft,
   Check,
   ImageIcon,
   Images,
@@ -218,16 +221,29 @@ function EvidencePreview({
           paddingRight: insets.right,
         }}
       >
-        <View className="flex-row items-center justify-between gap-2 px-4 py-2">
-          <Text accessibilityRole="header" className="font-display text-xl text-white">
-            {item.kind === "photo" ? "Photo" : "Video"}
-          </Text>
-          <IconButton
-            label="Close preview"
-            variant="camera"
-            icon={<X color="#fff" size={22} />}
-            onPress={onClose}
-          />
+        <View className="px-4 py-2">
+          <GlassSurface
+            radius={999}
+            glassStyle="clear"
+            style={{
+              minHeight: 52,
+              paddingHorizontal: 16,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <Text accessibilityRole="header" className="font-display text-xl text-white">
+              {item.kind === "photo" ? "Photo" : "Video"}
+            </Text>
+            <IconButton
+              label="Close preview"
+              variant="camera"
+              icon={<X color="#fff" size={22} />}
+              onPress={onClose}
+            />
+          </GlassSurface>
         </View>
         {!uri ? (
           <PreviewUnavailable />
@@ -288,6 +304,8 @@ export function EvidenceGrid({
   const busy = picking || saving || removing;
   const selectMode = selecting && canRemove;
   const horizontal = { paddingLeft: insets.left + 16, paddingRight: insets.right + 16 };
+  const topPad = chromeTopInset(insets.top);
+  const bottomPad = chromeBottomInset(insets.bottom);
 
   function clearSelection() {
     setSelecting(false);
@@ -328,35 +346,21 @@ export function EvidenceGrid({
 
   return (
     <View className="flex-1 bg-background">
-      <View className="gap-1 pb-3" style={{ ...horizontal, paddingTop: insets.top + 6 }}>
-        <View className="flex-row items-center justify-between gap-2">
-          <IconButton
-            label="Go back"
-            icon={<ArrowLeft color={theme.ink} size={22} />}
-            onPress={onBack}
-            disabled={busy}
-          />
-          {canRemove && (items.length > 0 || selectMode) ? (
+      <TopBar
+        title="Evidence"
+        onBack={onBack}
+        trailing={null}
+        action={
+          canRemove && (items.length > 0 || selectMode) ? (
             <Button
               label={selectMode ? "Done" : "Select"}
               variant="secondary"
               disabled={busy}
               onPress={selectMode ? clearSelection : () => setSelecting(true)}
             />
-          ) : null}
-        </View>
-        <Text
-          accessibilityRole="header"
-          className="font-display text-3xl tracking-tight text-foreground"
-        >
-          Evidence
-        </Text>
-        <Text className="font-sans text-sm text-muted" accessibilityLiveRegion="polite">
-          {selectMode
-            ? `${selected.length} selected`
-            : `${items.length} ${items.length === 1 ? "item" : "items"}`}
-        </Text>
-      </View>
+          ) : undefined
+        }
+      />
       <FlatList
         data={items}
         numColumns={3}
@@ -366,9 +370,14 @@ export function EvidenceGrid({
         refreshing={refreshing}
         onRefresh={onRefresh}
         keyExtractor={({ id }) => id}
-        contentContainerStyle={{ ...horizontal, paddingBottom: 16 }}
+        contentContainerStyle={{ ...horizontal, paddingTop: topPad, paddingBottom: 16 }}
         ListHeaderComponent={
           <View className="gap-3 pb-3">
+            <Text className="font-sans text-sm text-muted" accessibilityLiveRegion="polite">
+              {selectMode
+                ? `${selected.length} selected`
+                : `${items.length} ${items.length === 1 ? "item" : "items"}`}
+            </Text>
             {selectMode ? (
               <Button
                 label={
@@ -430,16 +439,15 @@ export function EvidenceGrid({
           </View>
         )}
       />
-      <View
-        className="border-t border-border bg-surface pt-3"
-        style={{ ...horizontal, paddingBottom: Math.max(insets.bottom, 12) + 8 }}
-      >
-        <Button
-          label="Submit"
-          busy={saving}
-          disabled={!canSubmit || busy || selectMode}
-          onPress={onSubmit}
-        />
+      <View style={{ ...horizontal, paddingBottom: bottomPad }}>
+        <GlassSurface radius={22} style={{ padding: 12 }}>
+          <Button
+            label="Submit"
+            busy={saving}
+            disabled={!canSubmit || busy || selectMode}
+            onPress={onSubmit}
+          />
+        </GlassSurface>
       </View>
       {preview ? (
         <EvidencePreview
