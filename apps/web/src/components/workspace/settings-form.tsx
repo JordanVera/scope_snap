@@ -8,6 +8,7 @@ import { errorMessage, webApi } from "@/lib/api";
 export function SettingsForm({ workspace }: { workspace: WorkspaceCurrent }) {
   const router = useRouter();
   const [currencyCode, setCurrencyCode] = useState(workspace.currencyCode);
+  const [measurementSystem, setMeasurementSystem] = useState(workspace.measurementSystem);
   const [legalName, setLegalName] = useState(workspace.branding?.legalName ?? "");
   const [phone, setPhone] = useState(workspace.branding?.phone ?? "");
   const [email, setEmail] = useState(workspace.branding?.email ?? "");
@@ -25,6 +26,10 @@ export function SettingsForm({ workspace }: { workspace: WorkspaceCurrent }) {
         <div className="flex justify-between gap-6">
           <dt className="text-muted">Currency</dt>
           <dd className="numeric">{workspace.currencyCode}</dd>
+        </div>
+        <div className="flex justify-between gap-6">
+          <dt className="text-muted">Measurements</dt>
+          <dd>{workspace.measurementSystem === "METRIC" ? "Meters" : "Feet"}</dd>
         </div>
         <div className="flex justify-between gap-6">
           <dt className="text-muted">Legal name</dt>
@@ -49,6 +54,7 @@ export function SettingsForm({ workspace }: { workspace: WorkspaceCurrent }) {
     try {
       await webApi.workspace.updateSettings.mutate({
         currencyCode,
+        measurementSystem,
         legalName,
         phone,
         email,
@@ -93,6 +99,19 @@ export function SettingsForm({ workspace }: { workspace: WorkspaceCurrent }) {
           required
           className="border-border bg-surface text-foreground numeric min-h-12 rounded-md border px-3"
         />
+      </label>
+      <label className="grid gap-2 text-sm">
+        <span className="text-muted">Measurements</span>
+        <select
+          value={measurementSystem}
+          onChange={(event) =>
+            setMeasurementSystem(event.target.value === "METRIC" ? "METRIC" : "IMPERIAL")
+          }
+          className="border-border bg-surface text-foreground min-h-12 rounded-md border px-3"
+        >
+          <option value="IMPERIAL">Feet</option>
+          <option value="METRIC">Meters</option>
+        </select>
       </label>
       <label className="grid gap-2 text-sm">
         <span className="text-muted">Phone</span>

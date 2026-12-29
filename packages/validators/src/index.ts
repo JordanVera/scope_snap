@@ -31,6 +31,7 @@ export {
   contactSchema,
   contactUpdateSchema,
   currencyCodeSchema,
+  measurementSystemSchema,
   customerCreateSchema,
   customerListItemSchema,
   customerSchema,

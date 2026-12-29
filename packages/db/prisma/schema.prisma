@@ -108,15 +108,21 @@ model OrganizationMembership {
   @@index([organizationId, role])
 }
 
+enum MeasurementSystem {
+  IMPERIAL
+  METRIC
+}
+
 model OrganizationSettings {
-  id                 String   @id @db.Uuid
-  organizationId     String   @unique @db.Uuid
-  currencyCode       String   @default("USD")
+  id                 String             @id @db.Uuid
+  organizationId     String             @unique @db.Uuid
+  currencyCode       String             @default("USD")
+  measurementSystem  MeasurementSystem  @default(IMPERIAL)
   serviceCity        String?
   serviceRegion      String?
   servicePostalCode  String?
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 

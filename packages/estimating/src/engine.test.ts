@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
-import { currencyScale, deriveArea, deriveRoomQuantities, priceEstimate, priceLine, type PricedLineInput } from "./index";
+import { convertLength, convertRoomSize, currencyScale, deriveArea, deriveRoomQuantities, preferredLengthUnit, priceEstimate, priceLine, type PricedLineInput } from "./index";
 import { matchPriceBook } from "./match";
 import { parsePriceBookCsv } from "./csv";
 
@@ -154,6 +154,20 @@ describe("estimating engine", () => {
     const meters = deriveRoomQuantities({ length: "3.048", width: "3.048", height: "2.4384", unit: "m" });
     expect(meters.lengthFt).toBe("10");
     expect(meters.floorSf).toBe("100");
+  });
+
+  it("prefers feet unless the company chose metric", () => {
+    expect(preferredLengthUnit(undefined)).toBe("ft");
+    expect(preferredLengthUnit("IMPERIAL")).toBe("ft");
+    expect(preferredLengthUnit("METRIC")).toBe("m");
+    expect(convertLength("3.048", "m", "ft")).toBe("10");
+    expect(convertLength("10", "ft", "m")).toBe("3.048");
+    expect(convertRoomSize({ length: "3.048", width: "4.2672", height: "2.4384", unit: "m" }, "ft")).toEqual({
+      length: "10",
+      width: "14",
+      height: "8",
+      unit: "ft",
+    });
   });
 
   it("rejects a non-decimal room dimension", () => {

@@ -3,8 +3,11 @@ import { getDb } from "@scopesnap/db";
 import { createId } from "@scopesnap/domain";
 import {
   applyRoomQuantity,
+  convertRoomSize,
   deriveRoomQuantities,
   formatRoomDimensionNote,
+  preferredLengthUnit,
+  type MeasurementSystemName,
   type RoomSize,
 } from "@scopesnap/estimating";
 import { TRPCError } from "@trpc/server";
@@ -40,16 +43,19 @@ function roomSize(row: {
   };
 }
 
-export function presentRoomDimension(row: {
-  length: { toString(): string };
-  width: { toString(): string };
-  height: { toString(): string } | null;
-  unit: string;
-  lengthOrigin: "STATED" | "MEASURED" | "ESTIMATED";
-  widthOrigin: "STATED" | "MEASURED" | "ESTIMATED";
-  heightOrigin: "STATED" | "MEASURED" | "ESTIMATED" | null;
-  requiresReview: boolean;
-}): {
+export function presentRoomDimension(
+  row: {
+    length: { toString(): string };
+    width: { toString(): string };
+    height: { toString(): string } | null;
+    unit: string;
+    lengthOrigin: "STATED" | "MEASURED" | "ESTIMATED";
+    widthOrigin: "STATED" | "MEASURED" | "ESTIMATED";
+    heightOrigin: "STATED" | "MEASURED" | "ESTIMATED" | null;
+    requiresReview: boolean;
+  },
+  measurementSystem: MeasurementSystemName | string | null = "IMPERIAL",
+): {
   dimensionNote: string | null;
   dimensionsEstimated: boolean;
   length: string;
@@ -57,13 +63,17 @@ export function presentRoomDimension(row: {
   height: string | null;
   unit: string;
 } {
-  try {
-    const quantities = deriveRoomQuantities({
+  const converted = convertRoomSize(
+    {
       length: row.length.toString(),
       width: row.width.toString(),
       height: row.height?.toString() ?? null,
       unit: row.unit,
-    });
+    },
+    preferredLengthUnit(measurementSystem),
+  );
+  try {
+    const quantities = deriveRoomQuantities(converted);
     const estimated =
       row.requiresReview ||
       row.lengthOrigin === "ESTIMATED" ||
@@ -71,27 +81,24 @@ export function presentRoomDimension(row: {
       row.heightOrigin === "ESTIMATED";
     return {
       dimensionNote: formatRoomDimensionNote({
-        length: row.length.toString(),
-        width: row.width.toString(),
-        height: row.height?.toString() ?? null,
-        unit: row.unit,
+        ...converted,
         estimated,
         quantities,
       }),
       dimensionsEstimated: estimated,
-      length: row.length.toString(),
-      width: row.width.toString(),
-      height: row.height?.toString() ?? null,
-      unit: row.unit,
+      length: converted.length,
+      width: converted.width,
+      height: converted.height,
+      unit: converted.unit,
     };
   } catch {
     return {
       dimensionNote: null,
       dimensionsEstimated: row.requiresReview,
-      length: row.length.toString(),
-      width: row.width.toString(),
-      height: row.height?.toString() ?? null,
-      unit: row.unit,
+      length: converted.length,
+      width: converted.width,
+      height: converted.height,
+      unit: converted.unit,
     };
   }
 }
@@ -188,13 +195,22 @@ export async function updateRoomDimensions(
   if (!section?.areaId) {
     badRequest("That section is not tied to a room.");
   }
-  try {
-    deriveRoomQuantities({
+  const settings = await db.organizationSettings.findFirst({
+    where: { organizationId: actor.organizationId },
+    select: { measurementSystem: true },
+  });
+  const preferred = preferredLengthUnit(settings?.measurementSystem);
+  const converted = convertRoomSize(
+    {
       length: input.length,
       width: input.width,
       height: input.height,
       unit: input.unit,
-    });
+    },
+    preferred,
+  );
+  try {
+    deriveRoomQuantities(converted);
   } catch (error) {
     badRequest(error instanceof Error ? error.message : "Those dimensions are not valid.");
   }
@@ -231,10 +247,10 @@ export async function updateRoomDimensions(
       organizationId: actor.organizationId,
       walkthroughId: fallback.id,
       areaId: section.areaId,
-      length: input.length,
-      width: input.width,
-      height: input.height,
-      unit: input.unit,
+      length: converted.length,
+      width: converted.width,
+      height: converted.height,
+      unit: converted.unit,
       lengthOrigin: "STATED",
       widthOrigin: "STATED",
       heightOrigin: "STATED",
@@ -246,10 +262,10 @@ export async function updateRoomDimensions(
       citedNoteIds: [],
     },
     update: {
-      length: input.length,
-      width: input.width,
-      height: input.height,
-      unit: input.unit,
+      length: converted.length,
+      width: converted.width,
+      height: converted.height,
+      unit: converted.unit,
       lengthOrigin: "STATED",
       widthOrigin: "STATED",
       heightOrigin: "STATED",
@@ -278,17 +294,23 @@ export async function dimensionsForProject(
   organizationId: string,
   projectId: string,
 ): Promise<Map<string, ReturnType<typeof presentRoomDimension>>> {
-  const rows = await getDb().roomDimension.findMany({
-    where: {
-      organizationId,
-      walkthrough: { projectId, organizationId },
-    },
-    orderBy: { updatedAt: "desc" },
-  });
+  const [rows, settings] = await Promise.all([
+    getDb().roomDimension.findMany({
+      where: {
+        organizationId,
+        walkthrough: { projectId, organizationId },
+      },
+      orderBy: { updatedAt: "desc" },
+    }),
+    getDb().organizationSettings.findFirst({
+      where: { organizationId },
+      select: { measurementSystem: true },
+    }),
+  ]);
   const byArea = new Map<string, ReturnType<typeof presentRoomDimension>>();
   for (const row of rows) {
     if (!byArea.has(row.areaId)) {
-      byArea.set(row.areaId, presentRoomDimension(row));
+      byArea.set(row.areaId, presentRoomDimension(row, settings?.measurementSystem ?? "IMPERIAL"));
     }
   }
   return byArea;

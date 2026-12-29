@@ -1,5 +1,5 @@
 export const aiScopeTaskId = "ai.scope";
-export const promptVersion = "2026-12-29.1";
+export const promptVersion = "2026-12-29.2";
 export const imageCap = 24;
 export const walkthroughScopeKey = "walkthrough";
 export const mockBanner = "Sample — AI is not configured";

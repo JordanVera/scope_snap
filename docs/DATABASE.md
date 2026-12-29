@@ -19,7 +19,7 @@ PostgreSQL via Prisma ORM 7. The connection string lives in `prisma.config.ts`, 
 - `User` — internal id, unique `clerkUserId`, email, display name
 - `Organization` — internal id, unique `clerkOrganizationId`, name, slug
 - `OrganizationMembership` — user, organization, role. Unique `(organizationId, userId)`. Also unique `(id, organizationId)` so later rows can reference a membership inside the same tenant.
-- `OrganizationSettings` — one row per organization. Currency code and optional service-area city, region, and postal code. Unique `(id, organizationId)`.
+- `OrganizationSettings` — one row per organization. Currency code, measurement system (`IMPERIAL` by default, `METRIC` when chosen), and optional service-area city, region, and postal code. Unique `(id, organizationId)`.
 - `AuditLog` — organization, optional actor, action, resource, JSON metadata
 
 Roles: `OWNER`, `ADMINISTRATOR`, `ESTIMATOR`, `FIELD_TECHNICIAN`, `VIEWER`.

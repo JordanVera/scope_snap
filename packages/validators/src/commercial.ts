@@ -26,11 +26,14 @@ export const currencyCodeSchema = z
   .trim()
   .regex(/^[A-Z]{3}$/, "Use a three-letter currency code");
 
+export const measurementSystemSchema = z.enum(["IMPERIAL", "METRIC"]);
+
 export const workspaceCurrentSchema = z.object({
   organizationId: idSchema,
   name: z.string(),
   role: organizationRoleSchema,
   currencyCode: currencyCodeSchema,
+  measurementSystem: measurementSystemSchema,
   serviceCity: z.string().nullable(),
   serviceRegion: z.string().nullable(),
   servicePostalCode: z.string().nullable(),
@@ -49,6 +52,7 @@ export const workspaceCurrentSchema = z.object({
 
 export const workspaceUpdateSchema = z.object({
   currencyCode: currencyCodeSchema,
+  measurementSystem: measurementSystemSchema,
   legalName: requiredName,
   phone: optionalShort,
   email: optionalEmail,

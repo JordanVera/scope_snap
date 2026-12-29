@@ -287,6 +287,9 @@ importers:
       '@scopesnap/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@scopesnap/estimating':
+        specifier: workspace:*
+        version: link:../../packages/estimating
       '@scopesnap/storage':
         specifier: workspace:*
         version: link:../../packages/storage

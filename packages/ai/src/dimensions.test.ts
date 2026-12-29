@@ -95,6 +95,25 @@ describe("groundRoomDimensions", () => {
     expect(rooms[0]?.requiresReview).toBe(true);
   });
 
+  it("defaults a missing unit to feet", () => {
+    const rooms = groundRoomDimensions(packet, {
+      rooms: [
+        {
+          areaId: "area-kitchen",
+          length: "12",
+          width: "14",
+          height: "8",
+          unit: "  ",
+          lengthOrigin: "stated",
+          widthOrigin: "stated",
+          heightOrigin: "stated",
+          cites,
+        },
+      ],
+    });
+    expect(rooms[0]?.unit).toBe("ft");
+  });
+
   it("labels mock dimensions as sample data", () => {
     const mock = mockDimensions(packet);
     expect(mock.rooms[0]?.lengthOrigin).toBe("estimated");

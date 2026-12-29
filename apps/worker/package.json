@@ -13,6 +13,7 @@
     "@scopesnap/api": "workspace:*",
     "@scopesnap/db": "workspace:*",
     "@scopesnap/domain": "workspace:*",
+    "@scopesnap/estimating": "workspace:*",
     "@scopesnap/storage": "workspace:*",
     "@trigger.dev/sdk": "^4.9.10"
   },

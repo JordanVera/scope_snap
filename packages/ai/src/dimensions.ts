@@ -90,6 +90,7 @@ function groundAxis(input: {
 export function groundRoomDimensions(
   packet: EvidencePacket,
   output: DimensionOutput,
+  preferredUnit = "ft",
 ): GroundedRoomDimension[] {
   const ids = packetIds(packet);
   const rooms: GroundedRoomDimension[] = [];
@@ -120,7 +121,7 @@ export function groundRoomDimensions(
       packet,
       cites,
     });
-    const unit = room.unit.trim() || "ft";
+    const unit = room.unit.trim() || preferredUnit;
     rooms.push({
       areaId,
       length: length.value,

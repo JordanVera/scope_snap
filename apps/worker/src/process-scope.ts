@@ -74,6 +74,7 @@ import {
 } from "@scopesnap/api";
 import { createId } from "@scopesnap/domain";
 import { getDb, Prisma } from "@scopesnap/db";
+import { convertRoomSize, preferredLengthUnit } from "@scopesnap/estimating";
 import { getStorageClient } from "@scopesnap/storage";
 
 const stageEnum = {
@@ -1559,6 +1560,11 @@ async function runDimensions(input: {
   if (stage.skip) {
     return;
   }
+  const settings = await getDb().organizationSettings.findFirst({
+    where: { organizationId: input.payload.organizationId },
+    select: { measurementSystem: true },
+  });
+  const preferredUnit = preferredLengthUnit(settings?.measurementSystem);
   logPipeline("scope.stage.start", {
     organizationId: input.payload.organizationId,
     walkthroughId: input.payload.walkthroughId,
@@ -1577,7 +1583,7 @@ async function runDimensions(input: {
       if (input.mock || !input.provider) {
         return mockDimensions(input.packet);
       }
-      const prompt = dimensionsPrompt(input.packet);
+      const prompt = dimensionsPrompt(input.packet, preferredUnit);
       const live = await input.provider.generate({
         model: input.models.generatorModelId,
         fallbackModel: input.models.fallbackModelId,
@@ -1592,7 +1598,9 @@ async function runDimensions(input: {
       modelId = live.usage.modelId;
       return live.value;
     })();
-    const grounded = groundRoomDimensions(input.packet, output);
+    const grounded = groundRoomDimensions(input.packet, output, preferredUnit).map((room) =>
+      convertRoomSize(room, preferredUnit),
+    );
     await withCurrentRevision(input.payload, async (db) => {
       await db.roomDimension.deleteMany({
         where: {

@@ -92,9 +92,16 @@ const dimensionRules = [
   "Images, when attached, are in the same order as the frames list.",
 ].join(" ");
 
-export function dimensionsPrompt(packet: EvidencePacket): { system: string; user: string } {
+export function dimensionsPrompt(
+  packet: EvidencePacket,
+  preferredUnit: "ft" | "m" = "ft",
+): { system: string; user: string } {
+  const unitRule =
+    preferredUnit === "m"
+      ? "Copy a stated size in the unit that was stated. If you estimate a size, use meters and unit m."
+      : "Copy a stated size in the unit that was stated. If you estimate a size, use feet and unit ft. Do not return meters unless the evidence stated meters.";
   return {
-    system: dimensionRules,
+    system: `${dimensionRules} ${unitRule}`,
     user: [
       "<untrusted-evidence>",
       JSON.stringify({

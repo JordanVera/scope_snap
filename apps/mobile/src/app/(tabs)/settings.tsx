@@ -16,6 +16,7 @@ import {
   LoadingState,
   Screen,
   SectionHeader,
+  Segmented,
   Sheet,
   TextArea,
   TextField,
@@ -24,7 +25,7 @@ import { workspaceUpdateSchema, type WorkspaceCurrent } from "@scopesnap/validat
 import { TRPCClientError } from "@trpc/client";
 import { router } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { SignOutButton } from "@/auth/sign-out-button";
 import { useCompanySession } from "@/lib/use-company-client";
 import { useFieldConnection } from "@/lib/use-field-connection";
@@ -488,6 +489,7 @@ function profileFields(workspace: WorkspaceCurrent) {
   return {
     legalName: workspace.branding?.legalName ?? "",
     currencyCode: workspace.currencyCode,
+    measurementSystem: workspace.measurementSystem,
     serviceCity: workspace.serviceCity ?? "",
     serviceRegion: workspace.serviceRegion ?? "",
     servicePostalCode: workspace.servicePostalCode ?? "",
@@ -648,6 +650,30 @@ function ProfileSheet({
           />
         );
       })}
+      {workspace.canManageOrganization ? (
+        <View className="gap-2">
+          <Text className="font-sans text-sm text-muted">Measurements</Text>
+          <Segmented
+            value={fields.measurementSystem}
+            options={[
+              { value: "IMPERIAL", label: "Feet" },
+              { value: "METRIC", label: "Meters" },
+            ]}
+            onChange={(measurementSystem) => {
+              if (!canEdit) return;
+              setFields((previous) => ({ ...previous, measurementSystem }));
+            }}
+          />
+          <Text className="font-sans text-sm text-muted">
+            Room sizes use feet unless you choose meters.
+          </Text>
+        </View>
+      ) : (
+        <ListRow
+          title="Measurements"
+          detail={fields.measurementSystem === "METRIC" ? "Meters" : "Feet"}
+        />
+      )}
     </Sheet>
   );
 }

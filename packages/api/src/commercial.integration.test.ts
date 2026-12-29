@@ -839,7 +839,19 @@ describe("price book and estimate versions", () => {
     expect(floorLine?.requiresReview).toBe(true);
     expect(draft.version?.sections[0]?.dimensionsEstimated).toBe(true);
     expect(draft.version?.sections[0]?.dimensionNote).toMatch(/Estimated/);
+    expect(draft.version?.sections[0]?.unit).toBe("ft");
     expect(draft.version?.total).not.toBe("0.00");
+
+    await db.roomDimension.updateMany({
+      where: { organizationId: north.organizationId, walkthroughId, areaId: area.id },
+      data: { length: "3.6576", width: "4.2672", height: "2.4384", unit: "m" },
+    });
+    const imperial = await north.caller.estimates.forProject({ projectId: project.id });
+    expect(imperial.version?.sections[0]?.unit).toBe("ft");
+    expect(imperial.version?.sections[0]?.length).toBe("12");
+    expect(imperial.version?.sections[0]?.width).toBe("14");
+    expect(imperial.version?.sections[0]?.height).toBe("8");
+    expect(imperial.version?.sections[0]?.dimensionNote).toMatch(/12 × 14 × 8 ft/);
 
     await north.caller.estimates.updateLine({
       id: floorLine!.id,

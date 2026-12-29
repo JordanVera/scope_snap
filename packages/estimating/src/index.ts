@@ -1,4 +1,6 @@
 export {
+  convertLength,
+  convertRoomSize,
   currencyScale,
   deriveArea,
   deriveRoomQuantities,
@@ -6,6 +8,7 @@ export {
   formatMoney,
   moneyEqual,
   lineTypes,
+  preferredLengthUnit,
   priceEstimate,
   priceLine,
   pricingMethods,
@@ -14,9 +17,11 @@ export {
 export type {
   EstimateAdjustmentInput,
   LineType,
+  MeasurementSystemName,
   PricedEstimate,
   PricedLine,
   PricedLineInput,
+  PreferredLengthUnit,
   PricingMethod,
   RoomQuantities,
 } from "./engine";

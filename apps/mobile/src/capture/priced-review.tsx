@@ -253,13 +253,12 @@ function EstimateRead({
                   {line.productName}
                 </Text>
                 <Text className="font-sans text-sm text-muted">{line.description}</Text>
-                <Text
-                  className="font-sans text-sm text-muted"
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {line.quantity} {line.unit}
-                  {line.unitPrice ? ` · ${line.unitPrice}` : ""}
-                </Text>
+                <LineStatBar
+                  quantity={line.quantity}
+                  unit={line.unit}
+                  unitPrice={line.unitPrice}
+                  currency={estimate.currencyCode}
+                />
                 {line.customerAmount === null ? (
                   <Chip label="Needs a price" tone="warning" />
                 ) : (
@@ -527,6 +526,54 @@ function AddLineSheet({
         }
       />
     </Sheet>
+  );
+}
+
+function LineStatBar({
+  quantity,
+  unit,
+  unitPrice,
+  currency,
+}: {
+  quantity: string;
+  unit: string;
+  unitPrice: string | null;
+  currency: string;
+}) {
+  return (
+    <View
+      accessibilityRole="summary"
+      className="flex-row overflow-hidden rounded-md border border-border bg-surface-2"
+    >
+      <View className="min-h-12 flex-1 items-center justify-center gap-0.5 px-2 py-2">
+        <Text className="font-sans text-xs text-muted">Quantity</Text>
+        <Text
+          className="font-sans text-base text-foreground"
+          style={{ fontFamily: "Inter_700Bold", fontVariant: ["tabular-nums"] }}
+        >
+          {quantity}
+        </Text>
+      </View>
+      <View className="w-px bg-border" />
+      <View className="min-h-12 flex-1 items-center justify-center gap-0.5 px-2 py-2">
+        <Text className="font-sans text-xs text-muted">Unit</Text>
+        <Text
+          className="font-sans text-base text-foreground"
+          style={{ fontFamily: "Inter_700Bold" }}
+        >
+          {unit}
+        </Text>
+      </View>
+      <View className="w-px bg-border" />
+      <View className="min-h-12 flex-1 items-center justify-center gap-0.5 px-2 py-2">
+        <Text className="font-sans text-xs text-muted">Unit price</Text>
+        {unitPrice ? (
+          <MoneyText amount={unitPrice} currency={currency} />
+        ) : (
+          <Text className="font-sans text-base text-muted">—</Text>
+        )}
+      </View>
+    </View>
   );
 }
 

@@ -195,6 +195,16 @@ function quantity(value: string, scale = 4): string {
   return new Decimal(value).toDecimalPlaces(scale, Decimal.ROUND_HALF_UP).toFixed();
 }
 
+export type MeasurementSystemName = "IMPERIAL" | "METRIC";
+export type PreferredLengthUnit = "ft" | "m";
+
+/** Feet unless the company chose metric on the settings page. */
+export function preferredLengthUnit(
+  system: MeasurementSystemName | string | null | undefined,
+): PreferredLengthUnit {
+  return system === "METRIC" ? "m" : "ft";
+}
+
 /** Converts a stated length into feet. Inches and meters are accepted. */
 export function toFeet(value: string, unit: string): string {
   if (!decimalPattern.test(value)) {
@@ -215,6 +225,35 @@ export function toFeet(value: string, unit: string): string {
     return quantity(amount.div(feetPerMeter).toFixed());
   }
   throw new EstimateMathError(`${unit} cannot be converted to feet.`);
+}
+
+/** Converts a stated length into the company unit. Decimal arithmetic only. */
+export function convertLength(value: string, fromUnit: string, toUnit: string): string {
+  const feet = toFeet(value, fromUnit);
+  const target = toUnit.trim().toLowerCase();
+  if (target === "ft" || target === "feet" || target === "foot") {
+    return feet;
+  }
+  if (target === "m" || target === "meter" || target === "meters") {
+    return quantity(new Decimal(feet).mul(feetPerMeter).toFixed());
+  }
+  throw new EstimateMathError(`${toUnit} is not a supported length unit.`);
+}
+
+export function convertRoomSize<
+  T extends { length: string; width: string; height: string | null; unit: string },
+>(room: T, targetUnit: PreferredLengthUnit): T {
+  try {
+    return {
+      ...room,
+      length: convertLength(room.length, room.unit, targetUnit),
+      width: convertLength(room.width, room.unit, targetUnit),
+      height: room.height ? convertLength(room.height, room.unit, targetUnit) : null,
+      unit: targetUnit,
+    };
+  } catch {
+    return room;
+  }
 }
 
 /**
