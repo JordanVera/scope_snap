@@ -102,6 +102,14 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+async function loadLocation() {
+  const { requireOptionalNativeModule } = await import("expo");
+  if (!requireOptionalNativeModule("ExpoLocation")) {
+    return null;
+  }
+  return import("expo-location");
+}
+
 /** Reads the current job address. Failure never throws; capture can still start. */
 export async function readCurrentJobFix(): Promise<JobFix> {
   const unavailable: JobFix = {
@@ -111,7 +119,8 @@ export async function readCurrentJobFix(): Promise<JobFix> {
     status: "unavailable",
   };
   try {
-    const Location = await import("expo-location");
+    const Location = await loadLocation();
+    if (!Location) return unavailable;
     const permission = await Location.requestForegroundPermissionsAsync();
     if (!permission.granted) {
       return { ...unavailable, status: "denied" };
@@ -149,7 +158,8 @@ export async function reverseGeocodeFix(
   longitude: string,
 ): Promise<JobAddress | null> {
   try {
-    const Location = await import("expo-location");
+    const Location = await loadLocation();
+    if (!Location) return null;
     const places = await withTimeout(
       Location.reverseGeocodeAsync({
         latitude: Number(latitude),
